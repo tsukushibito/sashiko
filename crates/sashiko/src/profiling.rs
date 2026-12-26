@@ -1,5 +1,5 @@
 //! On-demand telemetry for presented games. Memory queries may allocate and belong at explicit observation boundaries.
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult, WindowRenderer,
     core::{
         profiling::{GpuTiming, SubmissionMetrics},
@@ -13,7 +13,7 @@ mod frames;
 #[cfg(feature = "frame-profiling")]
 pub use frames::{FrameProfiler, FrameReport};
 #[cfg(feature = "frame-profiling")]
-pub use sashiko_renderer::core::profiling::trace::{count, interval, zone};
+pub use sashiko_renderer_pbr::core::profiling::trace::{count, interval, zone};
 #[cfg(feature = "tracy")]
 pub use tracy_client as tracy;
 

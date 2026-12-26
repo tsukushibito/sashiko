@@ -34,18 +34,18 @@ class BuildTests(unittest.TestCase):
                      "verification/fixtures/verification-support/Cargo.toml",
                      "verification/scenes/renderer/assets/bistro/conditions.json",
                      "verification/scenes/renderer/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
-                     "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
-                     "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
-                     "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
-                     "crates/sashiko-renderer/src/passes/pbr/programs.rs",
-                     "crates/sashiko-renderer/src/passes/visibility/program.rs"):
+                     "crates/sashiko-renderer-pbr/shaders/forward/pbr.frag.hlsl",
+                     "crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json",
+                     "crates/sashiko-renderer-pbr/src/shader_assets/standard-reviewed.json",
+                     "crates/sashiko-renderer-pbr/src/passes/pbr/programs.rs",
+                     "crates/sashiko-renderer-pbr/src/passes/visibility/program.rs"):
             with self.subTest(name=name):
                 self.assertEqual(snapshot[name]["raw_sha256"],
                                  hashlib.sha256((ROOT / name).read_bytes()).hexdigest())
 
     def test_pipeline_archive_binds_the_workload_and_renderer_dependency(self):
-        snapshot = source_snapshot("sashiko-renderer")
-        self.assertIn("crates/sashiko-renderer/Cargo.toml", snapshot)
+        snapshot = source_snapshot("sashiko-renderer-pbr")
+        self.assertIn("crates/sashiko-renderer-pbr/Cargo.toml", snapshot)
         self.assertIn("verification/fixtures/verification-support/Cargo.toml", snapshot)
         self.assertIn("crates/sashiko-renderer-core/Cargo.toml", snapshot)
 

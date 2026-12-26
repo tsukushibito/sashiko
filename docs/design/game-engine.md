@@ -1,6 +1,6 @@
 # Sashiko ゲームエンジン設計
 
-Sashiko は、少人数のチームと AI が同じシーンを編集し、同じ条件で再現して配布するための 3D ゲームエンジンである。敵の既存行動を使う個体の追加、異なる行動の実装、ステージの配置変更を制作上の受け入れ例とする。ゲーム実行の入口は Rust の `sashiko` クレートに置く。シーンの編集と履歴は `sashiko-authoring`、地形や配置の生成は `sashiko-world-cook` が担う。[クレートの分担と依存方向](../development/repository.md#crate-boundaries)に従い、ゲームに編集画面を組み込むときは開発用の機能を選ぶ。独自の描画は引き続き `sashiko-renderer` と `sashiko-renderer-core` に直接記録できる。
+Sashiko は、少人数のチームと AI が同じシーンを編集し、同じ条件で再現して配布するための 3D ゲームエンジンである。敵の既存行動を使う個体の追加、異なる行動の実装、ステージの配置変更を制作上の受け入れ例とする。ゲーム実行の入口は Rust の `sashiko` クレートに置く。シーンの編集と履歴は `sashiko-authoring`、地形や配置の生成は `sashiko-world-cook` が担う。[クレートの分担と依存方向](../development/repository.md#crate-boundaries)に従い、ゲームに編集画面を組み込むときは開発用の機能を選ぶ。独自の描画は引き続き `sashiko-renderer-pbr` と `sashiko-renderer-core` に直接記録できる。
 
 屋外の三人称ゲームに向けた共通機能は[オープンワールド3Dアクションの開発計画](open-world-action.md)に沿って拡張する。Phase 1〜4 では移動、動作と経路、区画の寿命、時間的な画質を優先する。Phase 5〜7 は制作、規模拡大、環境と人物表現を扱う。[3 区画を往復する実行例の確認範囲](../verification/world.md#open-world)
 
@@ -100,7 +100,7 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 Windows の `WindowHost` は既定で更新頻度を制限しない。`run` を呼ぶ前に、例えば次のように設定できる。
 
 ```rust,ignore
-use sashiko_renderer::core::PresentMode;
+use sashiko_renderer_pbr::core::PresentMode;
 
 host.set_max_fps(std::num::NonZeroU16::new(75));
 renderer.set_present_mode(PresentMode::Immediate)?;
@@ -196,7 +196,7 @@ fn attach_jobs(config: &EngineConfig, world: &mut PhysicsWorld) -> std::io::Resu
 
 `inline`、ネイティブの `new`、Web の `start_web` が製品の入口である。比較用には `sashiko-jobs/experimental-rayon` を有効にし、`new_rayon` または共有メモリ Web の `start_web_rayon` を明示的に選べる。利用側の `JobScope`、チャンクの位置・長さ、合流の契約は共通。Rayon では `in_place_scope` がホストに本体を残し、N−1 人のプールが子ジョブを受け取る。`scheduler_counts` は独自スケジューラのイベントを数えるため、Rayon では全項目が 0 になる。[バックエンド別の実測](../verification/runtime.md#job-backends)
 
-ハンドルをクローンしてもワーカーは増えない。`with` の呼び出しが別の処理や入れ子の呼び出しと重なると、後から入った処理は呼び出し元のスレッドで完了する。ゲームからは `sashiko::jobs`、描画ホストからは `sashiko_renderer::core::jobs` を通じて同じ型を利用できる。
+ハンドルをクローンしてもワーカーは増えない。`with` の呼び出しが別の処理や入れ子の呼び出しと重なると、後から入った処理は呼び出し元のスレッドで完了する。ゲームからは `sashiko::jobs`、描画ホストからは `sashiko_renderer_pbr::core::jobs` を通じて同じ型を利用できる。
 
 「残響の谷」は起動時に用意したチームを配置処理と標準レンダラーで共有する。主スレッドが森林を更新する間に、ワーカーは区画ごとに岩や草花の LOD と描画候補を求める。カメラ、光源、時刻は同じフレームの値を共有し、LOD 履歴と予約済みの出力は区画ごとに分ける。合流後は区画の走査順、森林の順で結合し、描画 ID と検査用の対応を保つ。配置の比較画面は選択対象の記録を含めて直列で処理する。
 
@@ -291,7 +291,7 @@ WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄�
 
 ## カメラのポスト処理
 
-ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](../../examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](../../examples/echoes-of-the-valley/docs/rendering.md#camera-post)を参照。
+ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer-pbr/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](../../examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](../../examples/echoes-of-the-valley/docs/rendering.md#camera-post)を参照。
 
 1. `PostProcessSettings` と `PostProcessVolume` を Rust で指定するか、`profile-serde` を有効にした Renderer の型へ JSON を読み込む。`PostProcessProfile::new` が有限値、レンズと露出の範囲、領域寸法を検査する。領域は優先度の小さい順、同順位なら入力順に適用する。球と軸平行ボックスの内側は重み 1、外側は表面から `blend` m まで滑らかに 0 に落とす。領域ごとに色調、露出補正、ブルーム強度を上書きできる。
 2. 準備時に `PostProcessPrograms::import` へプロファイル、形式、シェーダーの読み込み関数を渡す。`SceneAssets::with_post_programs` と `with_display_programs` を使う。GTAO、SSR、被写界深度、ブラーとフレアには透視投影・1 サンプルの深度を使う。ブラーにはさらに `with_temporal_programs` が必要で、時間的 AA が不要なら `TemporalPrograms::atmosphere_only` を選べる。

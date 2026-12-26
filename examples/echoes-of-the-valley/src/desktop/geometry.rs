@@ -3,7 +3,7 @@ use sashiko::{
     math::Vec3,
     terrain::{HeightGrid, surface_normal},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult as Result,
     mesh::{MeshData, ShadowPartition},
     pbr::{PbrVertex, Transform},
@@ -85,7 +85,10 @@ pub fn trial_floor() -> Result<MeshData> {
         .iter()
         .map(|&p| terrain_vertex(p, height))
         .collect();
-    Ok(MeshData::surface(&vertices, grid.triangles().as_flattened())?)
+    Ok(MeshData::surface(
+        &vertices,
+        grid.triangles().as_flattened(),
+    )?)
 }
 
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while

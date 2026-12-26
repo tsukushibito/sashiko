@@ -12,8 +12,8 @@ use sashiko::{
     math::Vec3,
     window::{KeyCode, WindowControls, WindowHost},
 };
-use sashiko_renderer::Frame;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::Frame;
+use sashiko_renderer_pbr::{
     PipelineResult as Result, WindowRenderer,
     core::runtime::RuntimeConfig,
     ddgi::WindowProbes,
@@ -76,7 +76,7 @@ pub(super) fn run(args: Args, source: TerrainDocument) -> Result<()> {
         options.frame_thread
     ))?)?;
     let backend = if options.vulkan {
-        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+        RuntimeConfig::Vulkan(sashiko_renderer_pbr::core::runtime::VulkanConfig {
             window_ray_query: true,
             ..Default::default()
         })
@@ -146,7 +146,7 @@ fn open(
     };
     let overlay = {
         let output = SdrOutput::display(false);
-        use sashiko_renderer::canvas::{CanvasFragment, FrameCanvas};
+        use sashiko_renderer_pbr::canvas::{CanvasFragment, FrameCanvas};
         let ui = sashiko_ui_renderer::surface::native_program(
             fmt,
             false,

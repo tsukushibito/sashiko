@@ -156,7 +156,7 @@ try {
     $summary.commands += @{ executable = $hostExecutable; arguments = $shaderArgs }
     $null = Invoke-LoggedNative $hostExecutable $shaderArgs (Join-Path $OutputDirectory 'shader-verification.log')
     $summary.shader_artifacts = @(
-        Get-ChildItem -LiteralPath 'crates/sashiko-renderer-core/shaders', 'crates/sashiko-renderer/shaders/post/output' -File -Recurse |
+        Get-ChildItem -LiteralPath 'crates/sashiko-renderer-core/shaders', 'crates/sashiko-renderer-pbr/shaders/post/output' -File -Recurse |
             Where-Object Extension -in @('.spv', '.hlsl', '.dxil', '.json', '.vert', '.frag', '.comp') |
             Sort-Object FullName | ForEach-Object {
                 @{ path = $_.FullName.Substring($repository.Length + 1).Replace('\', '/');

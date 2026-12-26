@@ -1,7 +1,7 @@
 //! Synchronous level-zero radiance and radial depth capture on the scene TLAS.
 use super::{BATCH, Result, Transport};
 use crate::{BakeScene, Lighting, SurfaceSample, reflections};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::ImageFormat,
     pbr::{ReflectionProbeDesc, ReflectionProbes},
 };
@@ -59,7 +59,9 @@ impl ReflectionTracer {
 }
 
 impl ReflectionReadback {
-    pub fn encode(self) -> std::result::Result<Vec<u8>, sashiko_renderer::core::graph::GraphError> {
+    pub fn encode(
+        self,
+    ) -> std::result::Result<Vec<u8>, sashiko_renderer_pbr::core::graph::GraphError> {
         let Self { probe, values } = self;
         let (rgb, depths): (Vec<_>, Vec<_>) = values
             .into_iter()

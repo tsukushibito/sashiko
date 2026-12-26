@@ -24,7 +24,7 @@ sha2 = "0.10.9"
 texpresso = "2.0.2"
 
 [features]
-desktop = ["dep:sashiko-authoring", "sashiko/forest", "dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer", "dep:sashiko-ui-renderer", "dep:winit"]
+desktop = ["dep:sashiko-authoring", "sashiko/forest", "dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer-pbr", "dep:sashiko-ui-renderer", "dep:winit"]
 development-validation = ["sashiko?/development-validation"]
 memory-profiling = ["desktop", "sashiko/memory-profiling"]
 capture = ["desktop", "sashiko/capture"]
@@ -33,7 +33,7 @@ capture = ["desktop", "sashiko/capture"]
 sashiko = { version = "0.1.0", path = "../../crates/sashiko", optional = true, default-features = false, features = ["presentation", "d3d12", "vulkan"] }
 sashiko-ui = { version = "0.1.0", path = "../../crates/sashiko-ui", optional = true }
 sashiko-ui-renderer = { version = "0.1.0", path = "../../crates/sashiko-ui-renderer", optional = true, features = ["d3d12", "vulkan", "presentation"] }
-sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../../crates/sashiko-renderer-pbr", optional = true, default-features = false }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 
 [lints]

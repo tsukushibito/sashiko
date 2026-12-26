@@ -1,4 +1,4 @@
-#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use super::{Player, Result, hud::Hud, stage};
 use crate::{
@@ -6,8 +6,8 @@ use crate::{
     lab::{Bank, MODELS, Mode},
 };
 use sashiko::{animation::MeshBinding, window::NativeWindow};
-use sashiko_renderer::pipeline::AssetPreparation;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::pipeline::AssetPreparation;
+use sashiko_renderer_pbr::{
     Frame, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::{
@@ -116,8 +116,8 @@ impl Scene {
         backend: RuntimeConfig,
         camera: CameraView,
     ) -> Result<(Self, WindowRenderer)> {
-        let dir = assets.path("shaders", "crates/sashiko-renderer/standard-shaders");
-        let canvas = assets.path("shaders", "crates/sashiko-renderer/canvas-shaders");
+        let dir = assets.path("shaders", "crates/sashiko-renderer-pbr/standard-shaders");
+        let canvas = assets.path("shaders", "crates/sashiko-renderer-pbr/canvas-shaders");
         let format = backend.shader_format();
         let read = |name: &str| {
             let folder = if name.starts_with("canvas") {

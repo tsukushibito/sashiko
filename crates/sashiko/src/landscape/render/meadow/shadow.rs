@@ -191,7 +191,7 @@ impl Casters {
                 let h = meshes.create(MeshData::surface_with_shadow_meshlets(
                     &vertices,
                     &mesh.indices,
-                    sashiko_renderer::mesh::ShadowPartition::Ground,
+                    sashiko_renderer_pbr::mesh::ShadowPartition::Ground,
                 )?)?;
                 handles.push(h);
                 let mut object = RenderObject::new(h, material);

@@ -2,7 +2,7 @@ use super::{Technique, Viewer, route::Route, setup};
 use sashiko_asset::scene::PerspectiveView;
 use sashiko_asset_renderer::scene::RenderCamera;
 use sashiko_asset_renderer::scene::{DisplayScene, SceneLoad};
-use sashiko_renderer::{PipelineResult, WindowRenderer, core::PresentOutcome};
+use sashiko_renderer_pbr::{PipelineResult, WindowRenderer, core::PresentOutcome};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
@@ -99,7 +99,7 @@ impl Display {
         }
         self.scene
             .advance_streaming(&mut self.renderer, &self.view, extent, self.full_detail)?;
-        let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
+        let draw = |frame: &mut sashiko_renderer_pbr::Frame<'_>| {
             if self.benchmark
                 && (extent != [1920, 1080] || frame.scene_view().extent != [1920, 1080])
             {
@@ -117,7 +117,7 @@ impl Display {
         let outcome = if self.capture_requested && self.renderer.capture_available() {
             let outcome = self.renderer.draw_with_capture(
                 0,
-                sashiko_renderer::CapturePlane::DisplayColor,
+                sashiko_renderer_pbr::CapturePlane::DisplayColor,
                 draw,
             )?;
             if !self.renderer.capture_available() {
@@ -129,10 +129,10 @@ impl Display {
             match self.renderer.draw(draw) {
                 Ok(outcome) => outcome,
                 Err(error) if self.benchmark && error
-                    .downcast_ref::<sashiko_renderer::core::runtime::ExecutionError>()
+                    .downcast_ref::<sashiko_renderer_pbr::core::runtime::ExecutionError>()
                     .and_then(|e| e.capacity())
-                    .is_some_and(|c| c.resource == sashiko_renderer::core::capacity::RuntimeCapacityKind::TimingSamples
-                        && c.recovery == sashiko_renderer::core::capacity::CapacityRecovery::ReleaseResults) => {
+                    .is_some_and(|c| c.resource == sashiko_renderer_pbr::core::capacity::RuntimeCapacityKind::TimingSamples
+                        && c.recovery == sashiko_renderer_pbr::core::capacity::CapacityRecovery::ReleaseResults) => {
                     // The benchmark drains presentation samples after every draw
                     // attempt. The presenter retains the accepted image for retry.
                     PresentOutcome::NotReady
@@ -207,7 +207,7 @@ impl App {
             window.clone(),
         )?;
         if self.report.is_some() {
-            renderer.set_present_mode(sashiko_renderer::core::PresentMode::Immediate)?;
+            renderer.set_present_mode(sashiko_renderer_pbr::core::PresentMode::Immediate)?;
             renderer.set_profiling(self.profile)?;
             if [size.width, size.height] != [1920, 1080] {
                 return Err("benchmark requires native 1920x1080".into());
@@ -276,8 +276,9 @@ impl ApplicationHandler for App {
                         .map_or(0., |first| first.elapsed().as_secs_f64());
                     while display.renderer.take_presentation_profile().is_some() {}
                     if let Some(sample) = display.renderer.take_graph_profile()
-                        && let sashiko_renderer::core::GpuTiming::Available { elapsed: gpu, .. } =
-                            sample.gpu
+                        && let sashiko_renderer_pbr::core::GpuTiming::Available {
+                            elapsed: gpu, ..
+                        } = sample.gpu
                     {
                         self.graph_draws.push(sample.raster_draws);
                         self.graph_timings.push([

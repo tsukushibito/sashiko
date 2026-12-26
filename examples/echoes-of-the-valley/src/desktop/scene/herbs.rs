@@ -8,7 +8,7 @@ use sashiko::vegetation::{
     },
     herb::HerbKind,
 };
-use sashiko_renderer::model::ScreenLod;
+use sashiko_renderer_pbr::model::ScreenLod;
 
 pub(super) const FLOWER_MESHES: usize = (catalog::COUNT - FLOWER_START) * 3;
 pub(super) const MESHES: usize = catalog::COUNT * 3 + VARIANTS * 2;

@@ -1,9 +1,9 @@
 //! Separately time a complete offscreen Forward+ frame without the sample observer.
-#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use super::*;
 use glam::{Mat4, Vec3};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         capacity::{GraphRequirements, Preparation, WorkingSet},
         graph::ImageDesc,
@@ -98,7 +98,7 @@ pub(super) fn measure(
     });
     let format = cfg.shader_format();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../crates/sashiko-renderer/standard-shaders");
+        .join("../../../crates/sashiko-renderer-pbr/standard-shaders");
     let prog = GeometryPrograms::import(Technique::ForwardPlus, format, true, |m| {
         Ok(fs::read(
             dir.join(format.asset_directory())
@@ -285,10 +285,10 @@ pub(super) fn measure(
     let initial_state = vec![0; tracking.convergence_bytes() as usize * usize::from(gi.is_some())];
     let mut pixels = vec![0; hdr.byte_len().unwrap() as usize];
     #[cfg(feature = "memory-profiling")]
-    let mut allocations = sashiko_renderer::core::measurement::Snapshot::default();
+    let mut allocations = sashiko_renderer_pbr::core::measurement::Snapshot::default();
     for (index, snapshot) in timeline.iter().enumerate().take(300) {
         #[cfg(feature = "memory-profiling")]
-        let before = sashiko_renderer::core::measurement::Snapshot::now();
+        let before = sashiko_renderer_pbr::core::measurement::Snapshot::now();
         let pos = snapshot[..3].try_into()?;
         let view = camera(pos, index)?;
         let input = SceneInput::new(&meshes, &materials, &objects).with_lights(&lights);
@@ -386,7 +386,7 @@ pub(super) fn measure(
         imports.clear();
         #[cfg(feature = "memory-profiling")]
         if index >= 4 {
-            let delta = sashiko_renderer::core::measurement::Snapshot::now().since(before);
+            let delta = sashiko_renderer_pbr::core::measurement::Snapshot::now().since(before);
             if !delta.is_allocation_free() {
                 eprintln!("frame {index} allocations {delta:?}");
             }

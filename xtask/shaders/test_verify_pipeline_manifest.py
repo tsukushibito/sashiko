@@ -66,7 +66,7 @@ class PipelineShaderManifestTest(unittest.TestCase):
 
     def test_checkout_cook_rejects_paths_outside_the_shader_directories(self):
         owner = (STANDARD.parent / "standard-shaders").as_posix()
-        for name, target in (("../other.frag", owner), ("a.frag", "crates/sashiko-renderer/src"),
+        for name, target in (("../other.frag", owner), ("a.frag", "crates/sashiko-renderer-pbr/src"),
                              ("/absolute.vert", owner), ("nested\\..\\bad.frag", owner)):
             with self.subTest(name=name):
                 self.save(OWNERS, {name: target})

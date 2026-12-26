@@ -8,7 +8,7 @@ publish = false
 
 [features]
 studio = ["dep:sashiko-ui", "dep:sashiko", "sashiko-world-review-core/studio"]
-desktop = ["studio", "dep:sashiko-ui-renderer", "dep:sashiko-renderer", "dep:winit", "dep:clipboard-win", "sashiko/presentation"]
+desktop = ["studio", "dep:sashiko-ui-renderer", "dep:sashiko-renderer-pbr", "dep:winit", "dep:clipboard-win", "sashiko/presentation"]
 
 [dependencies]
 sashiko-world-cook = { version = "0.1.0", path = "../crates/sashiko-world-cook" }
@@ -21,7 +21,7 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 
 [target.'cfg(windows)'.dependencies]
 sashiko-ui-renderer = { version = "0.1.0", path = "../../crates/sashiko-ui-renderer", optional = true, features = ["d3d12", "vulkan", "presentation"] }
-sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../../crates/sashiko-renderer-pbr", optional = true, default-features = false }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 clipboard-win = { version = "5.4", optional = true }
 

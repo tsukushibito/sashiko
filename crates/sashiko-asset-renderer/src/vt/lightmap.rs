@@ -3,7 +3,7 @@
 //! Never downsample placement records, unrelated charts, or a packed mask as RGB.
 use super::{PageFormat, PageKey, PageLayout, PageProducer};
 use crate::invalid;
-use sashiko_renderer::pbr::LightmapPage;
+use sashiko_renderer_pbr::pbr::LightmapPage;
 use serde::{Deserialize, Serialize};
 use std::io;
 
@@ -93,7 +93,7 @@ impl LightmapTiles {
 
     /// Repack one complete level for ordinary, whole-chart streaming.
     /// Both paths consume the same filtered radiance, mask and border pixels.
-    pub fn surface_level(&self, mip: u8) -> sashiko_renderer::PipelineResult<LightmapPage> {
+    pub fn surface_level(&self, mip: u8) -> sashiko_renderer_pbr::PipelineResult<LightmapPage> {
         let data = self
             .levels
             .get(usize::from(mip))

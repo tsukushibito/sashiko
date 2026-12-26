@@ -1,5 +1,5 @@
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+use sashiko_renderer_pbr::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
@@ -9,7 +9,7 @@ use sashiko::{
     profiling::{FrameProfiler, cpu_times},
     window::{FrameSchedule, FrameThread, Presentation, WindowGame},
 };
-use sashiko_renderer::core::{PresentMode, PresentOutcome};
+use sashiko_renderer_pbr::core::{PresentMode, PresentOutcome};
 use serde_json::json;
 use std::{
     fs::File,

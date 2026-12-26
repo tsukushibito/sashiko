@@ -3,7 +3,7 @@ use super::{Editor, Result, editor::Orbit, panel};
 #[cfg(feature = "capture")]
 pub mod photo;
 use sashiko::space::OrbitView;
-use sashiko_renderer::view::{CameraView, ViewId};
+use sashiko_renderer_pbr::view::{CameraView, ViewId};
 use sashiko_vegetation_cook::{Vec3, tree::pine::Model};
 
 // Like the regular specimen, fit the inspection stage inside the studio

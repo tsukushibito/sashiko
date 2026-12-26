@@ -5,7 +5,7 @@ use crate::qa::Playback;
 use sashiko::{inspect::World, math::Vec3};
 use sashiko_inspector_core::{Session as Inspector, StdioPort};
 use sashiko_qa_core::{Controller, Frame, Info, Plane, Run};
-use sashiko_renderer::core::PresentOutcome;
+use sashiko_renderer_pbr::core::PresentOutcome;
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -56,7 +56,7 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
             let outcome = if !submitted {
                 s.renderer.draw_with_capture(
                     n.into(),
-                    sashiko_renderer::CapturePlane::Quality,
+                    sashiko_renderer_pbr::CapturePlane::Quality,
                     |frame| {
                         frame.set_display_delta(dt);
                         s.view.draw(frame, Some(&mut s.hud), &s.app.game, &s.menu)?;
@@ -258,7 +258,7 @@ impl Driver {
             _ => Err("two-pass occlusion requires Forward+".into()),
         }
     }
-    pub(super) fn material_lod(&self) -> Result<sashiko_renderer::model::MaterialLodMode> {
+    pub(super) fn material_lod(&self) -> Result<sashiko_renderer_pbr::model::MaterialLodMode> {
         Ok(self
             .run
             .material_lod

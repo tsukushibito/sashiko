@@ -196,7 +196,7 @@ def evaluate(args):
     report["binary_sha256"] = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
     report["shader_sha256"] = {
         p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted((ROOT / "crates/sashiko-renderer/shaders/ddgi").glob("*.spv"))
+        for p in sorted((ROOT / "crates/sashiko-renderer-pbr/shaders/ddgi").glob("*.spv"))
     }
     report["build"] = {
         "profile": "release",

@@ -3,7 +3,7 @@ use crate::{desktop::meadow::View, grass::Reference, texture::grass::Maps};
 use sashiko_environment::{
     Environment, Gust, Keyframe, SECOND, Settings, Time, Weather, WindSettings,
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     material::{LeafCluster, MaterialHandle, PbrMaterial},
     mesh::{ComputeSkinProgram, JointWeights, MeshData},
     pbr::PbrVertex,

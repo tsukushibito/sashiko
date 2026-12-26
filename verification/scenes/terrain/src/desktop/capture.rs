@@ -303,7 +303,10 @@ pub(super) fn shots(
     stage.finish(renderer)
 }
 
-pub(super) fn save_png(path: &Path, capture: sashiko_renderer::WindowCapture<'_>) -> Result<()> {
+pub(super) fn save_png(
+    path: &Path,
+    capture: sashiko_renderer_pbr::WindowCapture<'_>,
+) -> Result<()> {
     let srgb = std::array::from_fn::<_, 256, _>(|i| {
         let x = i as f32 / 255.;
         let y = if x <= 0.0031308 {

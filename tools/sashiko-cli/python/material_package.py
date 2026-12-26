@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[3]
-RENDERER = ROOT / "crates/sashiko-renderer"
+RENDERER = ROOT / "crates/sashiko-renderer-pbr"
 VALLEY = ROOT / "examples/echoes-of-the-valley"
 STUDIO = ROOT / "tools/sashiko-vegetation-studio"
 FRAME = ROOT / "verification/scenes/frame"

@@ -1,6 +1,6 @@
 //! Standalone setup shared by the DDGI test and benchmark hosts.
 use super::Result;
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     program::StaticRayQueryScene,
     vulkan::{RuntimeConfig, ValidationMode, VulkanRuntime},
 };

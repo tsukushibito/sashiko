@@ -1,6 +1,6 @@
 //! Orthographic wall, moving trail and spray, or a UI-only composition.
 //! Only the benchmark waits for each completion and samples one output pixel.
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         capacity::Preparation,
         graph::*,
@@ -14,7 +14,7 @@ use sashiko_vfx::*;
 use std::{error::Error, num::NonZeroUsize, path::Path, time::Duration};
 
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+use sashiko_renderer_pbr::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static ALLOC: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
@@ -151,7 +151,7 @@ fn main() -> Result<()> {
         |name| -> Result<_> {
             Ok(std::fs::read(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../crates/sashiko-renderer/standard-shaders")
+                    .join("../../../crates/sashiko-renderer-pbr/standard-shaders")
                     .join(fmt.asset_directory())
                     .join(format!("{name}.{}", fmt.extension())),
             )?)

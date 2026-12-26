@@ -40,7 +40,7 @@ pub use sashiko_vegetation as vegetation;
 #[cfg(feature = "vfx")]
 pub mod vfx {
     #[cfg(feature = "rendering")]
-    pub use sashiko_renderer::vfx::{VfxLayer, VfxPrograms, VfxTarget};
+    pub use sashiko_renderer_pbr::vfx::{VfxLayer, VfxPrograms, VfxTarget};
     pub use sashiko_vfx::*;
 }
 
@@ -49,7 +49,7 @@ pub mod ui;
 #[cfg(feature = "rendering")]
 pub mod view;
 #[cfg(feature = "rendering")]
-pub use sashiko_renderer::{passes::froxel, passes::post as post_process, world};
+pub use sashiko_renderer_pbr::{passes::froxel, passes::post as post_process, world};
 #[cfg(all(windows, feature = "presentation"))]
 pub mod window;
 

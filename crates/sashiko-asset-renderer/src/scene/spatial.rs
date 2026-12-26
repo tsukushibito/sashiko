@@ -2,7 +2,7 @@ use super::ScenePackage;
 use crate::ObjectStore;
 use crate::RenderMesh;
 use glam::Vec3;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     pbr::{Bounds, Sun, Transform, ViewCulling},
 };
@@ -12,8 +12,8 @@ pub trait RenderSettings {
     /// Convert the package's directional illuminance to the renderer's convention.
     fn sun(&self) -> PipelineResult<Sun>;
     /// Authored shadow settings, including those for a currently disabled sun.
-    fn shadow_settings(&self) -> sashiko_renderer::pbr::ShadowSettings;
-    fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings>;
+    fn shadow_settings(&self) -> sashiko_renderer_pbr::pbr::ShadowSettings;
+    fn direct_shadows(&self) -> Option<sashiko_renderer_pbr::pbr::ShadowSettings>;
 }
 impl RenderSettings for super::SceneSettings {
     fn sun(&self) -> PipelineResult<Sun> {
@@ -24,9 +24,9 @@ impl RenderSettings for super::SceneSettings {
         )?)
     }
 
-    fn shadow_settings(&self) -> sashiko_renderer::pbr::ShadowSettings {
-        let defaults = sashiko_renderer::pbr::ShadowSettings::default();
-        sashiko_renderer::pbr::ShadowSettings {
+    fn shadow_settings(&self) -> sashiko_renderer_pbr::pbr::ShadowSettings {
+        let defaults = sashiko_renderer_pbr::pbr::ShadowSettings::default();
+        sashiko_renderer_pbr::pbr::ShadowSettings {
             resolution: self.shadow_resolution,
             distance: self.shadow_distance,
             virtual_lod_bias: self.virtual_shadow_lod_bias,
@@ -35,7 +35,7 @@ impl RenderSettings for super::SceneSettings {
         }
     }
 
-    fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings> {
+    fn direct_shadows(&self) -> Option<sashiko_renderer_pbr::pbr::ShadowSettings> {
         (self.sun_lux > 0.).then(|| self.shadow_settings())
     }
 }
@@ -68,7 +68,7 @@ impl RenderDetail for super::StreamDetail {
 pub(super) fn select(
     scene: &mut ScenePackage,
     store: &ObjectStore,
-    cameras: &[sashiko_renderer::view::CameraView],
+    cameras: &[sashiko_renderer_pbr::view::CameraView],
     sun: Sun,
 ) -> PipelineResult<Bounds> {
     let index = SceneSpatialIndex::new(scene, store, 8.)?;

@@ -1,7 +1,7 @@
 //! Repeated, frozen studio exposures. Jitter the sub-pixel position and
 //! aperture independently. Resolve display-linear values before sRGB encoding.
 use super::{Editor, Framing, Result, SCALE};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     pbr::{Projection, ViewInput},
     view::CameraView,
 };

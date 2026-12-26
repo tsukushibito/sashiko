@@ -1,6 +1,6 @@
 //! Directional shadow controls shared by the game and the review host.
 use super::Result;
-use sashiko_renderer::passes::virtual_shadow::MeshletOptions;
+use sashiko_renderer_pbr::passes::virtual_shadow::MeshletOptions;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ShadowOptions {

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from build_material_programs import object_pairs
 
-RENDERER = Path("crates/sashiko-renderer")
+RENDERER = Path("crates/sashiko-renderer-pbr")
 REVIEWS = RENDERER / "src/shader_assets"
 FIXTURES = RENDERER / "tests/fixtures"
 OWNERS = Path("tools/sashiko-asset-cook/shaders/sample-layout.json")

@@ -1,7 +1,7 @@
 //! One opaque scene for the whole playable valley. Tile residency and raster
 //! LOD changes therefore don't invalidate a moving probe's lighting history.
 use super::*;
-use sashiko_renderer::ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WindowProbes};
+use sashiko_renderer_pbr::ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WindowProbes};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::desktop) enum Lighting {

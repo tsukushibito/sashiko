@@ -5,7 +5,7 @@ use super::{
 use ash::vk;
 use sashiko_asset::{ObjectStore, scene::ScenePackage};
 use sashiko_asset_renderer::scene::FilmRay;
-use sashiko_renderer::core::vulkan::{ValidationMode, ValidationMonitor, VulkanRuntime};
+use sashiko_renderer_pbr::core::vulkan::{ValidationMode, ValidationMonitor, VulkanRuntime};
 use std::{path::Path, sync::Arc};
 mod camera;
 pub use camera::FilmSampler;

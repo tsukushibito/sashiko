@@ -5,7 +5,6 @@
     any(feature = "vulkan", feature = "d3d12")
 ))]
 use sashiko::animation::CharacterCatalog;
-use sashiko_renderer::core as sashiko_renderer_core;
 use sashiko_renderer_core::{
     ImageFormat,
     capacity::{GraphRequirements, Preparation},
@@ -14,6 +13,7 @@ use sashiko_renderer_core::{
     program::*,
     runtime::{Runtime, RuntimeConfig, RuntimeLimits},
 };
+use sashiko_renderer_pbr::core as sashiko_renderer_core;
 use std::{
     error::Error,
     num::{NonZeroU32, NonZeroUsize},
@@ -22,7 +22,7 @@ use std::{
 };
 mod validation {
     use super::sashiko_renderer_core;
-    include!("../../../crates/sashiko-renderer/examples/support/validation.rs");
+    include!("../../sashiko-renderer/examples/support/validation.rs");
 }
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PALETTE: usize = 128 * 96;
@@ -114,14 +114,14 @@ fn compare(mut api: RuntimeConfig, vertex: bool, views: usize, crowd: Crowd) -> 
     let model = catalog.load(catalog.id("primary").unwrap())?;
     let clip = model.clip("walk").unwrap();
     let skin_program = if vertex {
-        sashiko_renderer::mesh::ComputeSkinProgram::metadata()
+        sashiko_renderer_pbr::mesh::ComputeSkinProgram::metadata()
     } else {
         let format = api.shader_format();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../crates/sashiko-renderer/standard-shaders")
+            .join("../../crates/sashiko-renderer-pbr/standard-shaders")
             .join(format.asset_directory())
             .join(format!("skin.comp.{}", format.extension()));
-        sashiko_renderer::mesh::ComputeSkinProgram::import(format, &std::fs::read(path)?)?
+        sashiko_renderer_pbr::mesh::ComputeSkinProgram::import(format, &std::fs::read(path)?)?
     };
     let skin = model
         .model()

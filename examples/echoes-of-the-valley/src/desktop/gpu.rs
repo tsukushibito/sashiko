@@ -1,7 +1,7 @@
 //! Explicit, fixed-length benchmark. Allocate before sampling, format after retirement.
 use super::{Result, WindowRenderer};
 use sashiko::profiling::WindowTimings;
-use sashiko_renderer::core::profiling::{GpuTiming, PassProfiler};
+use sashiko_renderer_pbr::core::profiling::{GpuTiming, PassProfiler};
 use serde_json::json;
 
 pub(super) struct Profile {

@@ -5,7 +5,7 @@ use crate::{
     scene::{ReflectionCapture, ReflectionCatalog},
 };
 mod index;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         graph::ImageDesc,

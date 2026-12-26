@@ -185,7 +185,7 @@ mod tests {
     }
 
     fn capacity(recovery: CapacityRecovery) -> AssetPrepareError {
-        use sashiko_renderer::core::capacity::{RuntimeCapacityError, RuntimeCapacityKind};
+        use sashiko_renderer_pbr::core::capacity::{RuntimeCapacityError, RuntimeCapacityKind};
         let cause: Box<dyn std::error::Error> = Box::new(RuntimeCapacityError::new(
             RuntimeCapacityKind::ExecutionSlots,
             recovery,

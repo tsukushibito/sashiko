@@ -1,4 +1,4 @@
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     passes::output::OutputFragment,
     shader_assets::{ShaderFormat, asset_path, module},
 };
@@ -27,7 +27,7 @@ fn import_packaged(cook: bool) -> Result<(), Box<dyn Error>> {
     } else {
         command.args(["package", "--source"]).arg(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../crates/sashiko-renderer/standard-shaders"),
+                .join("../../crates/sashiko-renderer-pbr/standard-shaders"),
         );
     }
     let result = command
@@ -64,7 +64,7 @@ fn cooked_shader_application_imports_verified_package() -> Result<(), Box<dyn Er
 }
 
 #[test]
-#[ignore = "requires sashiko-renderer/vulkan, pinned Vulkan SDK shader compiler and Python"]
+#[ignore = "requires sashiko-renderer-pbr/vulkan, pinned Vulkan SDK shader compiler and Python"]
 fn application_imports_freshly_cooked_shader() -> Result<(), Box<dyn Error>> {
     import_packaged(true)
 }
@@ -72,7 +72,7 @@ fn application_imports_freshly_cooked_shader() -> Result<(), Box<dyn Error>> {
 #[test]
 fn material_plan_shares_reachable_projections_on_all_backends() -> Result<(), Box<dyn Error>> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/sashiko-renderer/tests/material_graph");
+        .join("../../crates/sashiko-renderer-pbr/tests/material_graph");
     let plan = |api: &str, copies: usize| {
         let mut cmd = tool();
         cmd.args(["material-plan", "--backend", api, "--profile"])
@@ -127,7 +127,7 @@ fn material_plan_shares_reachable_projections_on_all_backends() -> Result<(), Bo
 #[test]
 fn webgpu_plan_reports_the_material_and_whole_fragment_budget() -> Result<(), Box<dyn Error>> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/sashiko-renderer/tests/material_graph");
+        .join("../../crates/sashiko-renderer-pbr/tests/material_graph");
     let profile = std::env::temp_dir().join(format!(
         "material-budget-{:016x}.json",
         getrandom::u64().map_err(std::io::Error::other)?

@@ -8,7 +8,7 @@ use sashiko::{
     math::{Pose3, Rotation3, Vec3},
     space::OrbitView,
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     material::{Materials, graph as ir},
     mesh::{MeshData, Meshes},
     pbr::{PbrVertex, Transform},

@@ -6,7 +6,7 @@ use sashiko::{
     },
     math::{Vec2, Vec3},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WindowProbes},
     pbr::DdgiView,
 };
@@ -255,7 +255,7 @@ impl Lab {
             let tracking = DdgiTracking::new(volume, 64, None, true)?.with_rough_reflections();
             let ranges: [_; rain::RECEIVERS.len() - 1] =
                 std::array::from_fn(|i| geo.faces[rain::RECEIVERS[i]].clone());
-            let wet = (route == "env-rain-gi").then(|| sashiko_renderer::ddgi::WetLayout {
+            let wet = (route == "env-rain-gi").then(|| sashiko_renderer_pbr::ddgi::WetLayout {
                 extent: rain::NORMAL_EXTENT.map(|x| x / 4),
                 center_xz: rain::GROUND.center.to_array(),
                 size_xz: rain::GROUND.size.to_array(),
@@ -385,7 +385,7 @@ impl Lab {
         self.maps.ibl.nits_per_unit = light.sky_lux;
         let exposure = PostProcessSettings {
             quality: if self.storm.is_some() {
-                sashiko_renderer::passes::post::PostProcessQuality::High
+                sashiko_renderer_pbr::passes::post::PostProcessQuality::High
             } else {
                 Default::default()
             },
@@ -482,7 +482,10 @@ impl Lab {
         }
         info
     }
-    pub(super) fn close(mut self, rt: &mut sashiko_renderer::core::runtime::Runtime) -> Result<()> {
+    pub(super) fn close(
+        mut self,
+        rt: &mut sashiko_renderer_pbr::core::runtime::Runtime,
+    ) -> Result<()> {
         if let Some(p) = self.probes.take() {
             p.release(rt)?;
         }

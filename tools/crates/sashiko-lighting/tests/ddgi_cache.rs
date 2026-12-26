@@ -1,6 +1,6 @@
 #![cfg(feature = "vulkan")]
 
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     graph::{Binding, BindingResource, BufferDesc, GraphPool},
     program::{
         BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
@@ -36,7 +36,7 @@ fn float_directional_samples_match_reference_and_accumulate_concurrently()
             },
             shaders: ShaderBinaries::vulkan(
                 include_bytes!(
-                    "../../../../crates/sashiko-renderer/shaders/ddgi/adgi-cache-check.spv"
+                    "../../../../crates/sashiko-renderer-pbr/shaders/ddgi/adgi-cache-check.spv"
                 )
                 .as_slice(),
             ),
@@ -44,7 +44,7 @@ fn float_directional_samples_match_reference_and_accumulate_concurrently()
     };
     let desc = BufferDesc { size: BYTES };
     let mut runtime = Runtime::new(
-        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+        RuntimeConfig::Vulkan(sashiko_renderer_pbr::core::runtime::VulkanConfig {
             validation: ValidationMode::Required,
             ..Default::default()
         }),

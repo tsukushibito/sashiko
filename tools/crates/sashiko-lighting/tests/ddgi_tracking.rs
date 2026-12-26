@@ -3,7 +3,7 @@
 mod coverage;
 #[path = "ddgi_tracking/sky.rs"]
 mod sky;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         GpuTiming,
         graph::{BufferDesc, GraphCapacity, GraphPool},
@@ -182,7 +182,7 @@ fn run(
             b,
             DdgiCamera { previous, current },
             DdgiLighting {
-                sun: sashiko_renderer::pbr::Sun::OFF,
+                sun: sashiko_renderer_pbr::pbr::Sun::OFF,
                 lights: &[],
                 frame: update,
                 seed: 0,
@@ -279,7 +279,7 @@ fn run(
             let mut retained = 0;
             let mut reset = 0;
             for (p, cell) in bytes.as_chunks::<{ 321 * 16 }>().0.iter().enumerate() {
-                let begin = 4 * p + sashiko_renderer::ddgi::FRAME_BYTES as usize;
+                let begin = 4 * p + sashiko_renderer_pbr::ddgi::FRAME_BYTES as usize;
                 let entry = u32::from_le_bytes(params[begin..begin + 4].try_into().unwrap());
                 let new = frame != 80 || p % 5 == 0;
                 assert_eq!(entry >> 31, u32::from(new));

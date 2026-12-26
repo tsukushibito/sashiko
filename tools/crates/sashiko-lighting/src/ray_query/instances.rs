@@ -1,7 +1,7 @@
 //! Synchronous scene producer for replay and measurement on the renderer's queue.
 use super::{Acceleration, Buffer, Commands, Device, Memory, Result, Usage, barrier, geometry};
 use ash::vk;
-use sashiko_renderer::core::{program::StaticRayQueryScene, vulkan::VulkanRuntime};
+use sashiko_renderer_pbr::core::{program::StaticRayQueryScene, vulkan::VulkanRuntime};
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
 /// A translated copy of an opaque mesh. Instances share its world-normal and material records.

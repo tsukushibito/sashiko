@@ -240,7 +240,7 @@ fn rename_preserves_save_id_and_edit_rebuilds_only_shared_paint() -> Result {
 #[test]
 fn target_policy_selects_image_storage_and_matching_normal_encoding() -> Result {
     use sashiko_asset::ImageBlobFormat::{Bc1Srgb, Bc3Srgb, Bc5, Rgba8, Rgba8Srgb};
-    use sashiko_renderer::material::NormalEncoding;
+    use sashiko_renderer_pbr::material::NormalEncoding;
     let project = Project::new()?;
     let policy = project.0.join("source/texture-policy.json");
     fs::remove_file(&policy)?;

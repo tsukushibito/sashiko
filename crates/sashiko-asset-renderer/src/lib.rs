@@ -5,7 +5,9 @@ use sashiko_asset::{
 };
 pub mod scene;
 pub mod vt;
-use sashiko_renderer::{PipelineResult, core::graph::ImageDesc, mesh::MeshData, pbr::PbrVertex};
+use sashiko_renderer_pbr::{
+    PipelineResult, core::graph::ImageDesc, mesh::MeshData, pbr::PbrVertex,
+};
 use std::io;
 
 fn invalid(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
@@ -13,11 +15,11 @@ fn invalid(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::
 }
 
 pub trait RenderMesh {
-    fn local_bounds(&self) -> PipelineResult<sashiko_renderer::pbr::Bounds>;
+    fn local_bounds(&self) -> PipelineResult<sashiko_renderer_pbr::pbr::Bounds>;
     fn mesh_data(&self) -> PipelineResult<MeshData>;
 }
 impl RenderMesh for MeshBlob {
-    fn local_bounds(&self) -> PipelineResult<sashiko_renderer::pbr::Bounds> {
+    fn local_bounds(&self) -> PipelineResult<sashiko_renderer_pbr::pbr::Bounds> {
         let mut min = glam::Vec3::splat(f32::INFINITY);
         let mut max = -min;
         for vertex in &self.vertices {
@@ -25,7 +27,10 @@ impl RenderMesh for MeshBlob {
             min = min.min(position);
             max = max.max(position);
         }
-        Ok(sashiko_renderer::pbr::Bounds::new(min.into(), max.into())?)
+        Ok(sashiko_renderer_pbr::pbr::Bounds::new(
+            min.into(),
+            max.into(),
+        )?)
     }
 
     fn mesh_data(&self) -> PipelineResult<MeshData> {
@@ -54,7 +59,7 @@ pub(crate) trait TextureFormat {
 impl TextureFormat for crate::ImageBlobFormat {
     fn descriptor(self, width: u32, height: u32, levels: u32) -> ImageDesc {
         let mut desc = ImageDesc::rgba8(width, height);
-        use sashiko_renderer::core::ImageFormat;
+        use sashiko_renderer_pbr::core::ImageFormat;
         desc.format = match self {
             Self::Bc1 => ImageFormat::Bc1RgbaUnorm,
             Self::Bc1Srgb => ImageFormat::Bc1RgbaSrgb,

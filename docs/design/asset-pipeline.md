@@ -280,9 +280,9 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 参照アプリの制作入力、カメラ・照明条件、出典は `verification/scenes/renderer/assets/<シーン名>/` で管理する。標準プログラムの HLSL は Renderer の `shaders/` に置く。アプリのプロファイルで選択したプログラムをクックし、承認済みのハッシュと照合して配布パッケージへ収録する。[サンプル用の事前クック](../development/shaders.md#sample-cook)では `standard-shaders/` などをローカルに作る。
 
-標準シェーダーを読み込むときは、[形式とモジュール名に対応する SHA-256](../../crates/sashiko-renderer/src/shader_assets.rs) をバイト列と照合する。クッカーは照合で得た値を配布目録に使う。PBR のステージは形式ごとの[キャッシュ](../../crates/sashiko-renderer/src/shader_assets/cache.rs)が照合済みの不変なバイト列を保持する。並行して同じステージを読み込んだ場合も、読み込んだ各バイト列を公開前に一度ずつ照合する。照合に失敗した入力は登録せず、再試行時には読み直す。入力元を切り替えるときはキャッシュを持つシェーダー資産を作り直す。
+標準シェーダーを読み込むときは、[形式とモジュール名に対応する SHA-256](../../crates/sashiko-renderer-pbr/src/shader_assets.rs) をバイト列と照合する。クッカーは照合で得た値を配布目録に使う。PBR のステージは形式ごとの[キャッシュ](../../crates/sashiko-renderer-pbr/src/shader_assets/cache.rs)が照合済みの不変なバイト列を保持する。並行して同じステージを読み込んだ場合も、読み込んだ各バイト列を公開前に一度ずつ照合する。照合に失敗した入力は登録せず、再試行時には読み直す。入力元を切り替えるときはキャッシュを持つシェーダー資産を作り直す。
 
-テスト用のスキン形式の正本は `sashiko-asset`、キャラクターカタログとポーズは `sashiko`、描画用フィクスチャは `sashiko-renderer` が所有する。再現用アーカイブは [検証の目的別](../verification/current.md#verification-layout) に配置し、大容量の証跡は Git LFS で管理する。個別の cook・撮影・配布作業の出力はメインチェックアウトの共有ディレクトリ `task-runs/<Beads ID>/` に置く。
+テスト用のスキン形式の正本は `sashiko-asset`、キャラクターカタログとポーズは `sashiko`、描画用フィクスチャは `sashiko-renderer-pbr` が所有する。再現用アーカイブは [検証の目的別](../verification/current.md#verification-layout) に配置し、大容量の証跡は Git LFS で管理する。個別の cook・撮影・配布作業の出力はメインチェックアウトの共有ディレクトリ `task-runs/<Beads ID>/` に置く。
 
 <a id="worktree-storage"></a>
 
@@ -369,7 +369,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 [Bistro の cook](../../verification/scenes/renderer/pipeline/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。
 
-標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/assets.md#asset-preparation)に示す。
+標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer-pbr/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer-pbr/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/assets.md#asset-preparation)に示す。
 
 **初版の装備経路。** Rust の制作ツールが静的 glTF をモデルローカル座標で変換し、メッシュ・標準 PBR 材質・用途別画像を個別の不変オブジェクトとして保存する。カタログの装備 ID は複数の部位を参照でき、部位ごとにメッシュ、材質、画像の版を結び付ける。画像の画素だけが変わった場合、同じ材質設定とメッシュを再利用して新しいカタログを公開する。[取込・配布の手順](../development/asset-tools.md#equipment-cook)
 

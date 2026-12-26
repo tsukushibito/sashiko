@@ -2,7 +2,7 @@
 //! against the four sides of the view before emitting any render objects.
 pub(super) mod layer;
 use super::{CameraView, Sun, Vec3, shadows};
-use sashiko_renderer::pbr::Projection;
+use sashiko_renderer_pbr::pbr::Projection;
 
 pub(super) struct Visibility {
     eye: Vec3,
@@ -97,7 +97,7 @@ impl Visibility {
 mod tests {
     use super::*;
     use sashiko::space::OrbitView;
-    use sashiko_renderer::view::ViewId;
+    use sashiko_renderer_pbr::view::ViewId;
 
     fn perspective(light: [f32; 3]) -> Visibility {
         let pose = OrbitView {

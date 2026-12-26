@@ -345,7 +345,7 @@ pub(super) fn placed_scene(
             return Err("material identity exceeds Vulkan's 24-bit custom index".into());
         }
         let rows: [[f32; 4]; 3] = std::array::from_fn(|r| placement.transform.map(|c| c[r]));
-        sashiko_renderer::pbr::Transform::new(rows)?;
+        sashiko_renderer_pbr::pbr::Transform::new(rows)?;
         for v in rows.into_iter().flatten() {
             records.extend(v.to_le_bytes());
         }

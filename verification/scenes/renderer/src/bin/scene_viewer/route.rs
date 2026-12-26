@@ -5,7 +5,7 @@ use super::{
 use sashiko_asset::scene::PerspectiveView;
 use sashiko_asset_renderer::scene::RenderCamera;
 use sashiko_asset_renderer::scene::SceneLoad;
-use sashiko_renderer::PipelineResult;
+use sashiko_renderer_pbr::PipelineResult;
 use std::{
     fs,
     io::{self, Write},
@@ -128,8 +128,9 @@ pub(super) fn record(
             return Err("route capture timed out".into());
         }
         if profiling {
-            let Some(sashiko_renderer::core::profiling::GpuTiming::Available { elapsed, .. }) =
-                renderer.last_capture_metrics().map(|m| m.gpu)
+            let Some(sashiko_renderer_pbr::core::profiling::GpuTiming::Available {
+                elapsed, ..
+            }) = renderer.last_capture_metrics().map(|m| m.gpu)
             else {
                 return Err("GPU timestamps unavailable".into());
             };

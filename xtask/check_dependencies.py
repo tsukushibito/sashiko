@@ -82,7 +82,7 @@ def local_dependencies(root, package, manifest):
         yield f"{manifest}: forbidden {dep['kind'] or 'normal'} dependency on {dep['name']} at {path}"
 
 
-def cpu_dependencies(root, packages):
+def rendering_dependencies(root, packages):
     """The render adapters must stay outside the portable data and query crates."""
     edges = {
         Path(pkg["manifest_path"]).parent: [
@@ -91,9 +91,22 @@ def cpu_dependencies(root, packages):
         ] for pkg in packages
     }
     crates = root / "crates"
-    renderers = {crates / "sashiko-renderer", crates / "sashiko-renderer-core"}
-    for name in ("asset", "material", "terrain", "streaming", "environment", "ui"):
-        start = crates / f"sashiko-{name}"
+    core = crates / "sashiko-renderer-core"
+    shared = crates / "sashiko-renderer"
+    pbr = crates / "sashiko-renderer-pbr"
+    renderers = {core, shared, pbr}
+    if core in edges.get(pbr, ()):
+        yield "Standard renderer must use the shared renderer's core API"
+    rules = [
+        (crates / f"sashiko-{name}", renderers, "CPU library depends on rendering")
+        for name in ("asset", "material", "terrain", "streaming", "environment", "ui")
+    ]
+    rules.extend([
+        (core, {shared, pbr}, "Renderer core depends on a higher layer"),
+        (shared, {pbr, crates / "sashiko-material"}, "Shared renderer depends on a material model"),
+        (crates / "sashiko-ui-renderer", {pbr}, "UI depends on standard scene rendering"),
+    ])
+    for start, forbidden, reason in rules:
         pending = [(start,)]
         seen = set()
         while pending:
@@ -102,15 +115,15 @@ def cpu_dependencies(root, packages):
             if last in seen:
                 continue
             seen.add(last)
-            if last in renderers:
-                yield "CPU library depends on rendering: " + " -> ".join(p.name for p in route)
+            if last in forbidden:
+                yield reason + ": " + " -> ".join(p.name for p in route)
                 continue
             pending.extend((*route, dep) for dep in edges.get(last, ()))
 
 
 def violations(metadata):
     root = Path(metadata["workspace_root"])
-    yield from cpu_dependencies(root, metadata["packages"])
+    yield from rendering_dependencies(root, metadata["packages"])
     for package in metadata["packages"]:
         manifest = Path(package["manifest_path"])
         dependencies = {dep["name"] for dep in package["dependencies"]}

@@ -1,7 +1,7 @@
 //! Single-view, headless wall time. Never wait for an individual page upload.
 //! A completed view supplies the demand set for the *next* frame.
-use sashiko_renderer::scene::ObjectLighting;
-#[path = "../../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+use sashiko_renderer_pbr::scene::ObjectLighting;
+#[path = "../../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use super::{
     Args, TIMEOUT,
@@ -11,7 +11,7 @@ use super::{
     workload::Workload,
 };
 use sashiko_asset::vt::Residency;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         capacity::{GraphRequirements, ResourceClass, WorkingSet},
@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sashiko_renderer::core::profiling::{GpuTiming, PassProfiler};
+use sashiko_renderer_pbr::core::profiling::{GpuTiming, PassProfiler};
 fn duration(t: GpuTiming) -> PipelineResult<std::time::Duration> {
     match t {
         GpuTiming::Available { elapsed, .. } => Ok(elapsed),
@@ -84,7 +84,7 @@ pub fn run(
         objects.push(object);
     }
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../crates/sashiko-renderer/standard-shaders");
+        .join("../../../crates/sashiko-renderer-pbr/standard-shaders");
     let format = opts.config()?.shader_format();
     let mut feedback = if maps.stream.is_some() {
         let program = FeedbackProgram::import(format, |module| -> PipelineResult<_> {
@@ -135,7 +135,7 @@ pub fn run(
     let mut renderer = setup.begin_with_runtime(rt)?.wait()?;
     let collector = opts
         .profile
-        .then(|| sashiko_renderer::core::profiling::PassProfiler::new(8, 512, 32768));
+        .then(|| sashiko_renderer_pbr::core::profiling::PassProfiler::new(8, 512, 32768));
     if let Some(c) = &collector {
         renderer.runtime().set_pass_profiler(Some(c.clone()))?;
         renderer.runtime().set_profiling(true)?;
@@ -175,7 +175,7 @@ pub fn run(
             next_view += Duration::from_secs_f64(1. / 60.);
         }
         #[cfg(feature = "memory-profiling")]
-        let memory = sashiko_renderer::core::measurement::Snapshot::now();
+        let memory = sashiko_renderer_pbr::core::measurement::Snapshot::now();
         let start = Instant::now();
         if step < count {
             let active = step >= WARMUP;
@@ -276,7 +276,7 @@ pub fn run(
         // In pipelined mode the first measured submission collects the last
         // warm-up view. Include that step, as well as the final drain.
         #[cfg(feature = "memory-profiling")]
-        let delta = sashiko_renderer::core::measurement::Snapshot::now().since(memory);
+        let delta = sashiko_renderer_pbr::core::measurement::Snapshot::now().since(memory);
         if active && reference.is_some() {
             deferred.push(times);
         } else if active {

@@ -59,7 +59,7 @@ full debug情報とstripなしだけを変更する。`release`は通常構成�
 PDBが存在しても行情報を得られるとは限らない。両構成を同条件で測り、debug情報を加えた差も記録する。
 helperは専用のCargo出力領域を作り、実行ファイル、対応するPDB、`manifest.json`を保存する。
 manifestにはCargoパッケージとexample、source/lock/toolchain、要求・実効feature、観測したCargo profile、EXE/PDBのhashとGUID/ageを含める。
-`--package sashiko-renderer`を選ぶと両crateのソースを記録する。
+`--package sashiko-renderer-pbr`を選ぶと両crateのソースを記録する。
 `scene-viewer` は、`renderer-scenes`と依存パッケージ（Renderer、Pipeline、サンプル補助）のソースをビルド記録に含める。
 BistroのRustレシピと固定条件`verification/scenes/renderer/assets/bistro/conditions.json`もsource hashの対象になる。
 capture/export/行解決は保存したbytesを再検証し、後のCargo buildで置換される`target/`のEXEを直接使わない。

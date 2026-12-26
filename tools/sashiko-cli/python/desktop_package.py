@@ -29,7 +29,7 @@ def shader_files(assets, project="renderer"):
 
 
 def _shared_stages():
-    renderer = Path("crates/sashiko-renderer")
+    renderer = Path("crates/sashiko-renderer-pbr")
     sources = {renderer / "standard-shaders", renderer / "canvas-shaders"}
     layout = json.loads((ROOT / "tools/sashiko-asset-cook/shaders/sample-layout.json").read_bytes())
     review = json.loads((ROOT / renderer / "src/shader_assets/standard-reviewed.json").read_bytes())["modules"]

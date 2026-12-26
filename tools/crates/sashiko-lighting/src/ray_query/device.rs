@@ -1,7 +1,7 @@
 //! Private, synchronous bake queue. Every submission retires before its borrowed buffers.
 use super::Result;
 use ash::vk;
-use sashiko_renderer::core::vulkan::VulkanExternalDevice;
+use sashiko_renderer_pbr::core::vulkan::VulkanExternalDevice;
 use std::sync::Arc;
 use vk_mem::Alloc;
 

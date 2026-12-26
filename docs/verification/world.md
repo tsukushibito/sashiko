@@ -819,7 +819,7 @@ GPU 合計は描画 Graph・別投入のページ更新・表示処理の合算�
 影や深度はフレームによって逆転し、影の更新は組ごとの差の中央値で Vulkan が 0.057 ms 短かった。
 全 962 組の GPU 合計の平均は 6.032 / 6.890 ms で、遅いフレームを含めると差は 0.858 ms に広がった。
 
-画面空間の遮蔽・反射のうち、[遮蔽を合成する処理](../../crates/sashiko-renderer/shaders/post/post.comp.hlsl)
+画面空間の遮蔽・反射のうち、[遮蔽を合成する処理](../../crates/sashiko-renderer-pbr/shaders/post/post.comp.hlsl)
 `post_occlude.comp` の平均差が 0.093 ms。半解像度の遮蔽を近傍 3×3 の深度・法線で重み付けして合成する。
 [比較スクリプト](../../verification/scenes/terrain/ground_pages.py)の `--against` で同じ処理単位の差を再集計できる。
 Vulkan で不透明描画と遮蔽合成を各 481 枚、[パス先頭のバリア直後で分割](../guides/profiling.md#vulkan-pass-split)した。
@@ -1092,9 +1092,9 @@ Vulkan は 145 枚目の (720, 840) で 0.142。同じ範囲で変更前と異�
   可視性バッファのシェーディング用 Compute。地形は各 API 48 本で、試作で選んだバイナリと一致した。
   既存の地形の承認値には直前の草の変更に伴う頂点 4 本の差もあり、試験用の合成材質にも以前の出力が残っていた。
   両方を現行ソースの生成物に揃えた。材質診断 8 モードの差分は対応する通常版の非 QA フラグメントに限られる。
-- 開発検証を有効にし、[仮想影](../../crates/sashiko-renderer/tests/virtual_shadow.rs)の
+- 開発検証を有効にし、[仮想影](../../crates/sashiko-renderer-pbr/tests/virtual_shadow.rs)の
   7 境界それぞれで、境界直前は細かい段、境界上は粗い段を選ぶことを両 API の読み戻しで確認した。
-  [カメラ](../../crates/sashiko-renderer/tests/camera_exposure.rs)は標準と高品質の AO・SSR、
+  [カメラ](../../crates/sashiko-renderer-pbr/tests/camera_exposure.rs)は標準と高品質の AO・SSR、
   39×35 を含む動的解像度で検査した。カメラ 8 件、[合成材質](../development/shaders.md#合成材質をコンパイルする) 6 件、仮想影 4 件が合格。
   Vulkan の [DDGI 受光](../../tools/crates/sashiko-lighting/tests/ddgi_camera.rs)は Forward+ と
   Visibility Buffer の追従 2 段と方向別の反射を含む 2 件、[両 API の DDGI 更新](../development/testing.md#ddgi-portable)は
@@ -1399,7 +1399,7 @@ GPU 合計 4.887 ms の描画があった。採用版の連続周回では再現
 
 4,096 m 版の D3D12 の 796 枚目で提示間隔が 21.391 ms になった。
 GPU 合計は 4.667 ms、地表 VT は 0.077 ms、合成元の転送は 0 バイト。
-[描画の投入枠が埋まっているとき](../../crates/sashiko-renderer/src/frame/window.rs)の
+[描画の投入枠が埋まっているとき](../../crates/sashiko-renderer-pbr/src/frame/window.rs)の
 `retry.graph_slot` が直前の 7,083 回から 38,985 回に増えた。
 `poll` は 1.071 → 6.200 ms、`yield` は 0.642 → 4.021 ms。
 これらは CPU 上で観測した待ちの状況で、枠が空くのが遅れた原因は特定していない。
@@ -1838,7 +1838,7 @@ Vulkan 雨天 DDGI、草なしで 121 フレームずつ歩行し、Terrain Lab 
 
 草の材質と照明の結合検査は、両 API の材質プログラムと照明モジュールを照合し、
 組み込みの全画面頂点シェーダーがある構成で照明プログラムの入出力と深度設定を確認する。
-`cargo xtask shaders cook` 後、`cargo test --locked -p sashiko-renderer --features vulkan --lib cooked_shader_ -- --ignored`
+`cargo xtask shaders cook` 後、`cargo test --locked -p sashiko-renderer-pbr --features vulkan --lib cooked_shader_ -- --ignored`
 を Vulkan 単独、`d3d12` 単独、`vulkan,d3d12` で実行し、各 11 件合格（後二者は `--release`）。
 バックエンドを指定しない `--no-default-features` でも草のモジュール検査に合格した。
 
@@ -2112,7 +2112,7 @@ $base = @("--source", "$meadow/terrain.json", "--assets", "$meadow/.sashiko/asse
 ビルド時間は約 96 秒。再試行時はコンパイルが省略されることがあるため、実際の重複時間を照合する。
 
 ```powershell
-cargo test --release --locked --no-run --lib --bins -p terrain-lab -p sashiko-terrain-editor -p sashiko-world-review-core -p sashiko-renderer -p sashiko-renderer-core --features native,memory-profiling
+cargo test --release --locked --no-run --lib --bins -p terrain-lab -p sashiko-terrain-editor -p sashiko-world-review-core -p sashiko-renderer-pbr -p sashiko-renderer-core --features native,memory-profiling
 ```
 
 | 条件 | 確定 p95 | 取り消し p95 | 塗装 p95 | 確定最大 | 取り消し最大 |
@@ -2200,7 +2200,7 @@ SSR を使った。[収録・照合手順](../../verification/scenes/terrain/REA
   地域や雨雲ごとの粒径・飛沫や個別カメラの応答への較正はしていない。
 - 90 mm/h の 30、60、120 Hz 収録で、同じ tick の追跡粒、着弾、飛沫、二次滴、波紋、空中候補が一致した。
   表示周期ごとの画像一致を求める検査ではない。雨粒の拒否は全条件で 0。
-  [描画テスト](../../crates/sashiko-renderer/src/vfx/gpu.rs)では幅 0.4 px の雨筋を 17 段階移動し、
+  [描画テスト](../../crates/sashiko-renderer-pbr/src/vfx/gpu.rs)では幅 0.4 px の雨筋を 17 段階移動し、
   受光量の変動が平均から ±10% 以内、遮蔽物の奥では 0。両 API の通常版と開発検証版で合格。
 - `stream`、`pool`、`bank`、`rut`、`grazing`、`pan`、`wade` の通常の降雨周期を各 241 枚、
   比較元と同じカメラ、露出、天候、時刻、水量、足の接触、音声で収録した。RGB のいずれかが 8 階調を
@@ -2256,7 +2256,7 @@ SSR を使った。[収録・照合手順](../../verification/scenes/terrain/REA
 視点、時刻、露出、雨量と音声の一致を確認。両 API に共通する 100 枚では
 表示 RGB の平均絶対差が最大 0.00952（0〜255）で、フレームごとの記録と音声は一致した。
 
-- [水槽試験](../../crates/sashiko-renderer/src/passes/water/gpu.rs)では水深 0、5 mm、5 cm、29 cm、1.5 m、
+- [水槽試験](../../crates/sashiko-renderer-pbr/src/passes/water/gpu.rs)では水深 0、5 mm、5 cm、29 cm、1.5 m、
   入射角 0°、50°、82°、清水と濁水の 30 条件を各 API で描画した。
   独立した倍精度の計算と半精度の出力を比較。透過率、反射率、屈折方向、水平移動量の
   各成分の絶対誤差は最大 0.000585 以下（許容 0.0018、移動量の単位は m）。
@@ -2607,10 +2607,10 @@ Forward+、2 段階の遮蔽判定、自動材質 LOD。カメラ、時刻、履
 フル HD の 3 枚で配置の増減は 0。物体 ID が変わった画素は順に 55,296、55,402、55,371。
 雲量、手前の花と遠くの樹冠の姿勢、影に差があり、比較した範囲では配置の消失や連続する残像は見えなかった。
 
-[風の実機試験](../../crates/sashiko-renderer/src/world/tests.rs)では、
+[風の実機試験](../../crates/sashiko-renderer-pbr/src/world/tests.rs)では、
 90° 向きを変えたカメラでも草の根元を固定し、CPU から求めた移動量と GPU の速度出力を照合した。
 カット、区画の差し替え、送信の破棄、表示しない収録が履歴に及ぼす影響も調べた。
-[雲の試験](../../crates/sashiko-renderer/src/passes/temporal/atmosphere_gpu.rs)では、
+[雲の試験](../../crates/sashiko-renderer-pbr/src/passes/temporal/atmosphere_gpu.rs)では、
 半幅 22 m の帯を通すと中央の雲が変わり、外側の左右は帯なしの出力と一致した。
 Vulkan・D3D12 合計で `world::tests::gpu`、`atmosphere_gpu`、`froxel::gpu` の 8 件と
 `--test world_scene` の 2 件を、通常と開発検証の両構成で確認した。開発検証には同期検証と GBV を含めた。
@@ -2836,7 +2836,7 @@ Vulkan の等速時は前回の変更前の記録が p95 17.69 ms、今回の同
 
 ### 再現性と検証範囲
 
-- `sashiko`、`sashiko-renderer`、`echoes-of-the-valley` の最適化ビルドで CPU 試験 209 件、既定機能なしで 177 件が成功した。両設定は重複する。先読みの優先順、キャンセル中や退役待ちの予算、容量不足時だけの再試行を含む。Clippy、整形、管理対象 ABI、パイプラインのマニフェスト、WGSL 199 件と wasm32 の release ビルド検査も成功した。ブラウザーでの植生描画は未確認。
+- `sashiko`、`sashiko-renderer-pbr`、`echoes-of-the-valley` の最適化ビルドで CPU 試験 209 件、既定機能なしで 177 件が成功した。両設定は重複する。先読みの優先順、キャンセル中や退役待ちの予算、容量不足時だけの再試行を含む。Clippy、整形、管理対象 ABI、パイプラインのマニフェスト、WGSL 199 件と wasm32 の release ビルド検査も成功した。ブラウザーでの植生描画は未確認。
 - D3D12 と Vulkan で広域描画と透明合成の実機試験 4 件を開発検証あり・なしの両方で実行した。開発検証ありのサンプルでは `--tour --stride 2 --frames 200 --world hiz --check-resize --shot ... --at 148` で 2 回のリサイズと撮影、`--small --frames 240 --editor --sculpt-preview` で地形造形のプレビューを確認した。検証の警告・エラーは 0 件。実機試験全体の再実行はしていない。
 - リサイズ後の 1280×720、148 枚目を前回の `sashiko-h0nu.6.1` の同じ API の画像と比較。RGB 各成分の平均絶対差（0〜255）は D3D12 で 0.023、Vulkan で 0.024、最大は両方とも 9 だった。連続した動きのちらつきはこの比較では判定できない。
 - エディター同梱 Windows 版の ZIP は 69,438,250 B。マニフェストの 676 ファイルの SHA-256 を照合し、両 API でゲームとエディターを起動した。ビルドは `python -B examples/echoes-of-the-valley/pipeline/package.py <空の出力先> --with-editor` を使う。
@@ -3114,7 +3114,7 @@ Vulkan の表示間隔の p99 は統合後の 20.38 ms から道と川を加え�
 | 対象の補正 | (368, 284) は手置きの岩、(576, 206) は要確認の木、(808, 375) は画像のみ、(595, 360) は地形。木の奥を明示して背後の地形を選択できた。 |
 | 人と Codex の往復 | Windows ランチャーから起動して画面全体を保存。CLI で景観と地形の 2 視点を撮影、日本語の指示と地形の提案を各 2 件登録した。2 視点の比較から 1 件を採用、1 件を却下すると採用分は 1 視点、変更ファイルは `2-4/terrain.json` と `3-4/terrain.json` に絞られた。 |
 | [競合・復旧と起動版](../../examples/echoes-of-the-valley/tests/review.rs) | 古い版、原本・起動版の不一致、満たせない依存、異なるトークンを拒否。指示の競合では下書きと外部版の両方を保持できた。原本の交換途中、再クック、同じ確定要求の再実行を試した。確定時に起動中の QA の変更格子は 0 点のまま。再起動後は採用版と同じ格子数で、手置きの配置を保って X/Z (50, 190) m の標高が 2 m 下がった。 |
-| [ウィンドウ撮影](../../crates/sashiko-renderer/tests/window_capture.rs) | 最適化した開発検証あり・なしでそれぞれ 2 件成功。表示色と深度、フィルム、解像度変更、スロットの使用中とリサイズを検証した。 |
+| [ウィンドウ撮影](../../crates/sashiko-renderer-pbr/tests/window_capture.rs) | 最適化した開発検証あり・なしでそれぞれ 2 件成功。表示色と深度、フィルム、解像度変更、スロットの使用中とリサイズを検証した。 |
 | 配布とシェーダー | 残響の谷のキャッシュ済み素材から Windows の ZIP を作成し、選択された起動版のファイル集合を検証。地形と手動配置を含む試験用の版でも区画ファイルを照合した。標準シェーダー再生成、202 件の WGSL、マニフェストとツール試験に合格した。 |
 
 ### 計測範囲と再現
@@ -3275,10 +3275,10 @@ D3D12 で `--ddgi-view indirect` を指定し、林床の間接光を変更前�
 
 ### 格子内の光と遮蔽の確認
 
-[霧の実機試験](../../crates/sashiko-renderer/src/passes/froxel/gpu.rs)では、片側が赤、反対側が緑、＋Z 方向だけに青を含む 4×4×4 のプローブを使った。
+[霧の実機試験](../../crates/sashiko-renderer-pbr/src/passes/froxel/gpu.rs)では、片側が赤、反対側が緑、＋Z 方向だけに青を含む 4×4×4 のプローブを使った。
 透過率が exp(−1) の一様な霧で、中心の赤・緑はそれぞれ散乱量の 1/2、青は 1/3 になった。距離のモーメントで赤を遮った状態で緑の照度を点灯・消灯・再点灯すると、履歴を使っても各フレームで緑の変化が反映された。
 格子の外では上半球の天空の放射輝度の 1/2 を使う。いずれも線形 RGB の許容誤差は 0.005 未満。
-D3D12 と Vulkan の release で開発用の検証を有効・無効に切り替え、どちらも上記の試験と[透明面を含む描画試験](../../crates/sashiko-renderer/tests/froxel.rs)を通過した。描画方式は Forward、Forward+、Deferred。
+D3D12 と Vulkan の release で開発用の検証を有効・無効に切り替え、どちらも上記の試験と[透明面を含む描画試験](../../crates/sashiko-renderer-pbr/tests/froxel.rs)を通過した。描画方式は Forward、Forward+、Deferred。
 
 谷でも `--small --check-resize --ddgi --forest-tour --mute --frames 96 --at 94 --shot resized.png` を実行した。1280×720 から 960×540 への変更と復帰を経て、各 API で開発検証付きと通常版の画像は全画素で一致した。
 
@@ -3409,7 +3409,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 1280×720 の左上を原点とし、空 (720, 641) と山 (720, 684) の周囲 9×9 画素で各色を平均した。空と山の RGB 各成分の差の絶対値を 3 色で平均すると、8 bit の表示値で 53.59 から 32.51 になった。この 2 地点で見た目の差を追う目安で、測光精度の指標には使わない。雲の有無で比較すると、X が 402 以上 1,279 未満、Y が 16 以上 460 未満の空を縦横 2 画素おきに取った赤成分の平均絶対差は 31.65。X が 1,052 以上 1,279 未満、Y が 690 以上 718 未満の山では同じ抽出の全 1,596 点で RGB 差 0。西と東の視点、FXAA も画面で確認した。
 
-[実機テスト](../../crates/sashiko-renderer/src/passes/temporal/atmosphere_gpu.rs)は 9×9 の黒い面で、水平視線の散乱光が 10、460、620、1,600 m の順に増え、最後は同じ向きの空の各成分と 2% 以内で一致することを検査する。手前の面による雲の完全な遮蔽、空の青み、設定を解除したときの背景も検査した。D3D12 と Vulkan の release で開発検証の有無を切り替えて成功。開発検証付きで既存の時間的合成 2 件、撮影 2 件、ウィンドウ寿命 1 件も成功。標準設定の往復と FXAA のリサイズで両 API の警告・エラーは 0 件。WebGPU は WGSL の生成・検証まで。ブラウザでの実機描画、他 GPU での負荷、光学的な参照解との比較は未実施。
+[実機テスト](../../crates/sashiko-renderer-pbr/src/passes/temporal/atmosphere_gpu.rs)は 9×9 の黒い面で、水平視線の散乱光が 10、460、620、1,600 m の順に増え、最後は同じ向きの空の各成分と 2% 以内で一致することを検査する。手前の面による雲の完全な遮蔽、空の青み、設定を解除したときの背景も検査した。D3D12 と Vulkan の release で開発検証の有無を切り替えて成功。開発検証付きで既存の時間的合成 2 件、撮影 2 件、ウィンドウ寿命 1 件も成功。標準設定の往復と FXAA のリサイズで両 API の警告・エラーは 0 件。WebGPU は WGSL の生成・検証まで。ブラウザでの実機描画、他 GPU での負荷、光学的な参照解との比較は未実施。
 
 ### 大気と雲を含む GPU 時間
 
@@ -3490,11 +3490,11 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 静止した右の草の水平隣接画素差は参照 17.10、変更前 16.49、High 等倍 15.02、50% で 15.12。細部の軟化は残る。各軸 2 倍の履歴は移動中の草に有効だったが、50% 描画での静止時の誤差と[履歴メモリ](../design/vulkan.md#時間的-aa-の合成)が増えるため任意とした。この比較は制御した横移動に限定され、風や姿勢が変化するプレイ全体を代表しない。
 
-[合成画像の回帰試験](../../crates/sashiko-renderer/tests/temporal/reconstruction.rs)に加え、D3D12 の High で縦縞、斜め縞、垂直な段差を投影位置で直接評価し、画素面積の積分値と比較した。入力は 56×29、75×39、112×58、表示は 112×58。移動は 0、0.1875、0.5、1.25 px/コマ、各 64 枚の後半 32 枚、外周 5 px を除く。移動した 9 条件の平均で通常履歴 → 各軸 2 倍履歴の縦縞の絶対誤差は 0.0496 → 0.0380、斜め縞は 0.0160 → 0.0158。段差の絶対誤差を横に積分した値は 0.210 → 0.110 px。いずれも段差から 3 px を超えた位置では段差成分の誤差が 0.0000。一定の奥行きと既知の速度に限定した試験。
+[合成画像の回帰試験](../../crates/sashiko-renderer-pbr/tests/temporal/reconstruction.rs)に加え、D3D12 の High で縦縞、斜め縞、垂直な段差を投影位置で直接評価し、画素面積の積分値と比較した。入力は 56×29、75×39、112×58、表示は 112×58。移動は 0、0.1875、0.5、1.25 px/コマ、各 64 枚の後半 32 枚、外周 5 px を除く。移動した 9 条件の平均で通常履歴 → 各軸 2 倍履歴の縦縞の絶対誤差は 0.0496 → 0.0380、斜め縞は 0.0160 → 0.0158。段差の絶対誤差を横に積分した値は 0.210 → 0.110 px。いずれも段差から 3 px を超えた位置では段差成分の誤差が 0.0000。一定の奥行きと既知の速度に限定した試験。
 
 #### GPU 時間と定常時のメモリ
 
-次は [復元パス](../../crates/sashiko-renderer/shaders/post/temporal_resolve.comp.hlsl)単独の GPU 時間。事前に用意した一様な RGBA16F の色と線形奥行き 7 m の平面で、ジッター差に描画画素単位の (0.3125, 0.1875) を加えた。色と統計を 2 組で交互に交換。High では過去色も束縛するが、遮蔽解除は起こさない。1 投入ごとに完了を待ち、60 回の予熱後に 240 回の Graph 時刻を計測。速度生成、復元後の処理、提示を含まない。
+次は [復元パス](../../crates/sashiko-renderer-pbr/shaders/post/temporal_resolve.comp.hlsl)単独の GPU 時間。事前に用意した一様な RGBA16F の色と線形奥行き 7 m の平面で、ジッター差に描画画素単位の (0.3125, 0.1875) を加えた。色と統計を 2 組で交互に交換。High では過去色も束縛するが、遮蔽解除は起こさない。1 投入ごとに完了を待ち、60 回の予熱後に 240 回の Graph 時刻を計測。速度生成、復元後の処理、提示を含まない。
 
 | 品質・入力 → 復元先 | D3D12 中央値 / p95（ms） | Vulkan 中央値 / p95（ms） |
 |---|---:|---:|
@@ -3531,14 +3531,14 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 4K の画質は配布版と同じ素材と `qa,capture` の実行ファイルを使い、`--4k --qa-wait-scene` で上記の入力後 3.5 秒待って静止画を各 1 枚撮影。D3D12 の等倍 High に対する表示画像の絶対誤差の平均（8 bit、Pillow の L 変換）は、中央 (960,670) の 1940×778 と右の草 (2048,720) の 240×64 で、67% High が 1.85 / 4.39、50% High が 2.30 / 3.98、50% FXAA が 3.90 / 11.39。50% High の D3D12 と Vulkan の中央の差は 0.04。等倍画像との差は 36 標本の参照値と区別する。
 
-[描画寸法の実機テスト](../../crates/sashiko-renderer/tests/camera_exposure.rs)と同じシーンを計測用コピーで 64×64 の表示にし、Forward・Forward+・Deferred と 2 API の組み合わせで毎投入 50 → 67 → 100% を反復。2 件ずつ描画、HUD、露出付きキャプチャを投入し、両方の結果を回収。60 投入の予熱後に各 240 投入、計 1,440 投入で Rust の確保・再確保・解放、Renderer が発行したネイティブ資源の生成・破棄、計測対象の VMA ホスト確保・再確保・解放はすべて 0。プールのリセットは各 480 回。1080p 出力の High 単独でも時間計測を外して上表の 3 入力を静止・移動で各 240 回確認した。ゲームのストリーミングやドライバー内部を含む全経路での保証はしていない。
+[描画寸法の実機テスト](../../crates/sashiko-renderer-pbr/tests/camera_exposure.rs)と同じシーンを計測用コピーで 64×64 の表示にし、Forward・Forward+・Deferred と 2 API の組み合わせで毎投入 50 → 67 → 100% を反復。2 件ずつ描画、HUD、露出付きキャプチャを投入し、両方の結果を回収。60 投入の予熱後に各 240 投入、計 1,440 投入で Rust の確保・再確保・解放、Renderer が発行したネイティブ資源の生成・破棄、計測対象の VMA ホスト確保・再確保・解放はすべて 0。プールのリセットは各 480 回。1080p 出力の High 単独でも時間計測を外して上表の 3 入力を静止・移動で各 240 回確認した。ゲームのストリーミングやドライバー内部を含む全経路での保証はしていない。
 
 #### 回帰試験と範囲
 
-- [時間的 AA](../../crates/sashiko-renderer/tests/temporal.rs)とカメラの試験など 63 件を選び、両 API を有効にした release で開発検証あり・なしの両方を実行した。検証の警告とエラーは 0 件。中心の固定、解像度変更、輪郭での速度、深度とマスクによる履歴の棄却、被覆率と事前露出の変化、過去色の復帰、発光消失、植生の動き、フィルム、VFX、影、リサイズを含む。以下で主要な試験を再実行できる。
+- [時間的 AA](../../crates/sashiko-renderer-pbr/tests/temporal.rs)とカメラの試験など 63 件を選び、両 API を有効にした release で開発検証あり・なしの両方を実行した。検証の警告とエラーは 0 件。中心の固定、解像度変更、輪郭での速度、深度とマスクによる履歴の棄却、被覆率と事前露出の変化、過去色の復帰、発光消失、植生の動き、フィルム、VFX、影、リサイズを含む。以下で主要な試験を再実行できる。
 
 ```powershell
-cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12,vfx,window-capture,presentation,development-validation --test temporal --test camera_exposure --test standard_motion --test world_scene --test window_capture -- --include-ignored --test-threads=1
+cargo test --locked --release -p sashiko-renderer-pbr --features vulkan,d3d12,vfx,window-capture,presentation,development-validation --test temporal --test camera_exposure --test standard_motion --test world_scene --test window_capture -- --include-ignored --test-threads=1
 ```
 
 - `python -B examples/echoes-of-the-valley/pipeline/package.py <出力先> --offline` で Windows 版を作成し、613 ファイルの内容を ZIP と照合。`--4k --tour --stride 2 --mute --frames 90` を D3D12 の 67% と Vulkan の 50% で実行。1080p の高速再生は D3D12 の 67%（stride 16）、Vulkan の 50% と各軸 2 倍履歴（stride 20）、D3D12 の 6 ms 目標（stride 20）の 3 条件で 15,430 tick 後に同じ拠点へ帰還し、地形の公開は各 41 回。3 条件とも提示間隔が 25 ms を超えるコマがあった。

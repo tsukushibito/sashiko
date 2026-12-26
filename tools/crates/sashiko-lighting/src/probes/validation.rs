@@ -1,6 +1,6 @@
 //! Cook-time interpolation check using the same SH and visibility convention as the renderer.
 use super::*;
-use sashiko_renderer::pbr::BakedLighting;
+use sashiko_renderer_pbr::pbr::BakedLighting;
 
 fn interpolate(volume: &BakedLighting, p: Vec3, n: Vec3) -> Vec3 {
     let data = volume.rgba32f();

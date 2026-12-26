@@ -246,7 +246,7 @@ python verification/benchmarks/renderer/raster_job_benchmark.py --exe target/rel
 **標準パイプライン・視錐台カリングを含む計測**。Windows上の物理GPUで、通常のRelease実行ファイルを使う。以下の各ランナーは空いている出力先を必要とする。1実行ごとにCPU affinityを設定して、同じカメラ軌道、材質、描画先、同時進行2フレームで最終GPU回収までを測る。
 
 ```powershell
-cargo build --release --locked -p sashiko-renderer --features vulkan,d3d12,presentation --example standard_scene_scaling --example packed_visibility_scaling
+cargo build --release --locked -p sashiko-renderer-pbr --features vulkan,d3d12,presentation --example standard_scene_scaling --example packed_visibility_scaling
 python verification/benchmarks/renderer/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-jobs" --objects 50000 --visible 10 50 100 --stages serial graph scene both native scene-graph-native auto --warmup 120 --frames 600 --repeats 3
 python verification/benchmarks/renderer/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-present" --present --extent 1920x1080 --objects 50000 --visible 50 --stages serial auto
 python verification/benchmarks/renderer/packed_visibility_benchmark.py --exe target/release/examples/packed_visibility_scaling.exe --output "$taskRun/packed-jobs" --objects 50000 --visible 10 50 100 --moving 0 500 --groups 1 --variants cpu cpu-all4 ranges4 direct-all gpu
@@ -266,7 +266,7 @@ D3D12の影用ヒープを確認するときは、`standard_scene_scaling` を�
 `--all-casters` は `shadow-static` と `shadow-dynamic` で全件を対象にする。各条件を別ファイルに保存する。
 
 ```powershell
-cargo build --locked --release -p sashiko-renderer --features d3d12,memory-profiling --example standard_scene_scaling
+cargo build --locked --release -p sashiko-renderer-pbr --features d3d12,memory-profiling --example standard_scene_scaling
 target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 --visible 100 --workload shadow-dynamic --all-casters --warmup 3 --frames 4 --capture --report "$taskRun/shadow-dynamic-all-casters.json"
 ```
 

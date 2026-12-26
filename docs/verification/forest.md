@@ -37,10 +37,10 @@
 
 ### 描画経路
 
-[混在する材質とマスク](../../crates/sashiko-renderer/tests/pbr_gpu.rs)、[物体のモーション](../../crates/sashiko-renderer/tests/camera_exposure.rs)、[仮想影のページ要求](../../crates/sashiko-renderer/tests/virtual_shadow.rs)の実機試験を Vulkan と D3D12 の両方で実行した。下のコマンドと、`development-validation` を外したコマンドで各 6 件が成功した。SPIR-V と DXIL は再生成した内容と照合し、同梱の WGSL は 208 モジュールを検証した。森林機能と WebGPU を有効にして `sashiko` を `wasm32-unknown-unknown` 向けにビルド検査した。Chrome 159.0.8154.58 の NVIDIA Ampere アダプターでは、[WebGPU ランタイムの回帰試験](../../xtask/verify/webgpu.py)を検証有効・無効で実行し、それぞれ 4 件が成功した。ブラウザーでは谷の映像と性能は測っていない。
+[混在する材質とマスク](../../crates/sashiko-renderer-pbr/tests/pbr_gpu.rs)、[物体のモーション](../../crates/sashiko-renderer-pbr/tests/camera_exposure.rs)、[仮想影のページ要求](../../crates/sashiko-renderer-pbr/tests/virtual_shadow.rs)の実機試験を Vulkan と D3D12 の両方で実行した。下のコマンドと、`development-validation` を外したコマンドで各 6 件が成功した。SPIR-V と DXIL は再生成した内容と照合し、同梱の WGSL は 208 モジュールを検証した。森林機能と WebGPU を有効にして `sashiko` を `wasm32-unknown-unknown` 向けにビルド検査した。Chrome 159.0.8154.58 の NVIDIA Ampere アダプターでは、[WebGPU ランタイムの回帰試験](../../xtask/verify/webgpu.py)を検証有効・無効で実行し、それぞれ 4 件が成功した。ブラウザーでは谷の映像と性能は測っていない。
 
 ```powershell
-cargo test --offline --locked --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,development-validation --test pbr_gpu --test virtual_shadow --test camera_exposure -- --ignored --test-threads=1 mixed_materials virtual_page_requests object_motion
+cargo test --offline --locked --release -p sashiko-renderer-pbr --no-default-features --features vulkan,d3d12,development-validation --test pbr_gpu --test virtual_shadow --test camera_exposure -- --ignored --test-threads=1 mixed_materials virtual_page_requests object_motion
 ```
 
 ## 配信と描画の判定
@@ -48,7 +48,7 @@ cargo test --offline --locked --release -p sashiko-renderer --no-default-feature
 - 谷の通常経路と大規模試験は同じレンダラーを使う。[負荷試験の配置](../../examples/echoes-of-the-valley/src/valley/forest_trial.rs)は 100 m 四方につき 16×16 本、20×20 区画。4 種類の生成木と、127 本ごとに取り込み木を 1 本使う。地面から 42 m の視点を 480 更新で南北に 1.6 km 動かし、向きを反転して元の場所へ戻る。試験用の起伏と環境光を使い、谷の探索や DDGI の負荷は含めない。
 - `forest-faults` は開始視点を渡さず、上位の階層を一様に読み込む。配置ファイルの非同期読み取り 1 回目を 200 ms 遅らせて失敗させ、37 回ごとに 35 ms の遅延を入れる。試験では通常時の初回進入、障害時の開始直後、折り返し、退去後の再訪を比較する。
 - `forest Survey` の `incomplete` は全ページの代表本数と 8 bit 表示率の積の和が総本数 × 255 と違った更新数。`ambiguous_shadow` は影の担当側の代表本数が総本数と違った更新数。いずれも視錐台で除外する前の階層に対する検査で、画素の被覆や実際の影の枚数とは区別する。`levels` は視界判定後にカメラに提出した LOD 0～3、単木の板、群木の件数。遷移中の両側も含む。
-- [階層とモデルのテスト](../../crates/sashiko-vegetation/src/forest/tests.rs)でページの予算、読み込み停止中の親の維持、再試行、影の担当、モーション ID を調べる。標準 PBR の[実機試験](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)は異なるアトラス区画でアルファテストと相補マスクを通った色と深度を読み戻す。
+- [階層とモデルのテスト](../../crates/sashiko-vegetation/src/forest/tests.rs)でページの予算、読み込み停止中の親の維持、再試行、影の担当、モーション ID を調べる。標準 PBR の[実機試験](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/mixed.rs)は異なるアトラス区画でアルファテストと相補マスクを通った色と深度を読み戻す。
 
 上段は開始地点をそろえた。開始視点を渡すと手前で枝葉が見え、開始視点を渡さずに読み込みを止めると近景にも粗い群木が残る。後者でも稜線と斜面には森が見える。下段は反転直後と、離れた地点を再び訪れたときの画面。カメラ切替時の横向きの板や浮いた樹冠を調べるときに使う。読み込み速度で細部や切替のタイミングは変わる。
 
@@ -207,7 +207,7 @@ D3D12 は準備した全枠を毎回走査していた。[使用したバッフ�
 
 変更前の `temporal motion` はカメラの速度に加えて大気と雲の積算も含んでいた。
 変更後は `temporal motion` と `temporal clouds` の合計を比較した。両 API とも平均 0.65 ms、p95 1.50 ms の目標を満たした。
-D3D12 の変更後の平均はカメラ速度と大気・合成が 0.1620 ms、[雲の積算](../../crates/sashiko-renderer/shaders/post/temporal_clouds.comp.hlsl)が 0.3456 ms。
+D3D12 の変更後の平均はカメラ速度と大気・合成が 0.1620 ms、[雲の積算](../../crates/sashiko-renderer-pbr/shaders/post/temporal_clouds.comp.hlsl)が 0.3456 ms。
 通常の大気を使う経路の測定で、Froxel 内の雲の積算は変更していない。
 
 `object motion` は物体の移動を深度が一致する画素に上書きする別パス。
@@ -259,8 +259,8 @@ D3D12 で `--shot` と `--at` を使い、樹冠と空が重なる 178 と、雲
 ### 回帰試験
 
 - [D3D12 の再利用試験](../../crates/sashiko-renderer-core/src/backends/d3d12/graph.rs)では、使わないバッファ枠に印を付け、画像クラスの 2 番目だけを使用した。取り消し、再記録、送信、完了、再取得を経て未使用枠を変更せず、使用したバッファと画像の読み戻しが一致することを検査する。
-- [速度と履歴の試験](../../crates/sashiko-renderer/tests/camera_exposure.rs)では 67 個の物体を 64 件ずつのページにまたがって配置し、前回の変換を使ったブラーと、カメラカットまたは世代の変更による履歴の破棄を調べる。
-- [大気の試験](../../crates/sashiko-renderer/src/passes/temporal/atmosphere_gpu.rs)では 9×9 の画像で右端の雲、地平線の下と手前の遮蔽、無効時に積算パスがないことを調べる。
+- [速度と履歴の試験](../../crates/sashiko-renderer-pbr/tests/camera_exposure.rs)では 67 個の物体を 64 件ずつのページにまたがって配置し、前回の変換を使ったブラーと、カメラカットまたは世代の変更による履歴の破棄を調べる。
+- [大気の試験](../../crates/sashiko-renderer-pbr/src/passes/temporal/atmosphere_gpu.rs)では 9×9 の画像で右端の雲、地平線の下と手前の遮蔽、無効時に積算パスがないことを調べる。
 - [フレームのメモリ試験](../../crates/sashiko-renderer-core/benches/frame_memory.rs)は `d3d12` で 48 枚、`d3d12-raster` と `d3d12-compute` で各 24 枚を計測し、いずれも準備後の Rust ヒープ操作とネイティブ資源の作成・破棄は 0 回だった。
 
 最適化ビルドで `development-validation` の有無を切り替え、両 API で大気、物体速度、動的解像度、キャプチャの破棄と再取得を確認した。

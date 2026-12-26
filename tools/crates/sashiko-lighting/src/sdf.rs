@@ -3,7 +3,7 @@
 use crate::bvh::Bvh;
 use glam::{DVec3, UVec3};
 use rayon::prelude::*;
-use sashiko_renderer::ddgi_sdf::{SUBCELLS, SUBDIVIDED, SdfGrid, Triangle};
+use sashiko_renderer_pbr::ddgi_sdf::{SUBCELLS, SUBDIVIDED, SdfGrid, Triangle};
 use std::io;
 
 const MAX_WORDS: usize = 96_000_000;

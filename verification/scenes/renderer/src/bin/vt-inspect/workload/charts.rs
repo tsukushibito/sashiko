@@ -1,7 +1,7 @@
 //! Sixteen independent synthetic UV2 charts. The same geometry can be
 //! replayed with one shared physical cache or a separate cache per chart.
 use super::*;
-use sashiko_renderer::pbr::SurfacePageRecord;
+use sashiko_renderer_pbr::pbr::SurfacePageRecord;
 const SIDE: u32 = 480;
 
 fn light(index: usize) -> PipelineResult<LightmapTiles> {

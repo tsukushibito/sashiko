@@ -1,6 +1,6 @@
 use crate::scene::ReflectionCapture;
 use glam::DVec3;
-use sashiko_renderer::pbr::{Bounds, Frustum, ViewInput};
+use sashiko_renderer_pbr::pbr::{Bounds, Frustum, ViewInput};
 use std::ops::Range;
 
 struct Node {

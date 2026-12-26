@@ -2,7 +2,7 @@
 //! reach the source, including in diagnostics-free builds.
 use super::Diagnostic;
 use sashiko_material::*;
-use sashiko_renderer::material::{ArgumentLayout, MaterialProjection};
+use sashiko_renderer_pbr::material::{ArgumentLayout, MaterialProjection};
 use std::fmt::Write;
 
 fn literal(x: f32) -> String {

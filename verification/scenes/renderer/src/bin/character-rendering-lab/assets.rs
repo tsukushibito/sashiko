@@ -4,7 +4,7 @@ use sashiko::{
     view::render_transform,
 };
 use sashiko_asset::AssetPackage;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::{
         AlphaMode, CharacterControls, EyeParams, MaterialTexture, Materials, SkinParams,
@@ -343,7 +343,10 @@ impl Studio {
                     // Translate back from the rotated pivot to keep the socket fixed.
                     transform.translation += pivot - rotation.rotate_vector(pivot);
                     transform.rotation = rotation;
-                    part.surface.character = part.surface.character.with_eye(shot.pupil, rotation.into())?;
+                    part.surface.character = part
+                        .surface
+                        .character
+                        .with_eye(shot.pupil, rotation.into())?;
                 }
                 part.transform = render_transform(transform)?;
                 out[count] = part;

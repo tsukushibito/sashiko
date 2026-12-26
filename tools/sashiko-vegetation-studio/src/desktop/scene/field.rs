@@ -11,7 +11,7 @@ use crate::{
 use grass::SurfaceMaps;
 use sashiko_environment::WindField;
 
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     model::{LodLayer, LodSelection, ScreenLod},
     pbr::PbrVertex,
 };
@@ -35,7 +35,7 @@ struct Clump {
 struct Batch {
     parts: Vec<Clump>,
     combined: Option<Clump>,
-    material: sashiko_renderer::material::MaterialHandle,
+    material: sashiko_renderer_pbr::material::MaterialHandle,
 }
 
 pub(super) struct Field {
@@ -79,7 +79,7 @@ impl Field {
             counts: [0; 6],
         })
     }
-    pub fn materials(&self) -> [sashiko_renderer::material::MaterialHandle; 15] {
+    pub fn materials(&self) -> [sashiko_renderer_pbr::material::MaterialHandle; 15] {
         std::array::from_fn(|i| {
             let group = if i / 5 == 1 {
                 self.verge.as_ref().unwrap_or(&self.plot)
@@ -232,8 +232,9 @@ impl Group {
                             indices.extend(mesh.indices.iter().map(|i| base + i));
                         }
                     }
-                    let handle =
-                        m.create(sashiko_renderer::mesh::MeshData::surface(&vertices, &indices)?)?;
+                    let handle = m.create(sashiko_renderer_pbr::mesh::MeshData::surface(
+                        &vertices, &indices,
+                    )?)?;
                     batch.combined = Some(Clump {
                         center: [0.; 2],
                         object: RenderObject::new(handle, batch.material),
@@ -249,7 +250,7 @@ impl Group {
                         p.uv,
                     )?);
                 }
-                let handle = m.create(sashiko_renderer::mesh::MeshData::surface(
+                let handle = m.create(sashiko_renderer_pbr::mesh::MeshData::surface(
                     &vertices,
                     &mesh.indices,
                 )?)?;

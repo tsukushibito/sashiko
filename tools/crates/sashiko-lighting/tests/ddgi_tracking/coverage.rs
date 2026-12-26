@@ -236,7 +236,7 @@ fn receiver_coverage_and_local_invalidation() -> Result<()> {
                 previous: camera(frame.saturating_sub(1)),
             },
             DdgiLighting {
-                sun: sashiko_renderer::pbr::Sun::OFF,
+                sun: sashiko_renderer_pbr::pbr::Sun::OFF,
                 lights: &[],
                 frame,
                 seed: 73,

@@ -1,7 +1,7 @@
 //! Check the generated part of the raster ABI, including stage/register spaces.
 //! DXC may prune any unused input, e.g. the entire opaque coverage block.
 use super::*;
-use sashiko_renderer::material::ArgumentLayout;
+use sashiko_renderer_pbr::material::ArgumentLayout;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn check_registers_and_buffer_size_on_both_targets() {
         let layout = ArgumentLayout {
-            projection: sashiko_renderer::material::MaterialProjection::Surface,
+            projection: sashiko_renderer_pbr::material::MaterialProjection::Surface,
             maps: 1,
             bytes: 32,
             uv0: true,

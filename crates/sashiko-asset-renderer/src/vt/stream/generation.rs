@@ -2,7 +2,7 @@
 //! into the stream's graph. One generated image contains all material planes.
 use super::*;
 use sashiko_asset::vt::{PageLayout, PageProducer};
-use sashiko_renderer::core::graph::{Graph, ImageHandle};
+use sashiko_renderer_pbr::core::graph::{Graph, ImageHandle};
 
 pub(super) const GENERATED: &str = "VT generated tile";
 pub(super) const COPY: &str = "VT generated copy";

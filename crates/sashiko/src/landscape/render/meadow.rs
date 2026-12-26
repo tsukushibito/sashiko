@@ -5,9 +5,9 @@ use crate::vegetation::grass::{
     render,
 };
 use render::atlas::{Image, PITCH, Table};
-use sashiko_renderer::meadow as gpu;
-use sashiko_renderer::pipeline::AssetPreparation;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::meadow as gpu;
+use sashiko_renderer_pbr::pipeline::AssetPreparation;
+use sashiko_renderer_pbr::{
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::LeafCluster,
     pbr::PbrVertex,
@@ -22,7 +22,7 @@ fn upload(
     let desc = ImageDesc::texture_2d(
         PITCH as u32,
         img.height,
-        sashiko_renderer::core::ImageFormat::Rgba32Float,
+        sashiko_renderer_pbr::core::ImageFormat::Rgba32Float,
     );
     let mut reserved = other.to_vec();
     reserved.extend([desc; 2]);
@@ -68,7 +68,7 @@ pub struct Grass {
     pub shadow_instances: usize,
 }
 fn images() -> [ImageDesc; 3] {
-    use sashiko_renderer::core::ImageFormat;
+    use sashiko_renderer_pbr::core::ImageFormat;
     let color = ImageDesc::texture_2d(2048, 2048, ImageFormat::Bc3RgbaSrgb);
     let linear = ImageDesc::texture_2d(2048, 2048, ImageFormat::Bc3RgbaUnorm);
     [color, linear, linear].map(|d| d.with_mip_levels(5))

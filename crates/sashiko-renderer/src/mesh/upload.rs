@@ -25,17 +25,22 @@ struct Transfer {
 }
 
 /// Exclusive setup borrows the registry until it publishes or restores these versions.
-pub(crate) struct MeshCheckpoint(Vec<(MeshHandle, Option<Resident>, super::Upload)>);
+#[must_use = "publish or roll back the staged versions before releasing the registry"]
+pub struct MeshCheckpoint<'a> {
+    meshes: &'a mut Meshes,
+    selected: Vec<MeshHandle>,
+    saved: Vec<(MeshHandle, Option<Resident>, super::Upload)>,
+}
 
-impl MeshCheckpoint {
-    pub(crate) fn begin(
-        meshes: &mut Meshes,
-        selected: &[MeshHandle],
+impl<'a> MeshCheckpoint<'a> {
+    pub fn begin(
+        meshes: &'a mut Meshes,
+        selected: Vec<MeshHandle>,
         runtime: &Runtime,
     ) -> Result<Self, AssetPrepareError> {
-        meshes.check_runtime(selected, runtime)?;
+        meshes.check_runtime(&selected, runtime)?;
         let mut saved = Vec::new();
-        for mesh in selected {
+        for mesh in &selected {
             let asset = meshes.assets.get_mut(mesh).expect("validated mesh");
             if !asset
                 .active
@@ -49,16 +54,33 @@ impl MeshCheckpoint {
                 ));
             }
         }
-        Ok(Self(saved))
+        Ok(Self {
+            meshes,
+            selected,
+            saved,
+        })
     }
 
-    pub(crate) fn finish(
+    pub fn meshes(&self) -> &Meshes {
+        self.meshes
+    }
+
+    /// Stage only the selection captured by this checkpoint.
+    pub fn stream_gpu(
         &mut self,
-        meshes: &mut Meshes,
-        commit: bool,
         runtime: &mut Runtime,
-    ) -> Result<(), ExecutionError> {
-        while let Some((mesh, old_active, old_upload)) = self.0.last_mut() {
+        pool: &mut GraphPool,
+        byte_budget: u64,
+    ) -> Result<MeshUploadProgress, AssetPrepareError> {
+        self.meshes
+            .stream_gpu(runtime, pool, &self.selected, byte_budget)
+    }
+
+    /// Commit after all uploads succeed or restore the previous versions.
+    /// Retry a failed rollback with the same runtime.
+    pub fn finish(&mut self, commit: bool, runtime: &mut Runtime) -> Result<(), ExecutionError> {
+        let meshes = &mut self.meshes;
+        while let Some((mesh, old_active, old_upload)) = self.saved.last_mut() {
             let asset = meshes
                 .assets
                 .get_mut(mesh)
@@ -91,7 +113,7 @@ impl MeshCheckpoint {
                 asset.active = old_active.take();
                 asset.upload = std::mem::take(old_upload);
             }
-            self.0.pop();
+            self.saved.pop();
         }
         Ok(())
     }
@@ -174,13 +196,16 @@ impl UploadBatch {
 }
 
 impl Meshes {
-    pub(crate) fn check_runtime(
+    pub fn check_runtime(
         &self,
         selected: &[MeshHandle],
         runtime: &Runtime,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), AssetPrepareError> {
         for mesh in selected {
-            let asset = &self.assets[mesh];
+            let asset = self
+                .assets
+                .get(mesh)
+                .ok_or_else(|| GraphError::invalid_input("unknown mesh handle"))?;
             if let Some(active) = &asset.active {
                 for buffer in active.buffers.iter().flatten() {
                     runtime.refresh_buffer(buffer.key())?;

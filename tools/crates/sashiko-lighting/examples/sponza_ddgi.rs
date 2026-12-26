@@ -1,7 +1,7 @@
 //! Offline matched-camera Sponza evaluation. Observer time is separate from the GI update.
 #[path = "sponza_ddgi/raster.rs"]
 mod raster;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         GpuTiming,
         graph::{BufferDesc, GraphCapacity, GraphPool},
@@ -16,8 +16,8 @@ use std::{error::Error, fs, io::Write, path::Path, time::Duration};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
-static ALLOCATOR: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
-    sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
+static ALLOCATOR: sashiko_renderer_pbr::core::measurement::CountingAllocator<std::alloc::System> =
+    sashiko_renderer_pbr::core::measurement::CountingAllocator::new(std::alloc::System);
 const WAIT: Duration = Duration::from_secs(60);
 const PIXELS: usize = 144 * 111;
 
@@ -144,7 +144,7 @@ fn main() -> Result<()> {
     let placement = DdgiPlacement::tracked(config, &triangles)?;
     let prepared = sashiko_lighting::prepare_opaque_ray_query_scene(
         &triangles,
-        sashiko_renderer::core::vulkan::RuntimeConfig {
+        sashiko_renderer_pbr::core::vulkan::RuntimeConfig {
             staging_bytes: (world
                 .len()
                 .max(receivers.len())
@@ -254,7 +254,7 @@ fn main() -> Result<()> {
             current: [x, y, z],
         };
         let lighting = DdgiLighting {
-            sun: sashiko_renderer::pbr::Sun::OFF,
+            sun: sashiko_renderer_pbr::pbr::Sun::OFF,
             lights: &[],
             frame,
             seed: 0,

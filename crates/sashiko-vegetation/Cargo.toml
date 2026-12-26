@@ -7,12 +7,12 @@ rust-version.workspace = true
 publish = false
 
 [features]
-renderer = ["dep:sashiko-renderer", "dep:sashiko-asset", "dep:sashiko-streaming"]
+renderer = ["dep:sashiko-renderer-pbr", "dep:sashiko-asset", "dep:sashiko-streaming"]
 
 [dependencies]
 sashiko-asset = { version = "0.1.0", path = "../sashiko-asset", optional = true }
 sashiko-streaming = { version = "0.1.0", path = "../sashiko-streaming", optional = true }
-sashiko-renderer = { path = "../sashiko-renderer", version = "0.1.0", optional = true, default-features = false }
+sashiko-renderer-pbr = { path = "../sashiko-renderer-pbr", version = "0.1.0", optional = true, default-features = false }
 sashiko-math = { path = "../sashiko-math", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 

@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-STANDARD = ROOT / "crates/sashiko-renderer/shaders"
+STANDARD = ROOT / "crates/sashiko-renderer-pbr/shaders"
 REVIEWS = STANDARD.parent / "src/shader_assets"
 MANIFEST = REVIEWS / "webgpu-manifest.json"
 LOCK = Path(__file__).with_name("dxil-toolchain.json")

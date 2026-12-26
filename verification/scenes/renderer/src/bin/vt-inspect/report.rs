@@ -4,7 +4,7 @@
 use super::{Args, residency::Bindings, workload::Workload};
 use sashiko_asset::vt::Residency;
 use sashiko_asset_renderer::vt::{Coverage, DebugView, FeedbackState};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     passes::vt::{FeedbackRaster, FeedbackSample},
 };
@@ -171,7 +171,7 @@ pub struct Results {
     frames: Vec<Row>,
     captures: Vec<Capture>,
     #[cfg(feature = "memory-profiling")]
-    pub memory: sashiko_renderer::core::measurement::Snapshot,
+    pub memory: sashiko_renderer_pbr::core::measurement::Snapshot,
 }
 impl Results {
     pub fn new(opts: &Args, mode: Residency) -> Self {

@@ -12,7 +12,7 @@
 ```sh
 python -B -m unittest discover -s tools/sashiko-asset-cook -p test_skin.py
 cargo xtask test --release -p sashiko-asset --test distribution
-cargo xtask test --release -p sashiko -p sashiko-lighting -p sashiko-renderer --features vulkan,d3d12,development-validation,animation --test skin_compare --test gpu --test pbr_gpu -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko -p sashiko-lighting -p sashiko-renderer-pbr --features vulkan,d3d12,development-validation,animation --test skin_compare --test gpu --test pbr_gpu -- --ignored --test-threads=1
 ```
 
 <a id="vt-evaluation"></a>
@@ -192,7 +192,7 @@ XY を分離すれば画像を登録するたびに他の画像のアドレス�
 旧方式からの負担はこの画面で要求用カラーの 2 枚合計が 259,200 B 増、GPU が約 6 / 4 µs 増。
 CPU は [常駐と要求の上限](../design/vulkan.md#vt-streaming) に合わせて記録を用意する。
 
-[共通参照を呼ぶ検査用シェーダー](../../crates/sashiko-renderer/shaders/material/vt_probe.comp.hlsl)
+[共通参照を呼ぶ検査用シェーダー](../../crates/sashiko-renderer-pbr/shaders/material/vt_probe.comp.hlsl)
 で 256×256 ページの 1 枚を使った。1920×1080 の連続領域を参照し、
 完全に常駐した場所と、半分が未常駐で最粗ページを読む場所を分けた。
 各方式を順序をずらして 12 回準備し 120 回測定した。物理枠の期待値と最粗への代替を
@@ -238,7 +238,7 @@ CPU は [常駐と要求の上限](../design/vulkan.md#vt-streaming) に合わ�
   32 bit ホストでは表現できないページ数や初期化用配列を確保前に拒否する。今回の実機は 64 bit。
   [分割索引](../../crates/sashiko-asset/src/vt/pack/directory.rs)は 4 KiB 単位の検査値をたどり、
   破損した枝を他のページと分離できた。`SVTPACK1` は再クックを要する。
-- [要求パスの実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/vt_feedback.rs)で、
+- [要求パスの実機テスト](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/vt_feedback.rs)で、
   481×241 texel の端数、UV2、最大の所有者番号、XY 各 65,535 と最粗 Mip 16 を照合した。
 - [公開 API の実機テスト](../../verification/scenes/renderer/tests/virtual_textures.rs)では
   Graph の空き不足後の再試行、読み込み失敗、旧版失効、親への代替、RVT の部分更新を確認した。
@@ -277,7 +277,7 @@ cargo xtask shaders materials --project renderer
 cargo test --locked --release -p sashiko-asset --features metrics --lib vt::
 cargo test --locked --release -p renderer-scenes --features scene-stream-metrics,d3d12,memory-profiling --test virtual_textures -- --ignored --test-threads=1 --nocapture
 cargo test --locked --release -p renderer-scenes --features scene-stream-metrics,d3d12,development-validation --test virtual_textures -- --ignored --test-threads=1
-cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test pbr_gpu vt_feedback -- --ignored --test-threads=1
+cargo test --locked --release -p sashiko-renderer-pbr --features vulkan,d3d12,development-validation --test pbr_gpu vt_feedback -- --ignored --test-threads=1
 ```
 
 <a id="shared-project-packages"></a>

@@ -51,7 +51,7 @@ $id = Split-Path -Leaf $taskRun
 
 **マテリアルの見た目**は、変更箇所が分かる小さな専用シーンを使い、カメラ、照明、解像度を固定して
 変更前後の静止画を比較する。例えば UV 勾配なら、斜めに見た細かい模様、切り抜きの輪郭と影を確認する。
-必要に応じて[深度や色の画素値](../../crates/sashiko-renderer/tests/material_graph.rs)も照合する。
+必要に応じて[深度や色の画素値](../../crates/sashiko-renderer-pbr/tests/material_graph.rs)も照合する。
 材質の試験にサンプルゲームは使わない。動きや速度が検証対象なら、専用シーンで該当する試験を選ぶ。
 
 ### 時間方向の変化を調べる場合
@@ -101,7 +101,7 @@ Windows の主スレッドに設定する [`windows.frame_thread`](../design/gam
 
 ネイティブのスコープ契約と定常時ヒープ、軽い加算の起床コスト、PoseBatch の連続実行・16 ms 休止後の p50 / p95 を確認する。PoseBatch は 16 / 64 関節、8 / 256 姿勢で最大並列度 1・2・4・8 を比較する。先頭 1/4 のみブレンドする条件も測る。カウンタ計測は別に実行する。
 
-CPU と Web のサンプルは `sashiko-heap` の `CountingAllocator` をグローバルアロケータに設定し、ジョブが合流した境界で `HeapSnapshot` の差分を取る。GPU の作成・破棄と VMA のホスト割り当ても測る描画ホストは `memory-profiling` と `sashiko_renderer::core::measurement::Snapshot` を使う。外部の描画ホストでスケジューラを計測するには、依存する `sashiko-renderer` の `scheduler-metrics` feature を有効にすると `JobSystem::scheduler_counts` が使える。
+CPU と Web のサンプルは `sashiko-heap` の `CountingAllocator` をグローバルアロケータに設定し、ジョブが合流した境界で `HeapSnapshot` の差分を取る。GPU の作成・破棄と VMA のホスト割り当ても測る描画ホストは `memory-profiling` と `sashiko_renderer_pbr::core::measurement::Snapshot` を使う。外部の描画ホストでスケジューラを計測するには、依存する `sashiko-renderer-pbr` の `scheduler-metrics` feature を有効にすると `JobSystem::scheduler_counts` が使える。
 
 ```sh
 cargo xtask test --release -p sashiko-jobs -p sashiko-animation
@@ -161,7 +161,7 @@ writer数4/5の境界、元の宣言順の競合pair、全access容量、read属
 [現在のGraph構築比較](../verification/rendergraph.md#rendergraph-hotspot-optimization)はsource/EXE/PDBのidentity、
 全独立process、個別sampleのp95、一般入力の交換条件、未実行範囲を記録している。
 
-`FrameGraph`は確定済み出力を持つ。標準snapshotの拡張と出力選択は`sashiko_renderer::techniques::unlit::snapshot::build_graph`のcallback内で行い、
+`FrameGraph`は確定済み出力を持つ。標準snapshotの拡張と出力選択は`sashiko_renderer_pbr::techniques::unlit::snapshot::build_graph`のcallback内で行い、
 `output()`／`readback()`のhandleを保存してから`compile()`へ渡す。任意の構築を続ける場合は
 `connect_graph`と通常のGraphを使い、確定済みの出力・所有情報を個別に変更しない。
 
@@ -216,8 +216,8 @@ Windows の CI は Playwright に固定した Chromium を使い、`--channel ch
 `acceleration` は通常の構築・圧縮・Refit、管理下の DDGI、4,096 配置の 3 シナリオを各 API で実行する。DDGI では TLAS 2 枠でのキャンセル後の再試行、更新を休んだ材質表、照明だけ見送ったときの履歴、追従格子の更新順、変形 2 件を 1 件ずつ構築したときの命中距離と法線を確認する。大規模配置の `record` は配置 1 件の変更から AS 記録まで、`frame` はレイ 1 本、読み戻し、完了待ちまで含む。`--nocapture` で各 12 回の暖機後の 64 回を表示する。
 
 ```powershell
-cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,memory-profiling,development-validation --test acceleration -- --ignored --test-threads=1
-cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture
+cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,memory-profiling,development-validation --test acceleration -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture
 cargo xtask test --release -p sashiko-asset-cook --features bake-vulkan,sashiko-lighting/development-validation --test scene_lighting -- --include-ignored --test-threads=1
 ```
 
@@ -226,7 +226,7 @@ AS の時間を詳しく比較する場合は開発検証を外し、同じリ�
 ```powershell
 $env:SASHIKO_AS_BENCH = '1'
 try {
-    cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture --skip 'managed::'
+    cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,memory-profiling --test acceleration -- --ignored --test-threads=1 --nocapture --skip 'managed::'
 } finally {
     Remove-Item Env:SASHIKO_AS_BENCH
 }

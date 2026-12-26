@@ -16,6 +16,7 @@ members = [
     "crates/sashiko-math",
     "crates/sashiko-physics",
     "crates/sashiko-renderer",
+    "crates/sashiko-renderer-pbr",
     "crates/sashiko-renderer-core",
     "crates/sashiko-streaming",
     "crates/sashiko-terrain",

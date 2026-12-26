@@ -3,7 +3,7 @@
 use super::{ImageRecipe, ImageRole, Result, TexturePolicy};
 use sashiko_asset::MaterialSlot;
 use sashiko_material as ir;
-use sashiko_renderer::core::program::{AddressMode, FilterMode, MipFilter, SamplerDescriptor};
+use sashiko_renderer_pbr::core::program::{AddressMode, FilterMode, MipFilter, SamplerDescriptor};
 use serde::Deserialize;
 use std::path::Path;
 

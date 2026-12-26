@@ -13,7 +13,7 @@ use sashiko_lighting::{
     BakeBackend, BakeScene, ProbeSettings, ProbeShOrder, ReflectionPlacementMethod,
     ReflectionPlacementSettings, Triangle,
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     material::AlphaMode,
     pbr::{BakedLighting, ReflectionProbeDesc, ReflectionProbes, SurfaceLightmapIndex, Transform},
 };

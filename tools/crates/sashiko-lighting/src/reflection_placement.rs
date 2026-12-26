@@ -1,5 +1,5 @@
 use crate::{BakeError, BakeScene, ReflectionProbeDesc, Vec3};
-use sashiko_renderer::pbr::ReflectionProbes;
+use sashiko_renderer_pbr::pbr::ReflectionProbes;
 
 mod fitting;
 pub use fitting::RankedCapture;

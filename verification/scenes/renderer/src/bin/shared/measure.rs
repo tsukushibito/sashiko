@@ -1,9 +1,9 @@
 //! Take diagnostics and serialize them outside the measured interval.
-use sashiko_renderer::{PipelineResult, core::runtime::Runtime};
+use sashiko_renderer_pbr::{PipelineResult, core::runtime::Runtime};
 use serde_json::Value;
 
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+use sashiko_renderer_pbr::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static ALLOCATOR: CountingAllocator<std::alloc::System> =

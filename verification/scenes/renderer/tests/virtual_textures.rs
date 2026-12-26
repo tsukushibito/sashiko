@@ -10,13 +10,13 @@ mod generation;
 #[path = "virtual_textures/pbr.rs"]
 mod pbr;
 mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
+    use sashiko_renderer_pbr::core as sashiko_renderer_core;
     include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 
 use sashiko_asset::vt::{AtlasLayout, PageKey, PageLayout, PageProducer, TexturePolicy};
 use sashiko_asset_renderer::vt::{VirtualPlan, VirtualTextures};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         capacity::Preparation,
@@ -37,8 +37,8 @@ use std::{
 
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
-static ALLOC: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
-    sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
+static ALLOC: sashiko_renderer_pbr::core::measurement::CountingAllocator<std::alloc::System> =
+    sashiko_renderer_pbr::core::measurement::CountingAllocator::new(std::alloc::System);
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 struct TestSurface(PageLayout);

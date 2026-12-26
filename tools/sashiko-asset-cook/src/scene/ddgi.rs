@@ -3,7 +3,7 @@
 use super::{Error, ScenePackage, object};
 use glam::Vec3;
 use sashiko_asset::{ObjectStore, scene::SceneDdgi};
-use sashiko_renderer::material::AlphaMode;
+use sashiko_renderer_pbr::material::AlphaMode;
 use std::path::Path;
 
 #[derive(serde::Deserialize)]

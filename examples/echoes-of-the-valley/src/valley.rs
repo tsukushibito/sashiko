@@ -699,7 +699,7 @@ mod tests {
     #[test]
     #[ignore = "run alone to isolate process-wide allocation counters"]
     fn profile_collision_loads() {
-        use sashiko_renderer::core::measurement::Snapshot;
+        use sashiko_renderer_pbr::core::measurement::Snapshot;
         #[cfg(feature = "review-cli")]
         let stage = sashiko_world_review_core::storage::Stage::new(&std::env::temp_dir()).unwrap();
         #[cfg(feature = "review-cli")]

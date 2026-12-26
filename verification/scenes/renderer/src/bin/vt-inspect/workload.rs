@@ -10,7 +10,7 @@ use sashiko_asset::{
 use sashiko_asset_renderer::RenderImage;
 use sashiko_asset_renderer::scene::RenderCamera;
 use sashiko_asset_renderer::vt::{LightmapFlags, LightmapTiles};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::graph::ImageDesc,
     pbr::{LightmapPage, PbrVertex, Sun, SurfaceLightmapIndex},
@@ -127,7 +127,7 @@ impl Workload {
     pub fn predict(
         &self,
         frames: u8,
-        raster: &sashiko_renderer::passes::vt::FeedbackRaster,
+        raster: &sashiko_renderer_pbr::passes::vt::FeedbackRaster,
         stream: &mut sashiko_asset_renderer::vt::VirtualTextures,
     ) -> PipelineResult<()> {
         if frames == 0 {
@@ -266,7 +266,9 @@ impl Workload {
                 ..Default::default()
             };
             for object in &scene.placements {
-                let Some(key) = object.surface.lightmap else { continue };
+                let Some(key) = object.surface.lightmap else {
+                    continue;
+                };
                 if !selection.placements().contains_key(&key) {
                     continue;
                 }

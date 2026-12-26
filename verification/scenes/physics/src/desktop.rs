@@ -1,7 +1,7 @@
 mod hud;
 mod view;
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::Snapshot;
+use sashiko_renderer_pbr::core::measurement::Snapshot;
 
 use crate::{Lab, Options, Result, Scene};
 use sashiko::{
@@ -9,7 +9,7 @@ use sashiko::{
     space::OrbitView,
     window::{KeyCode, Presentation, WindowControls, WindowGame, WindowHost},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     WindowRenderer,
     core::{
         PresentOutcome,
@@ -208,12 +208,13 @@ impl WindowGame<Input> for Session {
     }
 
     fn draw(&mut self) -> Result<Presentation> {
-        let draw = |frame: &mut sashiko_renderer::Frame<'_>| self.stage.draw(frame, &self.player);
+        let draw =
+            |frame: &mut sashiko_renderer_pbr::Frame<'_>| self.stage.draw(frame, &self.player);
         #[cfg(feature = "capture")]
         let result = if self.shot.is_some() && self.renderer.capture_available() {
             self.renderer.draw_with_capture(
                 0,
-                sashiko_renderer::CapturePlane::DisplayColor,
+                sashiko_renderer_pbr::CapturePlane::DisplayColor,
                 draw,
             )?
         } else {

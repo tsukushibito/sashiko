@@ -263,14 +263,14 @@ impl Meshes {
     }
 
     /// After import_mesh has validated this pose for the recorded draw.
-    pub(crate) fn cpu_pose_bytes(&self, id: SkinPoseId) -> Option<&[u8]> {
+    pub fn cpu_pose_bytes(&self, id: SkinPoseId) -> Option<&[u8]> {
         match &self.poses.get(&id)?.data {
             PoseData::Cpu { bytes, .. } => Some(bytes),
             PoseData::Compute(_) => None,
         }
     }
 
-    pub(crate) fn shadow_count(&self, mesh: MeshHandle) -> Result<usize, GraphError> {
+    pub fn shadow_count(&self, mesh: MeshHandle) -> Result<usize, GraphError> {
         let asset = self
             .assets
             .get(&mesh)
@@ -282,7 +282,7 @@ impl Meshes {
             .max(asset.drawable_layout().shadow_proxies.len()))
     }
 
-    pub(crate) fn collect_shadows(
+    pub fn collect_shadows(
         &self,
         source: (MeshHandle, Option<SkinPoseId>),
         transform: Transform,
@@ -334,7 +334,7 @@ impl Meshes {
         Ok(())
     }
 
-    pub(crate) fn pose_metadata(
+    pub fn pose_metadata(
         &self,
         id: SkinPoseId,
         mesh: MeshHandle,
@@ -347,7 +347,7 @@ impl Meshes {
         Ok((pose.bounds, pose.revision))
     }
 
-    pub(crate) fn reserve_poses(
+    pub fn reserve_poses(
         &self,
         prep: &mut Preparation,
         poses: impl IntoIterator<Item = (MeshHandle, SkinPoseId)>,
@@ -392,7 +392,8 @@ impl Meshes {
 
 /// One preallocated sample for a BLAS built ahead of its TLAS. The owning
 /// scene entry associates the sample with exactly one mesh and pose.
-pub(crate) struct PoseSnapshot {
+pub struct PoseSnapshot {
+    id: SkinPoseId,
     revision: u64,
     bounds: Bounds,
     data: PoseData,
@@ -400,11 +401,7 @@ pub(crate) struct PoseSnapshot {
 
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 impl PoseSnapshot {
-    pub(crate) fn prepare(
-        meshes: &Meshes,
-        id: SkinPoseId,
-        mesh: MeshHandle,
-    ) -> Result<Self, GraphError> {
+    pub fn prepare(meshes: &Meshes, id: SkinPoseId, mesh: MeshHandle) -> Result<Self, GraphError> {
         let pose = meshes
             .poses
             .get(&id)
@@ -420,15 +417,18 @@ impl PoseSnapshot {
             },
         };
         Ok(Self {
+            id,
             revision: 0,
             bounds: pose.bounds,
             data,
         })
     }
-    pub(crate) fn capture(&mut self, meshes: &Meshes, id: SkinPoseId) {
-        // The pose identity and storage shape are immutable. Planning checked
-        // the same pose against this mesh during the current shared borrow.
-        let pose = &meshes.poses[&id];
+    pub fn capture(&mut self, meshes: &Meshes) -> Result<(), GraphError> {
+        // Pose IDs are globally unique. A live pose never changes storage shape.
+        let pose = meshes
+            .poses
+            .get(&self.id)
+            .ok_or_else(|| GraphError::invalid_input("snapshot pose no longer registered"))?;
         match (&mut self.data, &pose.data) {
             (PoseData::Compute(dst), PoseData::Compute(src)) => dst.copy_from_slice(src),
             (PoseData::Cpu { bytes: dst, .. }, PoseData::Cpu { bytes: src, .. }) => {
@@ -438,6 +438,19 @@ impl PoseSnapshot {
         }
         self.revision = pose.revision;
         self.bounds = pose.bounds;
+        Ok(())
+    }
+
+    /// Import the captured pose into a fresh graph, even if the live pose moved.
+    pub fn import(
+        &self,
+        graph: &mut Graph,
+        poses: &mut FramePoses,
+        meshes: &Meshes,
+        mesh: MeshHandle,
+    ) -> Result<Mesh, GraphError> {
+        let posed = poses.record_sample(graph, meshes, self.id, mesh, Some(self))?;
+        meshes.import_geometry(graph, mesh, Some(posed))
     }
 }
 
@@ -453,13 +466,38 @@ pub struct PosedStream {
     pub(crate) vertices: BufferHandle,
     pub(super) bounds: Bounds,
 }
+impl PosedStream {
+    pub fn vertices(self) -> BufferHandle {
+        self.vertices
+    }
+    pub fn revision(self) -> u64 {
+        self.revision
+    }
+}
 impl FramePoses {
-    pub(crate) fn reserve(&mut self, poses: usize) {
+    /// Reuse the scene's pose cache when available, falling back to this cache
+    /// for standalone recording. A stream cannot be paired with a different mesh.
+    pub fn import(
+        &mut self,
+        graph: &mut Graph,
+        streams: MeshStreams<'_>,
+        mesh: MeshHandle,
+        pose: Option<SkinPoseId>,
+    ) -> Result<Mesh, GraphError> {
+        let stream = match pose {
+            Some(id) if streams.poses.is_some() => Some(streams.pose_stream(graph, id, mesh)?),
+            Some(id) => Some(self.record(graph, streams.meshes, id, mesh)?),
+            None => None,
+        };
+        streams.meshes.import_geometry(graph, mesh, stream)
+    }
+
+    pub fn reserve(&mut self, poses: usize) {
         self.streams.clear();
         self.streams.reserve(poses);
     }
 
-    pub(crate) fn begin(&mut self, graph: u64) {
+    pub fn begin(&mut self, graph: u64) {
         self.graph = graph;
         self.streams.clear();
     }
@@ -492,6 +530,11 @@ impl FramePoses {
             .get(&mesh)
             .ok_or_else(|| GraphError::invalid_input("unknown skin mesh"))?;
         let pose = meshes.pose(id, mesh, asset.drawable_layout())?;
+        if snapshot.is_some_and(|s| s.id != id || s.revision == 0) {
+            return Err(GraphError::invalid_input(
+                "expected a captured sample of the same pose",
+            ));
+        }
         let (revision, bounds, data) = snapshot
             .map_or((pose.revision, pose.bounds, &pose.data), |s| {
                 (s.revision, s.bounds, &s.data)
@@ -624,7 +667,7 @@ mod tests {
             .unwrap();
         let id = meshes.create_pose(mesh).unwrap();
         let mut held = PoseSnapshot::prepare(&meshes, id, mesh).unwrap();
-        held.capture(&meshes, id);
+        held.capture(&meshes).unwrap();
         let moved = Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 3.]]).unwrap();
         meshes.set_joint_transforms(id, &[moved]).unwrap();
 

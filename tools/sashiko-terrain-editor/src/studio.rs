@@ -17,7 +17,7 @@ pub(super) fn run(
     folder: &Path,
     source: TerrainDocument,
 ) -> Result<()> {
-    use sashiko_renderer::core::PresentOutcome;
+    use sashiko_renderer_pbr::core::PresentOutcome;
     let review = TerrainReview::open(folder, || source)?;
     restore_palette(assets, review.cook())?;
     if !options.bare_ground && !plant_ids(&review.cook().document().scene).is_empty() {

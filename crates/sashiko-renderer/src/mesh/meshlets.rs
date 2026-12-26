@@ -23,7 +23,7 @@ pub enum ShadowPartition<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ShadowMeshlet {
+pub struct ShadowMeshlet {
     pub bounds: Bounds,
     pub first_index: u32,
     pub index_count: u32,
@@ -265,7 +265,7 @@ fn union(a: Bounds, b: Bounds) -> Result<Bounds, GraphError> {
 }
 
 impl Meshes {
-    pub(crate) fn shadow_meshlets(&self, mesh: MeshHandle) -> Option<Arc<[ShadowMeshlet]>> {
+    pub fn shadow_meshlets(&self, mesh: MeshHandle) -> Option<Arc<[ShadowMeshlet]>> {
         // Match the resident index buffer even during a staged replacement.
         self.assets
             .get(&mesh)?

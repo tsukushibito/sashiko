@@ -5,7 +5,7 @@ use super::{
     Visibility,
 };
 use crate::{Mesh, model::VIEW_COUNT};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult as Result,
     core::graph::ImageDesc,
     material::{AlphaMode, MaterialHandle, MaterialTexture, Materials, graph as ir},

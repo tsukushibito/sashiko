@@ -1,5 +1,4 @@
 //! Read a cooked scene once, then transfer its data to the application's device.
-use sashiko_renderer::scene::ObjectLighting;
 use super::{DisplayScene, PlacementLod, SurfaceLod, reflections, streaming};
 use crate::{
     BlobRef, MeshBlob, ObjectStore,
@@ -14,7 +13,8 @@ use crate::{
 };
 use glam::{Mat4, Vec3};
 use sashiko_material::{MaterialLods, MaterialTemplate};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::scene::ObjectLighting;
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::{MaterialHandle, Materials, PbrMaterial, graph_sampler},
@@ -340,7 +340,7 @@ impl SceneLoad {
                 let mut caster = RenderObject::new(piece, material).with_transform(t);
                 caster.camera_visible = false;
                 caster.surface.indirect_shadow_source =
-                    sashiko_renderer::scene::IndirectShadowSource::Disabled;
+                    sashiko_renderer_pbr::scene::IndirectShadowSource::Disabled;
                 objects.push(caster);
             }
         }
@@ -540,7 +540,7 @@ fn lighting(
     bake: &SceneBake,
     store: &ObjectStore,
 ) -> PipelineResult<(SurfaceLightmaps, Option<ReflectionProbes>)> {
-    use sashiko_renderer::pbr::SurfaceLightmapIndex;
+    use sashiko_renderer_pbr::pbr::SurfaceLightmapIndex;
     let index = SurfaceLightmapIndex::from_bytes(&store.load(&bake.index)?[..])?;
     let diffuse = store.load(&bake.diffuse)?;
     let pages: HashMap<_, _> = bake.pages.iter().map(|p| (p.hash, p)).collect();

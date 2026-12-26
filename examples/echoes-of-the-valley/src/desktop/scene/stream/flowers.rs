@@ -8,7 +8,7 @@ use sashiko::vegetation::{
     },
     herb::HerbKind,
 };
-use sashiko_renderer::core::runtime::TextureUpload;
+use sashiko_renderer_pbr::core::runtime::TextureUpload;
 
 const PIXELS: usize = TreeMap::Twigs.mip_bytes() + TreeMap::TwigDetail.mip_bytes();
 const fn vertices(kind: HerbKind) -> usize {

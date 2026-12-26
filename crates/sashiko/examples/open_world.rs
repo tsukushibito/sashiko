@@ -17,7 +17,7 @@ use sashiko::{
     space::{NavMesh, OrbitCamera, WalkTriangle},
     streaming::{RegionId, Regions, Request},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     passes::temporal::{SurfacePoint, TemporalJitter},
     view::ViewId,
 };
@@ -32,7 +32,7 @@ use std::{
 
 const SIDE: f32 = 8.;
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+use sashiko_renderer_pbr::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);

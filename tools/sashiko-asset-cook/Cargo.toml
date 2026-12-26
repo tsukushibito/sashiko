@@ -22,7 +22,7 @@ sashiko-lighting = { version = "0.1.0", path = "../crates/sashiko-lighting" }
 half = "2.7.1"
 bevy_mikktspace = "1.0.0"
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", features = ["material"] }
-sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", default-features = false }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../../crates/sashiko-renderer-pbr", default-features = false }
 getrandom = "0.4.3"
 glam = "0.30"
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "extras", "extensions", "KHR_materials_emissive_strength"] }

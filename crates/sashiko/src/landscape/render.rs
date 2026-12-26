@@ -1,7 +1,7 @@
 //! Prepared rendering, virtual shadows, water and wet ray-query lighting.
 use super::{TerrainRuntime as Ground, TerrainSurface};
 use crate::environment::water::TerrainWater;
-use sashiko_renderer::pbr::{Projection, ViewInput};
+use sashiko_renderer_pbr::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
 pub use geometry::AtlasStats;
@@ -16,7 +16,7 @@ use crate::{
     terrain::{TerrainChangeSet, TerrainDetail},
 };
 use geometry::{Geometry, Models};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     CapturePlane, Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::runtime::RuntimeConfig,
     material::{Materials, graph as ir},
@@ -34,7 +34,7 @@ use sashiko_renderer::{
     scene::{MotionId, RenderObject},
     view::{CameraView, ViewId},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WetLayout, WindowProbes},
     material::MaterialHandle,
 };
@@ -119,7 +119,7 @@ pub struct TerrainSettings {
     pub indirect: bool,
     pub terrain_only: bool,
     pub capture: Option<CapturePlane>,
-    pub overlay: Option<sashiko_renderer::canvas::FrameCanvas>,
+    pub overlay: Option<sashiko_renderer_pbr::canvas::FrameCanvas>,
 }
 impl Default for TerrainSettings {
     fn default() -> Self {
@@ -361,7 +361,7 @@ impl TerrainRenderer {
             None
         };
         let mut prep =
-            sashiko_renderer::core::capacity::Preparation::new(std::num::NonZeroUsize::MIN);
+            sashiko_renderer_pbr::core::capacity::Preparation::new(std::num::NonZeroUsize::MIN);
         if let Some(r) = &region {
             r.reserve(&meshes, &mut prep)?;
         }
@@ -393,7 +393,7 @@ impl TerrainRenderer {
         }
         window.set_resizable(false);
         let settings = PostProcessSettings {
-            quality: sashiko_renderer::passes::post::PostProcessQuality::High,
+            quality: sashiko_renderer_pbr::passes::post::PostProcessQuality::High,
             auto_exposure: automatic_exposure,
             compensation_ev: -0.33,
             sharpen: 0.12,
@@ -446,7 +446,7 @@ impl TerrainRenderer {
         // SAFETY: The reviewed inventory pins the ground and prop material graphs
         // and the exact AO, quality and reflection stage binaries for both APIs.
         let standard = || unsafe {
-            sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
+            sashiko_renderer_pbr::passes::pbr::PbrShaderAssets::from_reviewed_directory(
                 fmt,
                 &shaders,
                 include_str!("render/materials.sha256"),
@@ -463,7 +463,7 @@ impl TerrainRenderer {
                 // SAFETY: Only reviewed native variants of this material profile
                 // are listed. No pin is read from the scene or the environment.
                 unsafe {
-                    sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_diagnostic(
+                    sashiko_renderer_pbr::passes::pbr::PbrShaderAssets::from_reviewed_diagnostic(
                         fmt,
                         &shaders,
                         &mode,
@@ -553,12 +553,12 @@ impl TerrainRenderer {
             scene_assets = scene_assets.with_frame_canvas(canvas);
         }
         if interactive || (models.is_some() && ground.scene.meadow.is_some() && !terrain_only) {
-            let p = sashiko_renderer::meadow::Programs::import(fmt, read)?;
+            let p = sashiko_renderer_pbr::meadow::Programs::import(fmt, read)?;
             scene_assets = scene_assets.with_meadow_programs(p);
         }
         let pages = ground_texels_per_metre
             .map(|rate| {
-                use sashiko_renderer::passes::ground::{CoverProgram, MODULE};
+                use sashiko_renderer_pbr::passes::ground::{CoverProgram, MODULE};
                 let program = CoverProgram::import(fmt, &read(MODULE)?)?;
                 ground_pages::Plan::new(
                     &ground.detail,

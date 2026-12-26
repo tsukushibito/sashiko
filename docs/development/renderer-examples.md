@@ -20,7 +20,7 @@ Windows で共通シェーダーを両 API 向けに用意した後、変更に�
 
 ```powershell
 cargo xtask test --release -p effects-scenes --features post-scene,d3d12,development-validation --bin post -- --ignored --test-threads=1
-cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test camera_exposure -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,development-validation --test camera_exposure -- --ignored --test-threads=1
 ```
 
 [CPU 計測用のビルド](../../tools/sashiko-profile/cpu_profile/build.py)では `--package effects-scenes` と `--bin post` または `--bin vfx` を指定します。対応する feature が自動で有効になります。
@@ -32,7 +32,7 @@ cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,developme
 ```powershell
 cargo xtask shaders cook --backend vulkan
 cargo xtask shaders materials --project renderer --backend vulkan
-cargo run --locked --release -p sashiko-renderer --features vulkan --example textured_view -- vulkan
+cargo run --locked --release -p sashiko-renderer-pbr --features vulkan --example textured_view -- vulkan
 ```
 
 | 例 | エンジンに取り込める処理 |
@@ -44,10 +44,10 @@ cargo run --locked --release -p sashiko-renderer --features vulkan --example tex
 
 コマンドの `--example` の値を表の名前に替えて実行できる。WindowsのD3D12ではfeatureと末尾の引数をともに `d3d12` に替える。
 `toon_views` と `mixed_post` は、選んだ API 用の `toon.frag` を
-`crates/sashiko-renderer/tests/fixtures/shaders` から読み込む。配布時は `SASHIKO_EXAMPLE_SHADER_ROOT` に
+`crates/sashiko-renderer-pbr/tests/fixtures/shaders` から読み込む。配布時は `SASHIKO_EXAMPLE_SHADER_ROOT` に
 アセットのルートを指定できる。`mixed_post` では同じルートに使用する Bloom のモジュールも含める。
 ヘッドレスの各例は描画結果を読み戻して確認する。エンジン側のイベントループへ組み込む際の起動・更新・解放は[ビューとアセットの手順](rendering.md#scene-materials)、
-実際のフレーム処理は[共通のサンプルコード](../../crates/sashiko-renderer/examples/support/views.rs)を参照。
+実際のフレーム処理は[共通のサンプルコード](../../crates/sashiko-renderer-pbr/examples/support/views.rs)を参照。
 
 ## 最初に動かす
 
@@ -71,7 +71,7 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 [`visibility-buffer`](../design/materials.md#visibility-buffer) で描き分けられます。
 両方式とも同じ点光源を 1 灯追加します。Forward+ は 1×／4×、Visibility Buffer は 1× で使えます。
 
-[低水準の初期化](../../crates/sashiko-renderer/examples/support/pbr_runtime.rs)では、
+[低水準の初期化](../../crates/sashiko-renderer-pbr/examples/support/pbr_runtime.rs)では、
 準備した描画と後処理に合わせて `Preparation::runtime_limits` と
 `RuntimeConfig::fit_preparation` の両方を呼びます。D3D12 は画素リスト、グループ表、
 間接命令もバッファの予約に含めます。上限を超えると、必要なバッファ数またはバイト数を
@@ -83,9 +83,9 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 `--copy-hdr`はシーン描画と出力の間にアプリ独自のコピーパスを追加します。
 
 ```sh
-cargo run --locked -p sashiko-renderer --no-default-features --features vulkan --example pbr_forward -- --api vulkan
-cargo run --locked -p sashiko-renderer --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique visibility-buffer
-cargo run --locked -p sashiko-renderer --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique forward-plus --msaa 4 --bloom --reuse-shadows --output pbr-forward-plus.ppm
+cargo run --locked -p sashiko-renderer-pbr --no-default-features --features vulkan --example pbr_forward -- --api vulkan
+cargo run --locked -p sashiko-renderer-pbr --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique visibility-buffer
+cargo run --locked -p sashiko-renderer-pbr --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique forward-plus --msaa 4 --bloom --reuse-shadows --output pbr-forward-plus.ppm
 ```
 
 D3D12はWindowsで実行できます。準備とパスの接続は[PBRレシピの使い方](rendering.md#pbr-forward-recipe)を参照してください。

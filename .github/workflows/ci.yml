@@ -179,13 +179,13 @@ jobs:
         id: shaders
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          key: cooked-windows-v3-${{ hashFiles('Cargo.lock', 'tools/crates/sashiko-wgsl/Cargo.toml', 'tools/crates/sashiko-wgsl/src/**/*.rs', 'tools/sashiko-asset-cook/src/shader.rs', 'crates/sashiko-renderer/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py', 'tools/crates/sashiko-material-cook/src/**/*.rs', 'crates/sashiko-material/src/**/*.rs', 'crates/sashiko-renderer/src/passes/pbr/inventory.rs', 'tools/sashiko-asset-cook/src/shader/material*.rs', 'tools/sashiko-asset-cook/src/shader/material/*.rs', 'verification/scenes/frame/materials.*') }}
+          key: cooked-windows-v3-${{ hashFiles('Cargo.lock', 'tools/crates/sashiko-wgsl/Cargo.toml', 'tools/crates/sashiko-wgsl/src/**/*.rs', 'tools/sashiko-asset-cook/src/shader.rs', 'crates/sashiko-renderer-pbr/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py', 'tools/crates/sashiko-material-cook/src/**/*.rs', 'crates/sashiko-material/src/**/*.rs', 'crates/sashiko-renderer-pbr/src/passes/pbr/inventory.rs', 'tools/sashiko-asset-cook/src/shader/material*.rs', 'tools/sashiko-asset-cook/src/shader/material/*.rs', 'verification/scenes/frame/materials.*') }}
           path: |
-            crates/sashiko-renderer/standard-shaders
-            crates/sashiko-renderer/canvas-shaders
-            crates/sashiko-renderer/quality-shaders
-            crates/sashiko-renderer/tests/fixtures/shaders
-            crates/sashiko-renderer/tests/fixtures/reflection
+            crates/sashiko-renderer-pbr/standard-shaders
+            crates/sashiko-renderer-pbr/canvas-shaders
+            crates/sashiko-renderer-pbr/quality-shaders
+            crates/sashiko-renderer-pbr/tests/fixtures/shaders
+            crates/sashiko-renderer-pbr/tests/fixtures/reflection
             verification/scenes/frame/material-shaders
       - name: Cook reviewed shaders with the pinned Windows Vulkan SDK
         if: steps.shaders.outputs.cache-hit != 'true'
@@ -211,7 +211,7 @@ jobs:
           python -B xtask/shaders/webgpu.py --validate-packaged
           ./xtask/shaders/core/test-managed-abi.ps1
       - name: Test import, packaging and reflection using the cooked files
-        run: cargo test --locked -p sashiko-renderer -p sashiko-asset-cook --features sashiko-renderer/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
+        run: cargo test --locked -p sashiko-renderer-pbr -p sashiko-asset-cook --features sashiko-renderer-pbr/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
       # The native host enables quality-capture, which embeds cooked modules.
       - name: Check the procedural QA and profiling host with reviewed shaders
         run: |
@@ -252,7 +252,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the shipping browser target
-        run: cargo check --locked --release --lib -p sashiko-renderer --target wasm32-unknown-unknown --features webgpu
+        run: cargo check --locked --release --lib -p sashiko-renderer-pbr --target wasm32-unknown-unknown --features webgpu
       - name: Compare native and WebAssembly physics at every tick
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -397,7 +397,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           cargo test --locked --release -p sashiko-renderer-core --no-default-features --lib capacity::preparation
-          cargo test --locked --release -p sashiko-renderer --no-default-features --lib --tests
+          cargo test --locked --release -p sashiko-renderer -p sashiko-renderer-pbr --no-default-features --lib --tests
           cargo test --locked -p sashiko-renderer-core --example graph_composition --release --no-default-features
           cargo test --locked --release -p sashiko-renderer --example rust_pipeline --no-default-features
           cargo bench --locked -p sashiko-renderer-core --bench frame_memory --no-default-features --features memory-profiling -- cpu
@@ -566,9 +566,9 @@ jobs:
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
         run: |
-          cargo check --locked -p sashiko-renderer --example pbr_forward --no-default-features --features $env:BACKEND
+          cargo check --locked -p sashiko-renderer-pbr --example pbr_forward --no-default-features --features $env:BACKEND
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p sashiko-renderer --test pbr_gpu --no-default-features --features $env:BACKEND
+          cargo test --locked -p sashiko-renderer-pbr --test pbr_gpu --no-default-features --features $env:BACKEND
       - name: Test the native scene viewer and character lab without GPU access
         if: matrix.backend == 'vulkan,d3d12,presentation'
         shell: pwsh
@@ -639,7 +639,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       # The asset cooker enables shader-inventory in the unsplit workspace.
-      FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics${{ matrix.targets == 'renderer' && ',sashiko-renderer/shader-inventory' || '' }}
+      FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics${{ matrix.targets == 'renderer' && ',sashiko-renderer-pbr/shader-inventory' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -685,7 +685,7 @@ jobs:
         run: |
           # Cargo --tests selects unit tests, integration tests and opted-in examples/benches.
           # Use complementary package sets so new crates join the second set automatically.
-          $renderer = @('sashiko-renderer', 'sashiko-renderer-core')
+          $renderer = @('sashiko-renderer', 'sashiko-renderer-pbr', 'sashiko-renderer-core')
           $packages = @()
           if ($env:TARGETS -eq 'renderer') {
             foreach ($name in $renderer) { $packages += @('--package', $name) }

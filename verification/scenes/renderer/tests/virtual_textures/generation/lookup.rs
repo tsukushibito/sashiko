@@ -2,7 +2,7 @@
 //! original dense reference out of the production shader and stream.
 use super::*;
 use sashiko_asset::vt::AtlasMapping;
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     capacity::{ResourceClass, WorkingSet},
     profiling::{GpuTiming, PassProfiler},
 };

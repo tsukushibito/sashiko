@@ -170,7 +170,7 @@ GPU 中央値は D3D12 で 10.087、10.654、10.216、10.081 ms、Vulkan で
 
 ### 遮蔽物が動くときの実機試験
 
-[専用の GPU 試験](../../crates/sashiko-renderer/src/pipeline/occlusion/tests/gpu.rs)は
+[専用の GPU 試験](../../crates/sashiko-renderer-pbr/src/pipeline/occlusion/tests/gpu.rs)は
 同じ Graph 内で互いに向かい合う 2 ビューを記録し、129×93 の深度上でアルファマスクの
 遮蔽物を移動する。各ビューの 1,032 件の判定結果を照合し、
 64 件の処理単位と 1,024 件の変換ページをまたいで、隠れていた面の深度と色が移動したフレームで
@@ -179,7 +179,7 @@ GPU 中央値は D3D12 で 10.087、10.654、10.216、10.081 ms、Vulkan で
 D3D12 と Vulkan の通常・開発時検証付きの両構成で通過した。
 
 ```powershell
-cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --lib pipeline::occlusion -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --lib pipeline::occlusion -- --ignored --test-threads=1
 ```
 
 ### 実ゲームと周辺の描画
@@ -209,7 +209,7 @@ Forward+ の線形 HDR の最大差は両 API とも 0 だった。
 
 `sashiko-povk`。GeForce RTX 3060、64×32、1×、RGBA16F と D32。
 [手順](../development/shaders.md#合成材質をコンパイルする)に従い、
-[塗装面と背景](../../crates/sashiko-renderer/tests/material_graph.rs)を同じ視点で描いた。
+[塗装面と背景](../../crates/sashiko-renderer-pbr/tests/material_graph.rs)を同じ視点で描いた。
 サンプルゲームはこの検査に含めない。
 
 | 実行先 | 材質ステージ数 | 確認した範囲 |
@@ -228,7 +228,7 @@ Forward+ の線形 HDR の最大差は両 API とも 0 だった。
 計測対象の Rust と VMA ホストのヒープ操作、ネイティブ資源の生成・破棄が 0 件だった。
 照明ベイクの `sashiko-lighting --test gpu` でも CPU 参照と両 API の照合が通った。
 
-[ブラウザー試験](../../crates/sashiko-renderer/tests/material_webgpu.rs)は実機の WGSL で
+[ブラウザー試験](../../crates/sashiko-renderer-pbr/tests/material_webgpu.rs)は実機の WGSL で
 6 組の画像とサンプラーを使った。深度の誤差は 4 点で 0.00001 未満、塗膜と摩耗部の色は
 CPU 参照に対して各成分が `0.004 × max(参照値, 1)` 以内だった。
 同じ材質に局所光を加えたプロファイルは、材質 6、照明など 4、影と参照表 5、タイル 2 の
@@ -314,9 +314,9 @@ p95 は 1/255、p99 は 2/255、最大 33/255。8/255 超は順に 220、223 画
 Vulkan の最大差は 56 枚目の (312, 61) にあった。これは画面全体の経路比較で、
 物理的な参照値や材質 LOD の採否を測る試験とは条件が異なる。
 
-[被覆・材質の実機試験](../../crates/sashiko-renderer/tests/material_graph.rs)では
+[被覆・材質の実機試験](../../crates/sashiko-renderer-pbr/tests/material_graph.rs)では
 Vulkan、D3D12 ごとに同じ塗装と背景を 50 モジュールにクックし、両方式をカスケードと仮想影で比較する。
-[端のタイルと衝突の試験](../../crates/sashiko-renderer/tests/pbr_gpu/classification.rs)では
+[端のタイルと衝突の試験](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/classification.rs)では
 13×9、65 グループのうち 63 個を隠し、同じタイルで集計先が重なる 2 材質の期待値を全画素で照合する。
 
 <a id="material-lod-measurements"></a>
@@ -354,7 +354,7 @@ UV で 1,792 観測、葉はマスク通過分の 1,064 観測を使った。
 差がある。通常の自動選択は近景では全画素が元の材質、遠景では全画素が採用済みの
 遠景版を指定した結果に一致した。遷移では 2,073,600 画素の線形 RGBA16F がそれぞれ
 どちらか一方と 4 成分とも一致し、両方の版が見えた。布は遠景で UV1 の参照が消えても
-56 B の頂点を読む。[頂点幅の混在試験](../../crates/sashiko-renderer/tests/material_graph.rs)でも
+56 B の頂点を読む。[頂点幅の混在試験](../../crates/sashiko-renderer-pbr/tests/material_graph.rs)でも
 同じプログラムを使う 48 B と 56 B の描画を切り替えて確認した。
 
 
@@ -503,7 +503,7 @@ native 資源生成・破棄は 0 件。全 Bistro 素材を使った速度比�
 ## FaceWorks の肌と眼球
 
 `sashiko-h0nu.7.1` から `sashiko-h0nu.7.7`。Windows x64、GeForce RTX 3060、1920×1080、1×、固定露出。
-[取得・撮影と再計測](../../verification/scenes/renderer/docs/faceworks.md#character-rendering-lab)・[材質の設計と適用範囲](../design/asset-pipeline.md#character-materials)・[実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/character.rs)
+[取得・撮影と再計測](../../verification/scenes/renderer/docs/faceworks.md#character-rendering-lab)・[材質の設計と適用範囲](../design/asset-pipeline.md#character-materials)・[実機テスト](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/character.rs)
 
 ### 同じ照明と構図での比較
 
@@ -655,7 +655,7 @@ CPU試験で形式・ステージ・境界が不正なバイナリの拒否と�
 
 ### 動作と検証範囲
 
-- [実機画素テスト](../../crates/sashiko-renderer/src/vfx/gpu.rs)を Vulkan・D3D12 の release で開発検証あり・なしの両方で実行した。遮蔽、ソフト交差、投影奥行き、軌跡、加算合成、連番、寿命、画面座標とクリップが成功。開発検証付きの実画面は D3D12 の時間的 AA、Vulkan の FXAA で各 245 枚。1280×720 → 960×540 → 1280×720 を往復し、終了まで警告・エラー 0 件。
+- [実機画素テスト](../../crates/sashiko-renderer-pbr/src/vfx/gpu.rs)を Vulkan・D3D12 の release で開発検証あり・なしの両方で実行した。遮蔽、ソフト交差、投影奥行き、軌跡、加算合成、連番、寿命、画面座標とクリップが成功。開発検証付きの実画面は D3D12 の時間的 AA、Vulkan の FXAA で各 245 枚。1280×720 → 960×540 → 1280×720 を往復し、終了まで警告・エラー 0 件。
 - オフラインでエディター同梱 ZIP を作り、全ファイルのハッシュと VFX 素材、両 API のシェーダーを照合した。展開した通常版で D3D12 は記録入力 15,460 tick、Vulkan は東回り 15,099 tick を完走。どちらも紋章 3 個、封印 3 個、遺物を持って帰還した。
 - WGSL は 107 モジュールの生成とインターフェース検証まで。ブラウザーの実画面、別 GPU での負荷、密に交差する煙の厳密な描画順は未検証。
 

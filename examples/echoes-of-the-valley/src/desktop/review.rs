@@ -10,17 +10,17 @@ use sashiko::{
     space::OrbitView,
     window::{KeyCode, WindowControls},
 };
-use sashiko_renderer::{CapturePlane, view::CameraView};
+use sashiko_renderer_pbr::{CapturePlane, view::CameraView};
 use sashiko_world_review_core::{RenderRequest as Request, Viewpoint};
 use serde_json::json;
 use std::{fs, io::BufWriter};
 
 #[derive(Default)]
 pub(crate) struct Options {
-    pub technique: sashiko_renderer::techniques::Technique,
+    pub technique: sashiko_renderer_pbr::techniques::Technique,
     pub no_occlusion: bool,
     pub vulkan: bool,
-    pub froxel: Option<sashiko_renderer::passes::froxel::FroxelSettings>,
+    pub froxel: Option<sashiko_renderer_pbr::passes::froxel::FroxelSettings>,
     pub clear_sky: bool,
     pub virtual_lod_bias: Option<i8>,
     pub shadows: super::shadows::ShadowOptions,
@@ -394,7 +394,7 @@ impl Viewer {
         )>,
         snapshot: Option<u64>,
     ) -> Result<Presentation> {
-        let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
+        let draw = |frame: &mut sashiko_renderer_pbr::Frame<'_>| {
             if surface.as_ref().is_none_or(|(d, _)| d.scene().visible) {
                 self.view.draw(frame, None, &self.game, &self.menu)?;
             }
@@ -544,10 +544,10 @@ impl Viewer {
             backend,
             config,
             output,
-            sashiko_renderer::pipeline::StandardConfig {
+            sashiko_renderer_pbr::pipeline::StandardConfig {
                 technique,
                 two_pass_occlusion: technique == Technique::ForwardPlus && !no_occlusion,
-                ..sashiko_renderer::pipeline::StandardConfig::new(output.extent)
+                ..sashiko_renderer_pbr::pipeline::StandardConfig::new(output.extent)
             },
             &super::resolution::Settings {
                 // A single static trace scene cannot represent both revisions.

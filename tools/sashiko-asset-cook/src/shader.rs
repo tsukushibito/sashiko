@@ -4,7 +4,7 @@ mod package;
 
 use crate::{Error, store::Scratch};
 use sashiko_material_cook::shader_plan::{ShaderSettings, plan};
-use sashiko_renderer::shader_assets::ShaderFormat;
+use sashiko_renderer_pbr::shader_assets::ShaderFormat;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,

@@ -34,10 +34,10 @@ cargo run --locked --release -p sashiko-asset-cook -- gc $source
 `build` は参照されたメッシュと材質を転送し、初期化に使った投入の完了を回収して返る。
 
 ```rust
-use sashiko_renderer::pipeline::{RendererSetup, SceneAssets, SceneInput};
+use sashiko_renderer_pbr::pipeline::{RendererSetup, SceneAssets, SceneInput};
 
 let assets = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights);
-let shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
+let shaders = sashiko_renderer_pbr::passes::pbr::PbrShaderAssets::from_directory(
     backend.shader_format(), application_shader_root,
 );
 let mut renderer = RendererSetup::standard(camera, shaders).build(backend, assets)?;
@@ -59,7 +59,7 @@ let receipt = frame.submit()?;
 大量描画をジョブ化する場合は、初期化後、フレーム開始前にホストのチームを一度渡す。以下は呼び出し元と3ワーカーで実行する例。`Renderer`、`WindowRenderer`、`SceneRenderer` は同じ `prepare_jobs` を持つ。複数の利用者で共有する場合は `core::jobs::SharedJobs::new(team)` のクローンを渡す。アプリが所有する Graph を `begin_host_frame` に渡す場合は、その `GraphPool` の登録方針をホストが設定する。[ジョブの適用条件と実測](../verification/runtime.md#standard-renderer-jobs)
 
 ```rust
-use sashiko_renderer::core::jobs::JobSystem;
+use sashiko_renderer_pbr::core::jobs::JobSystem;
 use std::num::NonZeroUsize;
 
 let team = JobSystem::new(NonZeroUsize::new(4).unwrap())?;
@@ -106,8 +106,8 @@ let mut renderer = plan.begin_with_runtime(&mut runtime)?.wait()?;
 そのオブジェクトの頂点・インデックス範囲を取り込む。一つのメッシュを材質ごとに分けて描くには
 `RenderObject::with_index_range` を使う。戻り値は同寸の単一サンプルのシーンリニアRec.709 RGBA16Fと、任意の単一サンプルD32。
 独自の処理はビューが返した HDR と必要な深度を入力にする。
-[外部の Toon 実装](../../crates/sashiko-renderer/examples/support/toon_pipeline.rs)と
-[共通の描画ループ](../../crates/sashiko-renderer/examples/support/views.rs)を参照。
+[外部の Toon 実装](../../crates/sashiko-renderer-pbr/examples/support/toon_pipeline.rs)と
+[共通の描画ループ](../../crates/sashiko-renderer-pbr/examples/support/views.rs)を参照。
 
 半透明物はすべての材質をまとめてビュー奥行きで整列する。基準点はインデックスが参照する頂点の
 境界箱の中心で、モデル変換も反映する。必要なら `RenderObject::sort_center` で変更できる。
@@ -143,7 +143,7 @@ Unlit は頂点色、材質色、オブジェクトの tint を乗算する。
 影を描く定義には同じ頂点・材質入力を受け取る深度Programを指定する。テクスチャとサンプラーは `Parameter::Binding` で宣言する。
 独自の定数ブロックには `Value::Uniform`、読み取り専用の構造化データには `Value::StorageRead` を使う。
 GPU 常駐の PBR 係数とテクスチャを使う場合は `PbrMaterial::resident` で接続できる。
-[独自 Toon の登録、描画、GPU 読み戻しの実例](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)
+[独自 Toon の登録、描画、GPU 読み戻しの実例](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/mixed.rs)
 
 <a id="project-packages"></a>
 

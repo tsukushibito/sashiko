@@ -1,7 +1,7 @@
 //! HDR calibration chart with a bright point, moving bars and a glossy plane.
 //! Odd dimensions exercise every pyramid edge, including the final partial tile.
 use half::f16;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         capacity::{GraphRequirements, Preparation},
         graph::*,
@@ -13,7 +13,7 @@ use sashiko_renderer::{
 use std::{error::Error, num::NonZeroUsize, path::Path, time::Duration};
 
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+use sashiko_renderer_pbr::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static ALLOC: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
@@ -80,7 +80,7 @@ fn render(mut config: RuntimeConfig, off: bool, sky: bool, shot: Option<&str>) -
     let programs = PostProcessPrograms::import(&profile, format, |name| -> Result<_> {
         Ok(std::fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../crates/sashiko-renderer/standard-shaders")
+                .join("../../../crates/sashiko-renderer-pbr/standard-shaders")
                 .join(format.asset_directory())
                 .join(format!("{name}.{}", format.extension())),
         )?)

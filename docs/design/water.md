@@ -41,7 +41,7 @@
 
 ## 描画への接続
 
-[水面の API](../../crates/sashiko-renderer/src/passes/water.rs) は D3D12 と Vulkan の
+[水面の API](../../crates/sashiko-renderer-pbr/src/passes/water.rs) は D3D12 と Vulkan の
 単一サンプル、フロクセルによる大気、太陽の VSM または影なしの組み合わせに対応する。
 地形や降雨の計算をレンダラーへ持ち込まない。
 [シーンの準備例](../../verification/scenes/terrain/src/desktop.rs) と
@@ -62,7 +62,7 @@
 
 水面の事前描画で、水面深度と流速・鉛直水深・濁度を得る。床より下の部分は切り捨てる。
 VSM は不透明な床と水面の両方から必要なページを集める。水面は影を受け、影の投影物には含めない。
-不透明描画とその反射を終えた HDR 色・深度を残し、[水面合成](../../crates/sashiko-renderer/shaders/water/water_optics.frag.hlsl)
+不透明描画とその反射を終えた HDR 色・深度を残し、[水面合成](../../crates/sashiko-renderer-pbr/shaders/water/water_optics.frag.hlsl)
 で光を合成する。その後に大気、時間的 AA、露出と表示変換を適用する。
 
 - Snell の法則と偏光平均の Fresnel 反射を使う。既定の屈折率は 1.333。

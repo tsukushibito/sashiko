@@ -1,6 +1,6 @@
 use super::{BakeScene, Cell, Lighting, ProbeSettings, Vec3, coords};
 use rayon::prelude::*;
-use sashiko_renderer::pbr::ReflectionProbes;
+use sashiko_renderer_pbr::pbr::ReflectionProbes;
 use std::collections::{BinaryHeap, HashSet};
 
 /// Offline caps on encoded probe data and GPU payload at peak atlas residency.

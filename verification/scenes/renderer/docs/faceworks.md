@@ -95,8 +95,8 @@ foreach ($api in "vulkan","d3d12") {
 ```powershell
 python -B "$tools/test_cook.py"
 cargo xtask test -p renderer-scenes --no-default-features --features character-lab --bin character-rendering-lab
-cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,development-validation --test pbr_gpu character_surfaces -- --ignored --test-threads=1
-cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling --test pbr_gpu character_surfaces -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --no-default-features --features vulkan,d3d12,development-validation --test pbr_gpu character_surfaces -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --no-default-features --features vulkan,d3d12,memory-profiling --test pbr_gpu character_surfaces -- --ignored --test-threads=1
 ```
 
 [材質の使い方](../../../../docs/development/rendering.md#character-materials)・[マップと照明の設計](../../../../docs/design/asset-pipeline.md#character-materials)・[画質・性能の結果](../../../../docs/verification/renderer.md#character-rendering-lab)

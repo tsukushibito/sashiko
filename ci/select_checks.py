@@ -69,7 +69,7 @@ def impact(path):
     if path.startswith("verification/scenes/frame/"):
         # CPU recipe tests. Native host lint embeds shaders in the manual job.
         return {"rust", "cpu", "asset"}
-    if path.startswith(("xtask/shaders/", "crates/sashiko-renderer/shaders/",
+    if path.startswith(("xtask/shaders/", "crates/sashiko-renderer-pbr/shaders/",
                         "tools/crates/sashiko-lighting/shaders/")):
         return {"rust", "asset", "vulkan", "d3d12", "presentation", "webgpu"}
     if path.startswith(("crates/sashiko-asset/", "crates/sashiko-asset-renderer/",

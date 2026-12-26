@@ -49,12 +49,33 @@ pub enum CanvasFragment {
 /// Optional Canvas stages for a standard frame's linear HDR target.
 #[derive(Clone, Default)]
 pub struct FrameCanvas {
-    pub(crate) image: Option<ManagedRasterProgram>,
-    pub(crate) fill: Option<ManagedRasterProgram>,
-    pub(crate) surface: Option<Box<SurfaceProgram>>,
+    image: Option<ManagedRasterProgram>,
+    fill: Option<ManagedRasterProgram>,
+    surface: Option<Box<SurfaceProgram>>,
 }
 
 impl FrameCanvas {
+    pub fn image(&self) -> Option<&ManagedRasterProgram> {
+        self.image.as_ref()
+    }
+    pub fn fill(&self) -> Option<&ManagedRasterProgram> {
+        self.fill.as_ref()
+    }
+    pub fn surface(&self) -> Option<&SurfaceProgram> {
+        self.surface.as_deref()
+    }
+
+    /// Draw with the programs validated for this canvas at import.
+    pub fn record(
+        &self,
+        graph: &mut Graph,
+        target: ImageHandle,
+        load: LoadOp<[f32; 4]>,
+        layers: &[Layer],
+    ) -> Result<(), GraphError> {
+        record_layers(graph, target, load, layers, self.image(), self.fill())
+    }
+
     /// Reserve a separate native-resolution scene view and a styled canvas.
     /// The final transfer must have FXAA disabled, since it would blur the UI.
     pub fn with_surface(mut self, program: SurfaceProgram) -> Self {
@@ -187,7 +208,7 @@ pub fn record(
     record_layers(graph, target, load, layers, image, fill)
 }
 
-pub(crate) fn record_layers(
+fn record_layers(
     graph: &mut Graph,
     target: ImageHandle,
     load: LoadOp<[f32; 4]>,

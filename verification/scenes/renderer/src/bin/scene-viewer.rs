@@ -1,7 +1,7 @@
 use sashiko_asset_renderer::scene::SceneLoad;
 use sashiko_asset_renderer::scene::{RenderCamera, RenderSettings};
-use sashiko_renderer::model::MaterialLodMode;
-use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig, techniques::Technique};
+use sashiko_renderer_pbr::model::MaterialLodMode;
+use sashiko_renderer_pbr::{PipelineResult, core::runtime::RuntimeConfig, techniques::Technique};
 use setup::Display;
 
 #[derive(Clone, Copy)]
@@ -51,7 +51,7 @@ fn capture(
     for image in scene.surface_lightmap_images() {
         surface_bytes += image.byte_len().ok_or("invalid lightmap image extent")?;
         bc6h_pages +=
-            usize::from(image.format == sashiko_renderer::core::ImageFormat::Bc6hRgbUfloat);
+            usize::from(image.format == sashiko_renderer_pbr::core::ImageFormat::Bc6hRgbUfloat);
     }
     eprintln!("Surface lightmap images: {surface_bytes} bytes, {bc6h_pages} BC6H pages");
     let pose = scene.named_view();
@@ -88,9 +88,9 @@ fn capture(
 
 fn write_display_settings(
     path: &Path,
-    exposure: sashiko_renderer::DisplayExposure,
+    exposure: sashiko_renderer_pbr::DisplayExposure,
 ) -> PipelineResult<()> {
-    use sashiko_renderer::passes::output::{ExposureMode, ToneCurve};
+    use sashiko_renderer_pbr::passes::output::{ExposureMode, ToneCurve};
     let settings = exposure.settings;
     let data = serde_json::json!({
         "curve":match settings.curve{ToneCurve::Neutral=>"neutral",ToneCurve::AgX=>"agx"},

@@ -1,5 +1,5 @@
 use super::*;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{graph::ImageDesc, runtime::ManagedImage},
     pipeline::{AssetPreparation, EnvironmentMaps},
 };

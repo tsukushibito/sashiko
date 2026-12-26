@@ -10,7 +10,7 @@ use sashiko::streaming::{
     RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost, StreamMemory,
 };
 use sashiko::terrain::LodTransition;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     AssetPrepareError, CapacityRecovery,
     core::{graph::BufferDesc, runtime::FrameId},
     material::SPECIAL_ARGUMENT_BYTES,

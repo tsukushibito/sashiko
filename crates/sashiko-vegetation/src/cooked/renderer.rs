@@ -1,6 +1,6 @@
 //! Convert cooked textures to renderer descriptors and shared PBR recipes.
 use super::{ALPHA_CUTOFF, BARK_NORMAL_SCALE, TreeMap};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::graph::{GraphError, ImageDesc},
     material::{LeafCluster, MaterialTexture, PbrMaterial, graph as ir},
 };
@@ -100,8 +100,8 @@ impl crate::Mesh {
     /// The same checked tangent frames feed the preview and runtime renderer.
     pub fn render_mesh(
         &self,
-    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::mesh::MeshData> {
-        use sashiko_renderer::{mesh::MeshData, pbr::PbrVertex};
+    ) -> sashiko_renderer_pbr::PipelineResult<sashiko_renderer_pbr::mesh::MeshData> {
+        use sashiko_renderer_pbr::{mesh::MeshData, pbr::PbrVertex};
         let vertices = self
             .vertices
             .iter()

@@ -1,7 +1,7 @@
 //! Run alone in release mode so process-wide heap counters cover this test only.
 use super::*;
 use crate::animation::CharacterCatalog;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::measurement::{CountingAllocator, Snapshot},
     mesh::{MeshCapacity, Meshes},
 };

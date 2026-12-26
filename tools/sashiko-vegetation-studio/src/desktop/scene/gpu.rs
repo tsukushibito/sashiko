@@ -10,7 +10,7 @@ use sashiko::vegetation::grass::{
     render::atlas::{Image, PITCH, Site, Table},
 };
 use sashiko_environment::WindField;
-use sashiko_renderer::meadow::{Draw, Workspace};
+use sashiko_renderer_pbr::meadow::{Draw, Workspace};
 
 pub(super) struct Prepared {
     pub tables: [Image; 2],
@@ -29,7 +29,7 @@ pub(super) fn desc(img: &Image) -> ImageDesc {
     ImageDesc::texture_2d(
         PITCH as u32,
         img.height,
-        sashiko_renderer::core::ImageFormat::Rgba32Float,
+        sashiko_renderer_pbr::core::ImageFormat::Rgba32Float,
     )
 }
 impl Preview {

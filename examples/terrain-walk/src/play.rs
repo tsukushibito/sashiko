@@ -8,7 +8,7 @@ use sashiko::{
     math::{Vec2, Vec3},
     window::{KeyCode, WindowControls, WindowHost},
 };
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     PresentOutcome,
     runtime::{RuntimeConfig, VulkanConfig},
 };

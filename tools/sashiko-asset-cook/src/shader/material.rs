@@ -6,7 +6,7 @@ use super::{Error, ShaderFormat};
 use sashiko_material::{AlphaMode, MaterialGraph};
 use sashiko_material_cook::PlanLods;
 use sashiko_material_cook::shader_plan::ShaderPlan;
-use sashiko_renderer::material::{MaterialPass, MaterialVariant};
+use sashiko_renderer_pbr::material::{MaterialPass, MaterialVariant};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path};
 

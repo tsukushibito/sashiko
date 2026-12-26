@@ -18,7 +18,7 @@ pub use sashiko_asset::forest::{Archive, Domain, Instance, Prototype};
 
 use crate::Vec3;
 use sashiko_asset::forest::{Node, STRIDE};
-use sashiko_renderer::model::ScreenLod;
+use sashiko_renderer_pbr::model::ScreenLod;
 use sashiko_streaming::{
     StreamCost, StreamMemory, StreamPool, StreamReservation, capacity::Capacity,
 };

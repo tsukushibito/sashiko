@@ -4,6 +4,44 @@
 アプリ → 個別の描画手法 → `sashiko-renderer` → `sashiko-renderer-core` の順とする。
 個別の描画手法はほかの画風の材質・シェーダー・履歴を用意せずに使えるようにする。
 
+## クレートの選択と移行手順
+
+| 直接使うクレート | その層で決めること |
+| --- | --- |
+| `sashiko-renderer-core` | Graph、Program、リソースの寿命、容量、GPU への提出と完了 |
+| `sashiko-renderer` | カメラと座標、メッシュと姿勢、個体、材質スロット、ビューの記録と確定、Unlit、Canvas、SDR 出力 |
+| `sashiko-renderer-pbr` | 標準の Renderer と Frame、材質評価、ライティング、影、Forward+ と Visibility Buffer、物理露出と履歴 |
+
+既存アプリで標準描画を続ける場合は Cargo の依存名・パス・機能指定を
+`sashiko-renderer-pbr`、Rust の参照を `sashiko_renderer_pbr` に変更する。
+`MeshData::surface` と `MeshData::skinned_surface` は共通の頂点形式を受け付ける。
+[標準シーンの組み込み](../development/rendering.md#scene-materials)では
+`pipeline::ViewRenderer` が `ViewRenderer<PbrScene>` を、
+`view::CameraView` が照明・露出を含む `CameraView<ViewInput>` を指す。
+標準の記録結果は `frame.update::<StandardPipeline>(view_id)` で取得する。
+画風ごとの処理を core や共通側の機能フラグに追加する必要はない。
+
+## 独自の描画方式を追加する
+
+1. `sashiko-renderer` に依存し、`instance::MaterialTable<T>` に専用の材質を登録する。
+   `MaterialSlot` が個体と材質の対応を表す。たとえば既存の `MaterialHandle` と同じ
+   スロットに `bind` すれば、同じメッシュと材質番号を別の方式から使える。
+   パラメーターや GPU 上のレイアウトは各方式が決める。
+2. `GeometryScene<MaterialTable<T>>` を `ViewPipeline::Scene` に指定する。
+   追加の個体入力には `Instance<E>` を使う。カメラやシーン入力自体を拡張する場合は
+   `ViewScene` を実装する。共通の `Camera` に光源や露出を持たせる必要はない。
+3. `reserve` で同時ビュー数分の資源を確保し、`check_object` でメッシュと材質の組を調べる。
+   `record` で方式固有のパスを組み、`ViewImages` に単一サンプルの線形 RGBA16F と
+   任意の D32 を返す。追加の画像や仮の履歴は方式固有の `Update` に持たせる。
+4. `ViewRenderer` に方式、カメラ、シーンを登録する。材質の差し替え後は変更した組を
+   `prepare_scene` に渡す。登録済みの別ビューへ切り替えるだけなら再登録は不要。
+
+同じ `ViewScene` の方式は一つの `ViewRenderer` に登録し、カメラごとに選ぶ。
+異なる入力型を使う場合はそれぞれのドライバーで `begin_host_frame` と
+`finish_recording` を呼び、同じ Graph を次のドライバーへ渡す。
+ホストは一度だけ提出し、それぞれの `RecordedViews::publish` に同じ受理票を渡す。
+同じスロットでも方式ごとの材質登録は独立しており、自動変換は行わない。
+
 ## 分離の手順と確認項目
 
 | Phase | 責務の境界 | 確認すること |

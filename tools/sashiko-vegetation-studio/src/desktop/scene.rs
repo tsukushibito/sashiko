@@ -12,7 +12,7 @@ mod plant;
 use grass::Meadow;
 use plant::Plant;
 use sashiko::{space::OrbitView, window::NativeWindow};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     Frame, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::{
@@ -107,9 +107,9 @@ pub struct Scene {
     plant: Plant,
     pine: Option<pine::Specimen>,
     meadow: Option<Meadow>,
-    reconstruction: sashiko_renderer::meadow::Programs,
+    reconstruction: sashiko_renderer_pbr::meadow::Programs,
     gpu: Option<gpu::Preview>,
-    program: sashiko_renderer::mesh::ComputeSkinProgram,
+    program: sashiko_renderer_pbr::mesh::ComputeSkinProgram,
     dir: std::path::PathBuf,
     imported: Option<Vec<ImageDesc>>,
     inspection: Option<Inspection>,
@@ -141,9 +141,9 @@ impl Scene {
             )
         };
         let reconstruction =
-            sashiko_renderer::meadow::Programs::import(format, |name| Ok(read(name)?))?;
+            sashiko_renderer_pbr::meadow::Programs::import(format, |name| Ok(read(name)?))?;
         let program =
-            sashiko_renderer::mesh::ComputeSkinProgram::import(format, &read("skin.comp")?)?;
+            sashiko_renderer_pbr::mesh::ComputeSkinProgram::import(format, &read("skin.comp")?)?;
         let mut config = StandardConfig::new(camera.extent);
         let api = format.asset_directory();
         let review =
@@ -156,7 +156,7 @@ impl Scene {
             .1;
         // SAFETY: Only the independently reviewed, compile-time inventory pin authorizes material stages.
         let approved =
-            unsafe { sashiko_renderer::passes::pbr::ReviewedMaterials::pinned(pin, &review) }?;
+            unsafe { sashiko_renderer_pbr::passes::pbr::ReviewedMaterials::pinned(pin, &review) }?;
         let standard = resources.shaders.join(api);
         let local = resources.materials.join(api);
         config.shader_assets = PbrShaderAssets::new(format, move |name| {

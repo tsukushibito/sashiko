@@ -121,7 +121,7 @@ Windows の Vulkan・D3D12 で同じ `gui-hud-terminal` を実行した。固定
 割り当て・再割り当て・解放はそれぞれ 0 回、イベント履歴は 5,632 バイトだった。
 計測には外部との通信を含めていない。
 
-Windows の実機で `cargo test --locked -p sashiko-renderer --features vulkan,d3d12,presentation,window-capture,development-validation --test window_capture -- --ignored`
+Windows の実機で `cargo test --locked -p sashiko-renderer-pbr --features vulkan,d3d12,presentation,window-capture,development-validation --test window_capture -- --ignored`
 を実行。Vulkan と D3D12 の両方で 4× MSAA シーンに上下別色の HUD を合成し、表示元からの
 RGBA8 読出し、使用中の枠への要求拒否、resize 後の旧画像取得、未消費のままの終了を確認した。
 Vulkan core・同期検証、D3D12 Debug Layer・GBV と teardown 診断が通った。これは表示元の

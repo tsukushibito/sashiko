@@ -1,6 +1,6 @@
 use super::{Canopy, Forest, History, Instance, Prototype, STEPS, Vec3, View};
 use crate::model::VIEW_COUNT;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     model::LodSelection,
     pbr::{AtlasTile, Transform},
     scene::{IndirectShadowSource, MotionId, RenderObject},
@@ -217,7 +217,7 @@ impl View {
     /// projection, deadband and opposite screen-door masks as solid models.
     pub fn select(
         self,
-        history: &mut [sashiko_renderer::model::ScreenLod; 4],
+        history: &mut [sashiko_renderer_pbr::model::ScreenLod; 4],
         center: Vec3,
         height: f32,
     ) -> LodSelection {

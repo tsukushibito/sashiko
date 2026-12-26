@@ -92,7 +92,7 @@ dependencies = [
  "png",
  "sashiko",
  "sashiko-heap",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "swash",
 ]
 
@@ -694,7 +694,7 @@ dependencies = [
  "sashiko-inspector-core",
  "sashiko-material",
  "sashiko-qa-core",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-world-cook",
  "sashiko-world-review-core",
  "sashiko-world-review-tools",
@@ -709,7 +709,7 @@ version = "0.1.0"
 dependencies = [
  "half",
  "png",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-vfx",
 ]
 
@@ -874,7 +874,7 @@ dependencies = [
  "sashiko",
  "sashiko-inspector-core",
  "sashiko-qa-core",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "serde",
  "serde_json",
  "toml",
@@ -1963,7 +1963,7 @@ dependencies = [
  "png",
  "sashiko",
  "sashiko-heap",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "swash",
 ]
 
@@ -2243,7 +2243,7 @@ dependencies = [
  "sashiko-asset",
  "sashiko-asset-renderer",
  "sashiko-lighting",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "serde",
  "serde_json",
  "winit",
@@ -2346,7 +2346,7 @@ dependencies = [
  "sashiko-jobs",
  "sashiko-math",
  "sashiko-physics",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-streaming",
  "sashiko-terrain",
  "sashiko-vegetation",
@@ -2416,7 +2416,7 @@ dependencies = [
  "sashiko-lightmap-bake",
  "sashiko-material",
  "sashiko-material-cook",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-vegetation",
  "sashiko-vegetation-cook",
  "sashiko-wgsl",
@@ -2444,7 +2444,7 @@ dependencies = [
  "half",
  "sashiko-asset",
  "sashiko-material",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "serde",
  "serde_json",
 ]
@@ -2587,6 +2587,7 @@ dependencies = [
  "sashiko-material",
  "sashiko-material-cook",
  "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sha2",
  "vk-mem",
  "wasm-bindgen",
@@ -2624,7 +2625,7 @@ dependencies = [
  "glam",
  "half",
  "sashiko-material",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "serde",
  "serde_json",
 ]
@@ -2679,25 +2680,8 @@ dependencies = [
 name = "sashiko-renderer"
 version = "0.1.0"
 dependencies = [
- "half",
- "raw-window-handle",
- "sashiko-environment",
- "sashiko-jobs",
- "sashiko-material",
- "sashiko-material-cook",
  "sashiko-renderer-core",
- "sashiko-verification-support",
- "sashiko-vfx",
- "serde",
- "serde_json",
  "sha2",
- "tracy-client",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "web-sys",
- "web-time",
- "winit",
 ]
 
 [[package]]
@@ -2724,6 +2708,32 @@ dependencies = [
  "wgpu",
  "windows-core 0.100.0",
  "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
+name = "sashiko-renderer-pbr"
+version = "0.1.0"
+dependencies = [
+ "half",
+ "raw-window-handle",
+ "sashiko-environment",
+ "sashiko-jobs",
+ "sashiko-material",
+ "sashiko-material-cook",
+ "sashiko-renderer",
+ "sashiko-renderer-core",
+ "sashiko-verification-support",
+ "sashiko-vfx",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tracy-client",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
+ "web-time",
  "winit",
 ]
 
@@ -2763,7 +2773,7 @@ dependencies = [
  "clipboard-win",
  "sashiko",
  "sashiko-asset-library",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-ui",
  "sashiko-ui-renderer",
  "sashiko-world-cook",
@@ -2803,7 +2813,7 @@ dependencies = [
  "sashiko-asset",
  "sashiko-heap",
  "sashiko-math",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-streaming",
  "serde",
  "serde_json",
@@ -2830,7 +2840,7 @@ dependencies = [
  "sashiko-authoring",
  "sashiko-environment",
  "sashiko-material-cook",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-ui",
  "sashiko-ui-renderer",
  "sashiko-vegetation-cook",
@@ -2896,7 +2906,7 @@ dependencies = [
  "glam",
  "png",
  "sashiko-asset",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-terrain",
  "sashiko-world-cook",
  "serde",
@@ -2910,7 +2920,7 @@ dependencies = [
  "clap",
  "clipboard-win",
  "sashiko",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-ui",
  "sashiko-ui-renderer",
  "sashiko-world-cook",
@@ -3205,7 +3215,7 @@ dependencies = [
  "sashiko-asset-library",
  "sashiko-inspector-core",
  "sashiko-qa-core",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
  "sashiko-ui",
  "sashiko-ui-renderer",
  "sashiko-vegetation-cook",
@@ -3222,7 +3232,7 @@ name = "terrain-walk"
 version = "0.1.0"
 dependencies = [
  "sashiko",
- "sashiko-renderer",
+ "sashiko-renderer-pbr",
 ]
 
 [[package]]

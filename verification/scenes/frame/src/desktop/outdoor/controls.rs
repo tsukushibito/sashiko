@@ -1,5 +1,5 @@
 use super::*;
-use sashiko_renderer::core::PresentOutcome;
+use sashiko_renderer_pbr::core::PresentOutcome;
 use std::time::Instant;
 
 pub(crate) fn interactive(

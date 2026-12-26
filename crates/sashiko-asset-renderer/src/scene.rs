@@ -13,14 +13,15 @@ pub trait RenderDdgi {
     fn load_sdf(
         &self,
         store: &crate::ObjectStore,
-    ) -> io::Result<sashiko_renderer::ddgi_sdf::SdfGrid>;
+    ) -> io::Result<sashiko_renderer_pbr::ddgi_sdf::SdfGrid>;
 }
 impl RenderDdgi for SceneDdgi {
     fn load_sdf(
         &self,
         store: &crate::ObjectStore,
-    ) -> io::Result<sashiko_renderer::ddgi_sdf::SdfGrid> {
-        let grid = sashiko_renderer::ddgi_sdf::SdfGrid::decode(store.load(&self.sdf)?.to_vec())?;
+    ) -> io::Result<sashiko_renderer_pbr::ddgi_sdf::SdfGrid> {
+        let grid =
+            sashiko_renderer_pbr::ddgi_sdf::SdfGrid::decode(store.load(&self.sdf)?.to_vec())?;
         if grid.triangles().len() as u64 != self.triangles.size / 36 {
             return Err(invalid("DDGI field geometry count"));
         }

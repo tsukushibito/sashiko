@@ -1,6 +1,6 @@
 //! Capture, replay and fixed-workload measurement options.
 use super::{Shot, Variant, capture};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::runtime::RuntimeConfig,
     pbr::{LocalLight, PointLight},
@@ -198,7 +198,7 @@ impl Options {
         let strict = cfg!(feature = "development-validation");
         match self.api.as_str() {
             "vulkan" => {
-                use sashiko_renderer::core::{runtime::VulkanConfig, vulkan::ValidationMode};
+                use sashiko_renderer_pbr::core::{runtime::VulkanConfig, vulkan::ValidationMode};
                 Ok(RuntimeConfig::Vulkan(VulkanConfig {
                     validation: if strict {
                         ValidationMode::Required
@@ -210,7 +210,9 @@ impl Options {
             }
             #[cfg(all(windows, feature = "d3d12"))]
             "d3d12" => {
-                use sashiko_renderer::core::{d3d12::D3D12ValidationMode, runtime::D3D12Config};
+                use sashiko_renderer_pbr::core::{
+                    d3d12::D3D12ValidationMode, runtime::D3D12Config,
+                };
                 Ok(RuntimeConfig::D3D12(D3D12Config {
                     validation: if strict {
                         D3D12ValidationMode::Required

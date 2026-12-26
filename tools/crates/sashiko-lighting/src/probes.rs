@@ -1,6 +1,6 @@
 use crate::{BakeError, BakeScene, Lighting, ProbeShOrder, Vec3};
 use rayon::prelude::*;
-use sashiko_renderer::pbr::BakedLighting;
+use sashiko_renderer_pbr::pbr::BakedLighting;
 use std::{
     collections::HashMap,
     f32::consts::{PI, TAU},

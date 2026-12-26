@@ -16,7 +16,7 @@ use super::{
     Source, TexturePolicy,
 };
 use crate::invalid;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -398,7 +398,7 @@ struct Pool {
     generated: usize,
     mapping: AtlasMapping,
     first: usize,
-    destination: Option<sashiko_renderer::core::graph::ImageHandle>,
+    destination: Option<sashiko_renderer_pbr::core::graph::ImageHandle>,
     table: PageTable,
     image: ManagedImage,
     live: StreamingImage,
@@ -473,7 +473,7 @@ impl VirtualTextures {
     }
     pub fn bind_lightmap(
         &self,
-        lighting: &mut sashiko_renderer::pipeline::ResidentBakedLighting,
+        lighting: &mut sashiko_renderer_pbr::pipeline::ResidentBakedLighting,
         id: TextureId,
         placements: &[u32],
         flags: super::LightmapFlags,

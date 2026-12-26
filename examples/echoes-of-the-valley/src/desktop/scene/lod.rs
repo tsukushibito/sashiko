@@ -1,6 +1,6 @@
 //! Projected error and distance fades for region-local props.
 use super::*;
-use sashiko_renderer::model::{LodSelection, MaterialLodMode, ScreenLod, projected_size};
+use sashiko_renderer_pbr::model::{LodSelection, MaterialLodMode, ScreenLod, projected_size};
 
 pub(super) fn fade(distance: f32, limit: f32) -> u8 {
     (((limit - distance) / (limit * 0.14).max(1.)).clamp(0., 1.) * 255.).round() as u8
@@ -124,7 +124,7 @@ impl LodSnapshot {
         #[cfg(feature = "review")] review: bool,
     ) -> Self {
         let fov_y = match camera.camera.projection() {
-            sashiko_renderer::pbr::Projection::SymmetricPerspective {
+            sashiko_renderer_pbr::pbr::Projection::SymmetricPerspective {
                 vertical_fov_degrees,
                 ..
             } => vertical_fov_degrees,
@@ -274,7 +274,7 @@ pub(super) fn moving(part: Piece, transform: Transform, pos: Vec3) -> RenderObje
     object.casts_shadow = false;
     let mut key = DefaultHasher::new();
     (pos.to_array().map(f32::to_bits), object.mesh).hash(&mut key);
-    object.motion = Some(sashiko_renderer::scene::MotionId {
+    object.motion = Some(sashiko_renderer_pbr::scene::MotionId {
         instance: key.finish(),
         generation: 1,
     });
@@ -284,7 +284,8 @@ pub(super) fn moving(part: Piece, transform: Transform, pos: Vec3) -> RenderObje
 pub(super) fn caster(piece: Piece, transform: Transform) -> RenderObject {
     let mut object = piece.object(transform);
     object.camera_visible = false;
-    object.surface.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
+    object.surface.indirect_shadow_source =
+        sashiko_renderer_pbr::scene::IndirectShadowSource::Disabled;
     object
 }
 

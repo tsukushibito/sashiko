@@ -19,7 +19,7 @@
 | 描画品質の検査 | `inspect` がゲーム内の観測と入力、`inspector-core` が通信・操作・記録、`qa-core` がフレームの検査・記録・再生条件を担当する。`tools/sashiko-qa` が CLI、個別のゲームが経路と描画データを提供する。[収録と調査](../guides/visual-qa.md) |
 | 制作 | [`authoring`](../../tools/crates/sashiko-authoring/) がシーン編集、取り消しとクリップの試聴を、[`world-cook`](../../tools/crates/sashiko-world-cook/) が地形・経路の編集、植生分布と区画の生成を担う。`asset` に読込側と共通の形式・検査と `world-encode` の書込処理を置く。 |
 | ワールド編集 | [`world-review-core`](../../tools/crates/sashiko-world-review-core/) はレビュー・履歴・公開と調査データを扱う。`tools/sashiko-world-review` が CLI とウィンドウを実装し、プロジェクトが操作対象を渡す。 |
-| アセットと描画 | `asset` は保存形式・読込・CPU 上のキャッシュ、[`asset-renderer`](../../crates/sashiko-asset-renderer/) はシーン変換・転送と仮想テクスチャの GPU 資源、`renderer-core` は Graph と実行環境、`renderer` は描画手法とフレームを担当する。`ui-renderer` が UI の描画データを変換する。 |
+| アセットと描画 | `asset` は保存形式・読込・CPU 上のキャッシュ、[`asset-renderer`](../../crates/sashiko-asset-renderer/) はシーン変換・転送と仮想テクスチャの GPU 資源、`renderer-core` は Graph と実行環境、`renderer` はカメラ・形状・ビューの記録と合成、`renderer-pbr` は標準の材質・照明・フレームを担当する。[描画クレートの境界](../design/renderer-pipelines.md)に従う。`ui-renderer` が UI の描画データを変換する。 |
 | 材質 | `material` は[型付きの表面グラフ](../design/materials.md)、共通の中間表現と保存済み LOD の検査を所有する。[材質クック](../../tools/crates/sashiko-material-cook/)が自動簡略化、CPU 評価とベイクへの投影を担う。 |
 | 音声 | `audio` が再生、ストリームと任意の計測を担う。[Audio Studio](../../tools/sashiko-audio-studio/) は WAV の読み込み・範囲編集・試聴・書き出しを担当し、`inspector-core` が検査レポートを作る。 |
 | 照明 | 制作用の [`lighting`](../../tools/crates/sashiko-lighting/) が光輸送計算、[`lightmap-bake`](../../tools/crates/sashiko-lightmap-bake/) がライトマップ生成を担当する。実行時の DDGI と加速構造は描画側が管理する。 |
@@ -41,8 +41,8 @@
 ゲームの `Cargo.toml` の `[package.metadata.sashiko]` で `development-features` に列挙した
 機能だけが、任意依存として宣言した制作ツールを有効にできる。既定機能と通常の機能から
 別名や機能の転送を経由して有効になる場合も検出する。
-CPU 用の asset、material、terrain、streaming、environment、ui から renderer と
-renderer-core へつながる依存も、任意依存やビルド依存を含めて検出する。
+CPU 用の asset、material、terrain、streaming、environment、ui から三つの描画クレートへつながる依存を、任意依存やビルド依存を含めて検出する。
+描画基盤から上位の描画方式への逆依存、共通のビュー実行層から標準材質への依存、UI 描画から PBR への依存も検査する。
 描画との接続は利用側や描画用クレートで行う。
 
 アプリ同士は CLI、ファイルまたは通信で連携する。ひとつのアプリで完結する処理はその中に置く。
@@ -58,7 +58,7 @@ renderer-core へつながる依存も、任意依存やビルド依存を含め
 `crates/` の通常依存・ビルド依存は外部パッケージと `crates/`・`compat/` 内で完結させる。
 `tools/`、`examples/`、`verification/`、`xtask/` をビルド時の入力にしない。
 共通テスト用のヘルパーは `dev-dependencies` に限定する。
-描画用サンプルには [事前クック](shaders.md#sample-cook)した `sashiko-renderer` の `standard-shaders/` と `canvas-shaders/`、
+描画用サンプルには [事前クック](shaders.md#sample-cook)した `sashiko-renderer-pbr` の `standard-shaders/` と `canvas-shaders/`、
 日本語フォントには `sashiko-ui/fonts/` のフォントとライセンスを使う。
 
 ### 変更時の判断

@@ -7,10 +7,10 @@ publish = false
 description = "Offline material fitting, CPU shading and indirect transport projection"
 
 [features]
-shader-plan = ["dep:sashiko-renderer", "dep:serde"]
+shader-plan = ["dep:sashiko-renderer-pbr", "dep:serde"]
 
 [dependencies]
-sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer", default-features = false, optional = true, features = ["shader-inventory"] }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../../../crates/sashiko-renderer-pbr", default-features = false, optional = true, features = ["shader-inventory"] }
 serde = { version = "1", features = ["derive"], optional = true }
 glam = "0.30"
 half = "2.7"

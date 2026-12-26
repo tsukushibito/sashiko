@@ -1,6 +1,6 @@
 //! Match rendered parts and terrain to the captured depth buffer.
 use glam::{Mat4, Vec3, Vec4};
-use sashiko_renderer::{PipelineResult, mesh::Meshes, scene::RenderObject, view::CameraView};
+use sashiko_renderer_pbr::{PipelineResult, mesh::Meshes, scene::RenderObject, view::CameraView};
 use std::io::{self, Write};
 
 const SKY: u16 = 0;

@@ -3,7 +3,7 @@
 use super::{Result, TerrainDetail};
 use crate::landscape::render::geometry::grain_chart;
 use crate::math::Vec3;
-use sashiko_renderer::core::graph::ImageDesc;
+use sashiko_renderer_pbr::core::graph::ImageDesc;
 
 const EDGE: usize = 9;
 const LIMIT: usize = 16384;

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::desktop::pine::SCALE;
 use crate::{studio::Preview, texture::pine::Bank};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     material::{LeafCluster, MaterialHandle, PbrMaterial},
     mesh::{ComputeSkinProgram, JointWeights, MeshData},
     pbr::PbrVertex,

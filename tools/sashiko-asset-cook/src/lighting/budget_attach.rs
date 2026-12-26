@@ -4,7 +4,7 @@ mod visibility;
 use super::*;
 use glam::{Mat4, Vec4};
 use sashiko_asset::{MeshVertex, scene::Placement};
-use sashiko_renderer::pbr::SurfacePageRecord;
+use sashiko_renderer_pbr::pbr::SurfacePageRecord;
 
 #[derive(Deserialize)]
 struct Atlas {

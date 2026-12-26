@@ -559,7 +559,7 @@ python -B verification/scenes/terrain/grass_boundary.py "$before/inside/168.png"
 
 [境界の検査](grass_boundary.py)は同じ番号までの視点、太陽方向、雲量、露出と移動の履歴を照合する。
 旧版で影が途切れる路面と、その隣の日なたを別々に集計する。表示階調の差には 2 mm の視差も含む。
-向かいの草むらでは、画面に固定された [LOD マスク](../../../crates/sashiko-renderer/shaders/geometry/lod.hlsli)
+向かいの草むらでは、画面に固定された [LOD マスク](../../../crates/sashiko-renderer-pbr/shaders/geometry/lod.hlsli)
 の値が 0.5 未満の画素とそれ以外で、平均表示輝度の差を求める。網目の強さの目安であり、
 葉や背景自体の模様も含むため、同時に出力する範囲全体の明るさと原寸画像も確認する。
 投影用の形状を変える場合、通常の静止画の比較にも `--check-lighting` の代わりに
@@ -688,12 +688,12 @@ python -B "$project/check_water.py" --diagnostics $diag
 各地点の通常表示と 8 成分でカメラ・露出・天気・水量・音を照合する。
 水深、含水、表面水膜、濁り、反射、屈折、透過、水際を切り替え、
 水の広がりと後退、水膜より長く残る湿り、川の濁りと透過率の変化を調べる。
-[水槽試験](../../../crates/sashiko-renderer/src/passes/water/gpu.rs)は
+[水槽試験](../../../crates/sashiko-renderer-pbr/src/passes/water/gpu.rs)は
 同じ光学関数に水深 0、5 mm、5 cm、29 cm、1.5 m を与え、独立に計算した CPU の値と比較する。
 D3D12 と Vulkan を備えた実機で次を実行する。
 
 ```powershell
-cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,quality-capture,development-validation --lib passes::water::gpu -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p sashiko-renderer-pbr --features vulkan,d3d12,quality-capture,development-validation --lib passes::water::gpu -- --ignored --nocapture --test-threads=1
 ```
 
 ### 満月と自動露出の照合
@@ -1136,7 +1136,7 @@ print(sum(slow.values()), slow, missed)
 `SASHIKO_MATERIAL_FIXTURE` を設定し、次のコマンドを共有 GPU の排他内で実行する。
 
 ```powershell
-cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test virtual_shadow --test camera_exposure --test material_graph -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,development-validation --test virtual_shadow --test camera_exposure --test material_graph -- --ignored --test-threads=1
 cargo xtask test --release -p sashiko-lighting --features vulkan,d3d12,development-validation --test ddgi_camera --test ddgi_portable -- --ignored --test-threads=1
 cargo xtask verify webgpu --channel chrome --development-validation --material-fixture $env:SASHIKO_MATERIAL_FIXTURE
 cargo xtask verify webgpu --channel chrome --development-validation --ddgi

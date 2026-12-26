@@ -7,7 +7,7 @@ use super::{
 };
 use sashiko_asset::vt::{Residency, Source, TexturePolicy};
 use sashiko_asset_renderer::vt::{TextureChoice, VirtualPlan, VirtualTextures};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},

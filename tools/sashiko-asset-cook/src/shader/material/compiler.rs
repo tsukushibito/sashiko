@@ -48,7 +48,7 @@ impl Compiler {
             .ancestors()
             .nth(4)
             .ok_or("missing shader SDK root")?
-            .join("crates/sashiko-renderer");
+            .join("crates/sashiko-renderer-pbr");
         let root = renderer.join("shaders");
         let review: Review = serde_json::from_slice(&fs::read(
             renderer.join("src/shader_assets/standard-reviewed.json"),

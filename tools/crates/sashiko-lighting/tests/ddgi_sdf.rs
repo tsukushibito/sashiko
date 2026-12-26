@@ -1,7 +1,7 @@
 #![cfg(feature = "vulkan")]
 use glam::Vec3;
 use sashiko_lighting::sdf::cook_ddgi_sdf;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         graph::{BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode, VulkanRuntime},

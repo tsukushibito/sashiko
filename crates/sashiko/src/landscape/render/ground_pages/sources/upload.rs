@@ -1,6 +1,6 @@
 use super::super::super::textures::SurfaceMaps;
 use super::{Key, Layout, Result, SLOTS, Sources, TRANSFER, View};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         capacity::CapacityRecovery,
         graph::{GraphCapacityKind, ImageRegion},

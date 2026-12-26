@@ -222,7 +222,7 @@ impl Field {
                 return Ok(());
             };
             if let Some((row, bytes)) = self.placement_rows(range) {
-                let region = sashiko_renderer::core::graph::ImageRegion {
+                let region = sashiko_renderer_pbr::core::graph::ImageRegion {
                     mip_level: 0,
                     origin: [0, row as u32],
                     extent: [PITCH as u32, (bytes.len() / (16 * PITCH)) as u32],

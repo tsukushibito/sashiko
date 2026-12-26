@@ -70,7 +70,7 @@ fn shadow_groups_split_dense_cells_and_separate_distant_shoots() {
     MeshData::surface_with_shadow_meshlets(
         &mesh.vertices,
         &mesh.indices,
-        sashiko_renderer::mesh::ShadowPartition::Labels(&labels),
+        sashiko_renderer_pbr::mesh::ShadowPartition::Labels(&labels),
     )
     .unwrap();
 }

@@ -132,7 +132,7 @@ pub(in crate::desktop) fn run(
     if matches!(mode, Mode::Present { vsync: false }) {
         viewer
             .renderer
-            .set_present_mode(sashiko_renderer::core::PresentMode::Immediate)?;
+            .set_present_mode(sashiko_renderer_pbr::core::PresentMode::Immediate)?;
     }
     viewer.pose = viewer.request.shots[0].viewpoint;
     let mut route = Route {

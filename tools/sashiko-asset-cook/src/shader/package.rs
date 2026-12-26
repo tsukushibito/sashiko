@@ -1,5 +1,5 @@
 use super::ModuleMap;
-use sashiko_renderer::shader_assets::{ShaderFormat, asset_path, verify};
+use sashiko_renderer_pbr::shader_assets::{ShaderFormat, asset_path, verify};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, error::Error, fs, io, path::Path};
 
@@ -105,7 +105,7 @@ mod tests {
     fn cooked_shader_repack_removes_old_variants_and_rejects_bad_input_before_publication()
     -> Result<()> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../crates/sashiko-renderer/standard-shaders");
+            .join("../../crates/sashiko-renderer-pbr/standard-shaders");
         let output = std::env::temp_dir().join(format!(
             "sashiko-package-test-{}-{}",
             std::process::id(),

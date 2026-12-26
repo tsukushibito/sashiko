@@ -30,7 +30,7 @@ impl BakeExecution {
 
     #[cfg(feature = "vulkan")]
     pub(crate) fn vulkan(
-        runtime: &sashiko_renderer::core::vulkan::VulkanRuntime,
+        runtime: &sashiko_renderer_pbr::core::vulkan::VulkanRuntime,
         method: BakeMethod,
         shader: &'static [u8],
     ) -> Self {

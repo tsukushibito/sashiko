@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 def build(development_validation, ddgi, material):
     if material:
-        package, test = "sashiko-renderer", "material_webgpu"
+        package, test = "sashiko-renderer-pbr", "material_webgpu"
     elif ddgi:
         package, test = "sashiko-lighting", "ddgi_portable"
     else:
@@ -37,7 +37,7 @@ def build(development_validation, ddgi, material):
 
 
 def material_sources(directory):
-    standard = Path(__file__).resolve().parents[2] / "crates/sashiko-renderer/standard-shaders"
+    standard = Path(__file__).resolve().parents[2] / "crates/sashiko-renderer-pbr/standard-shaders"
     sources = {}
     for parent, pattern in ((standard, "*.wgsl"), (directory, "materials/*/*.wgsl")):
         root = parent / "webgpu"

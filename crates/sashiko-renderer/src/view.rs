@@ -1,5 +1,5 @@
 //! Camera identity, projection and graph-local output shared by drawing techniques.
-use crate::pbr::ViewInput;
+use crate::camera::Camera;
 use sashiko_renderer_core::graph::ImageHandle;
 
 /// Four columns, each containing four rows. Vectors are column vectors.
@@ -13,7 +13,7 @@ pub const IDENTITY: Matrix4 = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-pub(crate) fn multiply(a: Matrix4, b: Matrix4) -> Matrix4 {
+pub fn multiply(a: Matrix4, b: Matrix4) -> Matrix4 {
     std::array::from_fn(|col| {
         std::array::from_fn(|row| (0..4).map(|k| a[k][row] * b[col][k]).sum())
     })
@@ -24,7 +24,7 @@ pub(crate) fn multiply(a: Matrix4, b: Matrix4) -> Matrix4 {
 pub struct ViewId(pub u64);
 
 #[derive(Clone, Copy)]
-pub struct CameraView<C = ViewInput> {
+pub struct CameraView<C = Camera> {
     pub id: ViewId,
     pub extent: [u32; 2],
     pub camera: C,

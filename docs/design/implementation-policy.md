@@ -5,7 +5,7 @@ Rust の RenderGraph で、エンジンから渡された描画処理と資源�
 
 | 知りたいこと | 参照先 |
 |---|---|
-| エンジンと描画基盤の責務 | [対象範囲](#21-ゲームエンジンへ提供するもの)・[三層の公開 API](#public-api-layers)・[二つのクレートの境界](#renderer-core-plan) |
+| エンジンと描画基盤の責務 | [対象範囲](#21-ゲームエンジンへ提供するもの)・[三層の公開 API](#public-api-layers)・[三つのクレートの境界](#renderer-core-plan) |
 | 資源の寿命・検査・通常フレーム | [Graph の契約](rendergraph.md)・[製品版と開発用の検証](../development/validation-policy.md)・[メモリ規約](#steady-state-memory) |
 | バックエンド固有の判断 | [Vulkan](vulkan.md)・[D3D12](#d3d12-runtime)・[ブラウザの WebGPU](#ブラウザに埋め込む-renderer) |
 | 実シーンを使った設計判断 | [基盤の選定](#foundation-selection)・[Bistro の要件と受入結果](#bistro-roadmap) |
@@ -52,7 +52,7 @@ WebGPU の契約検査はブラウザが管理する。Renderer 自身の追加�
 | アセットビルド、ゲーム | ベイク対象の静的形状と材質を抽出する。静的配置・LOD ごとの描画順を記録する。太陽と空の時刻ごとの条件、時刻の進め方、読み込みと再ベイクのタイミングを決める。 |
 | `sashiko-lighting` | 共通 BVH とオフラインの光輸送基盤、拡散・反射プローブ、距離場を提供する。 |
 | `sashiko-lightmap-bake` | 静的な受光面のチャートを割り当て、Vulkan Ray Query で間接光を積分し、ページと描画用の形状を生成する。 |
-| `sashiko-renderer` | バージョン付きベイク資産をインポート時に検証する。標準 PBR が配置に対応する静的チャートをサンプルし、その他の受光点はセルの 8 コーナーを三線形重みと可視距離で補間する。シナリオの照度を線形に混合する。 |
+| `sashiko-renderer-pbr` | バージョン付きベイク資産をインポート時に検証する。標準 PBR が配置に対応する静的チャートをサンプルし、その他の受光点はセルの 8 コーナーを三線形重みと可視距離で補間する。シナリオの照度を線形に混合する。 |
 | `sashiko-renderer-core` | 既存の画像・バッファ、転送、Compute、完了管理を提供する。 |
 
 太陽の直射はランタイムのシャドウ付き PBR が受け持つ。空の放射輝度、発光面、他の面で拡散反射した直射光をベイクする。アトラスは現在、全体を常駐させる。範囲外はシナリオごとの空の照度、内部で全コーナーが遮蔽された場合はゼロを返す。6 軸の可視距離と SH は近似であり、薄い斜めの壁、細い戸口、異なるセル解像度の境界は光漏れ・不連続の評価対象である。
@@ -181,7 +181,7 @@ VSMの歩行表示は同時フレーム数を2にし、前のGraphをGPUが実�
 Rendererは特定のECS、アセット管理システム、ウィンドウイベントループに依存しないライブラリとして設計する。エンジンはシーンの所有と更新を担当し、Rendererへ描画に必要なデータを渡す。
 
 制作原本、永続的なモデル参照、装備やシーンの状態はエンジンが所有する。
-`sashiko-renderer` はメッシュ・材質・LOD をまとめる描画用の `Model` と `ModelInstance` を任意で提供し、利用側が抽出した描画入力も受け付ける。
+`sashiko-renderer-pbr` はメッシュ・材質・LOD をまとめる描画用の `Model` と `ModelInstance` を任意で提供し、利用側が抽出した描画入力も受け付ける。
 `sashiko-renderer-core` は個別資源とその実行・完了を扱う。制作・配布・実行時の境界は[アセットパイプラインの到達設計](asset-pipeline.md)に従う。
 
 | 領域 | 最終的に満たすべき内容 |
@@ -307,7 +307,7 @@ Rustのedition、MSRV、シェーダーコンパイラー、ウィンドウ接�
 
 共通解析だけで全実行計画を固定せず、メモリ要件、キュー能力、フォーマット制約などをバックエンドから計画部へ返せるようにする。参考例としてAtomは、共通のFrameGraphコンパイル処理と、API固有の同期・実行への具体化を分けている。本書はその開発順序やクラス構成を再現する指示ではない。[^atom]
 
-ビュー描画の初期化は `sashiko-renderer` の `RendererSetup` が担当する。シーンの選択、ウィンドウ、
+ビュー描画の初期化は `sashiko-renderer-pbr` の `RendererSetup` が担当する。シーンの選択、ウィンドウ、
 外部画像の所有権と同期はホストが担当する。シーンの走査、容量の集約、資源作成は初期化・構成変更の境界で行う。
 通常フレームは既存の ViewRenderer と同じプール、履歴トランザクション、GPU の完了契約を使う。
 共有 Runtime への接続ではホストが準備した作業用資源を使用し、初期化に使った投入のみを ID で回収する。
@@ -316,8 +316,8 @@ Rustのedition、MSRV、シェーダーコンパイラー、ウィンドウ接�
 
 ### 4.2 コードの配置
 
-`sashiko-renderer-core` に Graph の宣言・共通解析・実行とバックエンド固有処理を、`sashiko-renderer` に標準の描画方式を置く。
-[二つのクレートの公開 API](#renderer-core-plan)に沿って依存方向を保つ。
+`sashiko-renderer-core` に Graph の宣言・共通解析・実行とバックエンド固有処理を、`sashiko-renderer` に方式を問わない形状とビューの実行を、`sashiko-renderer-pbr` に標準の描画方式を置く。
+[三つのクレートの公開 API](#renderer-core-plan)に沿って依存方向を保つ。
 
 必須条件は、グラフの純粋な解析テストがGPU・ウィンドウなしで実行できること、通常の公開APIがVulkanやVMAの型へ依存しないこと、Presentationのために解析部分へSwapchain管理を持ち込まないことである。
 
@@ -684,17 +684,17 @@ pipeline初回作成と定常状態を分離する。現行共通領域の予約
 
 **採用方針:** 次の三層を公開し、標準機能の利用と利用側によるパス定義を同じ基盤で成立させる。
 実装の範囲は[公開標準部品](rendergraph.md#公開標準パスと標準グラフ)と [snapshot の入口](rendergraph.md#エンジン入力と標準描画)に記す。
-[旧 API からの移行と受入](#public-api-migration)、[二つのクレートの境界](#renderer-core-plan)を参照する。
+[旧 API からの移行と受入](#public-api-migration)、[三つのクレートの境界](#renderer-core-plan)を参照する。
 
 | 公開する層 | 責務と利用方法 |
 |---|---|
 | 汎用Graph API | `sashiko-renderer-core`で提供する。利用側がProgram/pipeline、binding、draw/dispatch/copy、資源と接続を定義する。独自のGraphも構築・実行できる。 |
-| 標準パス | `sashiko-renderer`で提供する、公開Graph APIを使った再利用部品。利用側が不透明描画やポスト処理など必要な部品を直接組み合わせられる。 |
-| 標準グラフ | `sashiko-renderer`で提供する、公開標準パスを組み合わせる構築レシピ。意味を定めた箇所で利用側の処理を交換・追加できる。 |
+| 標準パス | `sashiko-renderer-pbr`で提供する、公開Graph APIを使った再利用部品。利用側が不透明描画やポスト処理など必要な部品を直接組み合わせられる。 |
+| 標準グラフ | `sashiko-renderer-pbr`で提供する、公開標準パスを組み合わせる構築レシピ。意味を定めた箇所で利用側の処理を交換・追加できる。 |
 
-依存は`アプリ → renderer → sashiko-renderer-core`の向きとする。Graph、Program、snapshotの入力接続、容量の集約、GPU実行は`sashiko-renderer-core`が担う。
-描画方式に応じたパスの選択・合成を`sashiko-renderer`に置くことで、独自構成は`sashiko-renderer-core`だけに依存できる。
-`sashiko-renderer-core`は共通の組み込みProgramとABI、`sashiko-renderer`は標準レシピ固有の監査済みシェーダーとABIを所有する。
+依存は`アプリ → 各描画方式 → sashiko-renderer → sashiko-renderer-core`の向きとする。Graph、Program、snapshotの入力接続、容量の集約、GPU実行は`sashiko-renderer-core`が担う。
+カメラとシーンの登録、姿勢ストリーム、記録・提出には`sashiko-renderer`を使う。独自構成はここから必要な部品を選べる。
+`sashiko-renderer-core` は組み込み Program、`sashiko-renderer` はスキニング・Canvas・SDR 出力、`sashiko-renderer-pbr` は標準レシピ固有の監査済みシェーダーと ABI を所有する。
 Rustの標準パス、レシピと準備APIは既定の構成で利用できる。GPUで使うProgramは選んだバックエンドの形式だけを埋め込み、
 パイプラインの作成と資源の予約は使用するレシピの`WorkingSet`に従う。
 標準グラフは標準パスを組み合わせ、各パスは通常の構築関数と型付き入出力で公開Graph APIを呼ぶ。
@@ -706,7 +706,7 @@ Graphの共通解析・backendへ、opaqueやBloom等の効果選択を追加す
 
 `geometry::MeshRegistry` はメッシュの版を管理し、描画定数とともに不変な入力をcaptureする。Unlitの入力形式・tintは上位のレシピが扱う。runtimeは資源の常駐、同期、投入、GPU完了と退役を担う。
 入力のGraph接続自体が標準opaqueを追加する設計にはしない。
-`sashiko_renderer::techniques::unlit::snapshot`は、Engineの入力接続とunlit Forwardを組み合わせた便利APIを提供する。
+`sashiko_renderer_pbr::techniques::unlit::snapshot`は、Engineの入力接続とunlit Forwardを組み合わせた便利APIを提供する。
 利用側は同じ資源接続・実行経路で独自のGraphを構築できる。
 snapshotを使わないCompute-only、複数View、必要な数の画像・buffer出力も基本APIの設計対象とし、
 単一RGBA8画像やView寸法をすべてのGraphへ強制しない。nativeの対応範囲とPresentation固有の形式条件は別に維持する。
@@ -747,8 +747,8 @@ Graph内の出力handleを返すことと、Graph外へ保持するexportは区�
 計画cacheは計測と依存・失効契約を伴う別の最適化として判断する。
 
 定義・設定、Deviceに対応するpipeline/容量の準備、frame入力、Viewごとの履歴は責務を分ける。
-標準描画では [RendererSetup](../../crates/sashiko-renderer/src/pipeline/setup.rs) が必要量の算出と初期化を担当する。
-初期化後のフレーム記録・投入、ビューの差し替えと退役は [SceneRenderer](../../crates/sashiko-renderer/src/pipeline/scene_renderer.rs) が管理する。
+標準描画では [RendererSetup](../../crates/sashiko-renderer-pbr/src/pipeline/setup.rs) が必要量の算出と初期化を担当する。
+初期化後のフレーム記録・投入、ビューの差し替えと退役は [SceneRenderer](../../crates/sashiko-renderer-pbr/src/pipeline/scene_renderer.rs) が管理する。
 この区分だけを理由に新しい型を増やさない。frame固有のGraph handleを次frameの定義へ保存しない。
 資源pinは入力接続・構築からcompile、記録・投入・cancel・実GPU完了の必要な所有へ引き継ぎ、
 呼出側へ手動の寿命token管理を通常手順として要求しない。
@@ -789,32 +789,32 @@ CPU契約回帰と二APIの実GPU内容照合、製品/追加検証の別構成�
 
 <a id="renderer-core-plan"></a>
 
-### 7.8 二つの描画クレートの責務と受入条件
+### 7.8 三つの描画クレートの責務と受入条件
 
 単体ゲームが 3D と HUD を一画面に描けること、既存エンジンが自分のシーン・UI・提出権を保てること、GPU 基盤だけでも使えることを同時に満たす。
-製品クレートは `sashiko-renderer` と `sashiko-renderer-core` の二つ。以下に利用コードから選んだ境界と、その判断を再検証する条件を示す。
+[描画パイプラインと共通基盤](renderer-pipelines.md)の境界に合わせて、必要な機能を提供するクレートを選ぶ。
 現在使える API は[組み込みガイド](../development/rendering.md#scene-materials)、実行済みの検証は[現行の検証記録](../verification/runtime.md#engine-integration)を参照する。
 
 ゲーム世界の所有と描画入力の境界は、Filament の平坦な描画シーンと Bevy の描画用データ抽出が参考になる。どちらの入力でも同じ描画方式へ到達できるかを試す。
 2D と 3D の連携には Godot の Viewport と同様に、描画先を別の描画の入力にする経路を用いる。[Filament Scene](https://github.com/google/filament/blob/main/filament/include/filament/Scene.h)・[Bevy ExtractSchedule](https://docs.rs/bevy/latest/bevy/render/struct.ExtractSchedule.html)・[Godot Viewport](https://docs.godotengine.org/en/stable/tutorials/rendering/viewports.html)
 
-#### 二つのクレートが公開するもの
+#### 入口ごとの責務
 
 | 利用者・入口 | 公開する操作と所有権 | 利用側から確認する条件 |
 |---|---|---|
-| 単体アプリ → `sashiko-renderer` | 初期化、描画先、共通の `Frame`。ウィンドウでは acquire から提示まで、画面外では画像の出力・取得までを扱う。 | アプリの直接依存は `sashiko-renderer` 一つ。空のシーンまたは UI だけで開始できる。通常の一画面に GPU の枠数指定、二重提出、個別の完了待ちが出ない。 |
-| ゲーム・ECS → `sashiko-renderer` のシーンと資産 | メッシュ・材質・テクスチャの共有、非同期準備と版の差し替え、描画個体の登録・削除、変換・ポーズ・部位の上書き、変更列の一括反映、ライトと環境。 | 個体の上書きと共有資産の編集を呼び出し先から識別できる。ECS はゲーム状態の正本を持ち、最終姿勢を一度渡す。ファイル探索、装備選択、アニメーション評価はアプリが担う。 |
+| 単体アプリ → `sashiko-renderer-pbr` | 初期化、描画先、共通の `Frame`。ウィンドウでは acquire から提示まで、画面外では画像の出力・取得までを扱う。 | アプリの直接依存は `sashiko-renderer-pbr` 一つ。空のシーンまたは UI だけで開始できる。通常の一画面に GPU の枠数指定、二重提出、個別の完了待ちが出ない。 |
+| ゲーム・ECS → `sashiko-renderer-pbr` のシーンと資産 | メッシュ・材質・テクスチャの共有、非同期準備と版の差し替え、描画個体の登録・削除、変換・ポーズ・部位の上書き、変更列の一括反映、ライトと環境。 | 個体の上書きと共有資産の編集を呼び出し先から識別できる。ECS はゲーム状態の正本を持ち、最終姿勢を一度渡す。ファイル探索、装備選択、アニメーション評価はアプリが担う。 |
 | カメラ・UI → `sashiko-renderer` のビューと Canvas | シーン・カメラ・出力の組み合わせ、レイヤー、品質、カメラカット、2D の形状・画像・クリップを受け取る。出力テクスチャを同じフレームの別の入力にできる。 | 対象ビューごとに LOD・履歴を扱う。3D の解像度を下げても HUD は出力解像度を保つ。UI の入力、文字組み、レイアウトはホスト側で選べる。 |
 | 独自方式・既存ホスト → `sashiko-renderer` の描画部品 | ホスト入力または標準シーンから同じ方式で記録する。ホストの Graph に標準パス・独自パスを組み、色・深度など利用できる出力とその意味を返す。 | PBR・Toon の切替で個体を再登録しない。主カメラ外の影の投射物も方式が選べる。輪郭を足すだけならカメラ方式全体の実装は不要。 |
 | GPU 処理・高度な統合 → `sashiko-renderer-core`（Rust 名 `sashiko_renderer_core`） | GPU 非依存の Graph、画像・バッファ、Program と binding、Raster・Compute・copy、資源入出力、compile。Runtime が準備・投入・完了・読み戻しを扱う。表示とネイティブデバイス・外部画像との同期は各機能の入口で提供する。 | `sashiko-renderer-core` 単独で CPU 上の Graph 構築とヘッドレス Compute が成立する。GPU 基盤からシーン・材質・Canvas への逆依存がなく、同一デバイスのホスト資源を契約どおりに返却できる。 |
 
-製品の依存方向は `renderer → sashiko-renderer-core`。通常利用で core の型を組み立てる手順は作らず、独自パス・ホスト記録には同一の Graph・画像・Program 型を渡す。
+標準描画の依存方向は `sashiko-renderer-pbr → sashiko-renderer → sashiko-renderer-core`。通常利用で core の型を組み立てる手順は作らず、独自パス・ホスト記録には同一の Graph・画像・Program 型を渡す。
 画面外の読み戻しでは、Renderer が同時フレーム数に合わせて取得票の枠を事前に用意する。
 取得票の破棄は放棄を通知し、当該フレームの GPU 完了を観測した時点で Renderer が結果を回収する。
 読み取り済みの古い取得票を破棄しても、同じ枠の新しい取得票には影響しない。
-旧 `renderer-pipeline` が持っていた PBR、Unlit、標準パス、レシピは上位の公開部品として継承する。投影・描画技法・Canvas の区分はまずモジュールとする。
-独自パイプラインだけを使うホストと外部プラグインがこの形でビルド・実行できるかが、独立パイプラインクレートを廃する判断の検証になる。
-別配布が必要な依存や機能が判明したら、利用コードと依存グラフを記録して配置を再評価する。
+Unlit、基本の不透明描画、Canvas と SDR 出力は `sashiko-renderer` だけで利用できる。
+PBR の光源・環境・合成材質と標準フレームは `sashiko-renderer-pbr` に置く。
+新しい描画方式は `ViewPipeline` を実装し、必要な材質、パス、履歴、シェーダーを自分で用意する。
 
 #### 動的な資産準備と描画入力
 
@@ -872,7 +872,7 @@ Graph 内の画像はその Graph だけで有効とし、別フレームや別�
 
 入口の見直しでは、直接・推移依存、呼び出し側が所有する ID と作業領域、再登録・待機・コピー・提出、失敗と再試行の負担を比較する。ラッパー内に移した処理も費用に含める。
 
-[ホスト記録の試験](../../crates/sashiko-renderer/tests/host_output.rs)ではホストが出力先を作り、描画部品は借りた Graph に色変換を記録し、ホストが読み戻しと提出を一度行う。サイズの異なる出力先を渡した場合はその Graph を破棄し、同じプールから再開できる。Vulkan・D3D12 で出力バイトを照合した。この結果から、ホスト記録の引数に Runtime を要求せず、提出権は呼び出し元が保持する形を採る。
+[ホスト記録の試験](../../crates/sashiko-renderer-pbr/tests/host_output.rs)ではホストが出力先を作り、描画部品は借りた Graph に色変換を記録し、ホストが読み戻しと提出を一度行う。サイズの異なる出力先を渡した場合はその Graph を破棄し、同じプールから再開できる。Vulkan・D3D12 で出力バイトを照合した。この結果から、ホスト記録の引数に Runtime を要求せず、提出権は呼び出し元が保持する形を採る。
 
 [core 単独の試験](../../crates/sashiko-renderer-core/tests/core_compute.rs)では二つの Compute を提出し、後の ID から完了を受け取っても、各入力に対応する結果を取得できた。Graph プールを一枠にした試作では Vulkan の二回目の記録が枠不足になった。両 API で二件を並行させるには、通常フレームの準備で同時実行数に対応する Graph 枠も確保する。アプリ側でバックエンドごとに枠数を調整する手順を標準入口に露出させない。
 
@@ -1022,7 +1022,7 @@ pipeline、binding layout、sampler、ImageViewなどは、それぞれを導入
 実行ファイルを再ビルドせず、起動や明示的な構成変更でRasterとComputeのシェーダーを選べる。
 アプリがロードしたバイナリとABIは`ManagedRasterProgram::from_trusted_owned_descriptor`と
 `ManagedProgram::from_trusted_owned_descriptor`で取り込む。埋め込みアセットと同じ
-GraphとWorkingSetを使う。`sashiko-renderer`の利用側も、取り込んだProgramを公開Graph APIで使う。
+GraphとWorkingSetを使う。`sashiko-renderer-pbr`の利用側も、取り込んだProgramを公開Graph APIで使う。
 [外部取込の利用例](../development/rendering.md#runtime-shader-import)と
 [Program契約](rendergraph.md#program由来bindingとshader-stageのowned計画)を参照する。
 
@@ -1030,7 +1030,7 @@ GraphとWorkingSetを使う。`sashiko-renderer`の利用側も、取り込ん�
 
 | 層 | 責務 |
 |---|---|
-| シェーダーのアセットビルド | アプリの JSON プロファイルが対象 API と切り替え可能な描画設定を宣言する。標準シェーダーは `sashiko-renderer` が描画準備と各パスの宣言から解決する。`sashiko-asset-cook shader` は指定 API の SPIR-V・DXIL・WGSL を生成または検証してアプリに配置する。プロファイル変更時は同じ解決 API でマニフェストを再生成する。[プロファイルと CLI](../development/rendering.md#shader-profiles) |
+| シェーダーのアセットビルド | アプリの JSON プロファイルが対象 API と切り替え可能な描画設定を宣言する。標準シェーダーは `sashiko-renderer-pbr` が描画準備と各パスの宣言から解決する。`sashiko-asset-cook shader` は指定 API の SPIR-V・DXIL・WGSL を生成または検証してアプリに配置する。プロファイル変更時は同じ解決 API でマニフェストを再生成する。[プロファイルと CLI](../development/rendering.md#shader-profiles) |
 | アプリのアセット層 | 起動時にアプリが選んだバックエンドに対し、シェーダーの論理名を対応するアセットへ解決する。両形式を配布した場合も、選択したバックエンド用のバイナリと対応するメタデータを読む。 |
 | アプリのレシピ | 取り込んだProgramを準備時に`WorkingSet`へ登録する。準備済みのProgramとフレーム入力を使い、公開Graph APIで資源とパスの依存を宣言する。 |
 | `sashiko-renderer-core` | 読み込み済みのバイト列とメタデータを受け取り、不変のProgramとして扱う。実Deviceとの適合を確認し、`WorkingSet`の準備でネイティブのレイアウトとパイプラインを作る。 |
@@ -1068,7 +1068,7 @@ Graphの宣言上限と`WorkingSet`を一括で加える場合は、すべての
 管理下Programへ取り込み、その版を使う。フレーム内は公開Graphでbindingを指定し、描画順に合わせてRaster batchへ渡す。
 [テンプレートのビルド手順](../development/shaders.md#material-shader-build)を参照する。
 
-`sashiko-renderer` の PBR は Forward+ の 1×／4× とネイティブの Visibility Buffer の 1× を提供する。
+`sashiko-renderer-pbr` の PBR は Forward+ の 1×／4× とネイティブの Visibility Buffer の 1× を提供する。
 Forward+ の 4×はカラーを単一サンプルHDRへリゾルブする。シーン深度は1×でD32を返し、4×では`None`になる。
 ゲームエンジンはシーン階層、カメラ、アセットとワールド変換を所有する。`ViewRenderer` は描画方式と寸法ごとのグループに `PipelineId` を割り当て、
 各グループが登録されたカメラの状態を管理する。標準・独自の `ViewPipeline` は一つのGraphに共存でき、単一サンプルのシーンリニアHDRを共通出力とする。
@@ -1100,7 +1100,7 @@ Vulkanのdescriptor予約はComputeのdispatch分を含める。
 
 ### 12.1 エンジンとのデータ境界
 
-アプリはシーンとゲームアセットを所有し、`sashiko-renderer` はサーフェスの定義・インスタンスと描画パスへの割り当てを所有する。
+アプリはシーンとゲームアセットを所有し、`sashiko-renderer-pbr` はサーフェスの定義・インスタンスと描画パスへの割り当てを所有する。
 `sashiko-renderer-core` は GPU 資源、プログラム、Graph の実行・完了を管理する。マテリアルには pipeline の `MaterialHandle` を使う。
 
 材質更新では新しい版を発行する。取得済み CPU スナップショットは旧版を参照し、構築済み Graph はその時点の定数・プログラム・資源参照を保持する。

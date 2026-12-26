@@ -7,7 +7,7 @@ use sashiko::asset::{
 };
 use sashiko::math::Vec3;
 use sashiko::vegetation::cooked::{TreeMap, herb as herb_catalog};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::{
@@ -342,7 +342,7 @@ impl Library {
         scene: &world::Landscape,
         detail: Option<PageKey>,
     ) -> Result<MaterialHandle> {
-        use sashiko_renderer::material::TerrainParams;
+        use sashiko_renderer_pbr::material::TerrainParams;
         let pages = self.maps.pages(scene.revision)?;
         let layout = pages.layout();
         let (page, image) = pages
@@ -460,9 +460,9 @@ pub struct View {
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
-    indirect: Option<sashiko_renderer::ddgi::WindowProbes>,
+    indirect: Option<sashiko_renderer_pbr::ddgi::WindowProbes>,
     lighting: Option<sashiko::environment::sky::SkyFrame>,
-    ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
+    ddgi_view: Option<sashiko_renderer_pbr::pbr::DdgiView>,
     bounds: Bounds,
 }
 #[cfg(feature = "review")]
@@ -580,7 +580,7 @@ impl View {
         if let Some(bias) = reconstruction.virtual_lod_bias {
             shadow_settings.virtual_lod_bias = bias;
             config.virtual_shadows = Some(
-                sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::import(
+                sashiko_renderer_pbr::passes::virtual_shadow::VirtualShadowPrograms::import(
                     format,
                     false,
                     reconstruction.shadows.meshlet_options(),
@@ -689,7 +689,7 @@ impl View {
             );
         }
         if let Some(fog) = reconstruction.froxel {
-            let programs = sashiko_renderer::passes::froxel::FroxelPrograms::import(
+            let programs = sashiko_renderer_pbr::passes::froxel::FroxelPrograms::import(
                 fog,
                 format,
                 |n| -> Result<_> { Ok(read(n)?) },
@@ -700,7 +700,7 @@ impl View {
         let vfx = vfx && !trial;
         let fx = if vfx {
             let fx = effects::Effects::new(folder, game)?;
-            let mut programs = sashiko_renderer::vfx::VfxPrograms::import(
+            let mut programs = sashiko_renderer_pbr::vfx::VfxPrograms::import(
                 format,
                 |n| -> Result<_> { Ok(read(n)?) },
                 Some(fx.layer.world.capacity()),
@@ -1139,7 +1139,7 @@ impl View {
     ) -> Result<()> {
         let sun = self.sun;
         #[cfg(feature = "frame-profiling")]
-        if sashiko_renderer::core::profiling::trace::is_recording() {
+        if sashiko_renderer_pbr::core::profiling::trace::is_recording() {
             use sashiko::profiling::count;
             count("scene_objects", self.visible.len() as u64);
             let mut full = 0;

@@ -117,7 +117,7 @@ impl Driver {
     }
     #[cfg(feature = "memory-profiling")]
     fn measure(&mut self, label: &str) -> Result<()> {
-        use sashiko_renderer::core::measurement::Snapshot;
+        use sashiko_renderer_pbr::core::measurement::Snapshot;
         self.app.desk.flush()?;
         for _ in 0..6 {
             self.frame()?;

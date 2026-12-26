@@ -1,5 +1,5 @@
 //! Driver for verification/references/ddgi/evaluate_lucy.py. Keep readback in separate submissions.
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         GpuTiming,
         graph::{BufferDesc, GraphCapacity, GraphPool, PassHandle},
@@ -311,10 +311,10 @@ fn run(dir: &Path, validation: ValidationMode, seed: u32, warmup: u32) -> Result
         volume.update(
             &mut g,
             b,
-            sashiko_renderer::ddgi::DdgiLighting::from_panels(
+            sashiko_renderer_pbr::ddgi::DdgiLighting::from_panels(
                 update_index,
                 seed,
-                sashiko_renderer::ddgi::DdgiSky::Ambient(*sky),
+                sashiko_renderer_pbr::ddgi::DdgiSky::Ambient(*sky),
                 panels,
             ),
         )?;

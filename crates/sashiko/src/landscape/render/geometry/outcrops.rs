@@ -3,7 +3,7 @@
 //! has its own much smaller closed shells.
 use super::*;
 use crate::terrain::{RockField, RockInstance, RockKind, RockPose, RockPrototype};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     model::{LodFade, LodSelection},
     pbr::AtlasTile,
     scene::IndirectShadowSource,
@@ -514,7 +514,7 @@ impl Outcrops {
                     // sediment transition and its UV1 chart only cover bed.
                     let chart = vec![[0.; 2]; b.vertices.len()];
                     if i < 2 {
-                        use sashiko_renderer::mesh::ShadowPartition;
+                        use sashiko_renderer_pbr::mesh::ShadowPartition;
                         let labels = shadow::tiles(&prototype.lods[i]);
                         MeshData::surface_uv1_with_shadow_meshlets(
                             &b.vertices,

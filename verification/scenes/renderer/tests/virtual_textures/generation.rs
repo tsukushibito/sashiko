@@ -9,7 +9,7 @@ mod lookup;
 mod throughput;
 use kernel::Kernel;
 use sashiko_asset_renderer::vt::{GpuPage, GpuPageProducer};
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     capacity::GraphRequirements,
     graph::{Graph, ImageDesc, ImageHandle},
 };

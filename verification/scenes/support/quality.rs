@@ -2,7 +2,7 @@ use super::{CapturePlane, Controls, Result, Stage, WAIT, WindowHost, WindowRende
 use sashiko::inspect::{Journal, Object, ObjectId, QualityPort, Schema, Value, World};
 use sashiko_inspector_core::{Session, StdioPort};
 use sashiko_qa_core::{Controller, HostCapabilities, Info, Plane};
-use sashiko_renderer::{WindowCapture, core::PresentOutcome};
+use sashiko_renderer_pbr::{WindowCapture, core::PresentOutcome};
 use serde_json::json;
 use std::{
     path::Path,

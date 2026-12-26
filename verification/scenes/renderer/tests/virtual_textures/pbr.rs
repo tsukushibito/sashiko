@@ -1,5 +1,5 @@
-use sashiko_renderer::scene::ObjectLighting;
-#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+use sashiko_renderer_pbr::scene::ObjectLighting;
+#[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use super::*;
 use sashiko_asset::{
@@ -7,7 +7,7 @@ use sashiko_asset::{
     vt::{PageFormat, Residency},
 };
 use sashiko_asset_renderer::vt::{LightmapTiles, TextureChoice};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::graph::ImageDesc,
     material::{Materials, graph as ir},
@@ -104,7 +104,7 @@ fn lighting(dark: bool) -> PipelineResult<LightmapTiles> {
     Ok(LightmapTiles::new(page, 1)?)
 }
 
-fn quad() -> PipelineResult<(Meshes, sashiko_renderer::mesh::MeshHandle, CameraView)> {
+fn quad() -> PipelineResult<(Meshes, sashiko_renderer_pbr::mesh::MeshHandle, CameraView)> {
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
         retired_mesh_versions: 1,
@@ -121,8 +121,8 @@ fn quad() -> PipelineResult<(Meshes, sashiko_renderer::mesh::MeshHandle, CameraV
             )
         })
         .collect::<Result<_, _>>()?;
-    let mesh =
-        meshes.create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
+    let mesh = meshes
+        .create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
     let camera = CameraView {
         id: ViewId(0),
         extent: VIEW,
@@ -245,7 +245,7 @@ fn compare(
         materials.create_pbr(params, &[("base", base), ("normal", normal), ("orm", orm)])?;
     let objects = [RenderObject::new(mesh, material).with_lightmap(11)];
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../crates/sashiko-renderer/standard-shaders");
+        .join("../../../crates/sashiko-renderer-pbr/standard-shaders");
     let programs = GeometryPrograms::import(technique, format, false, |module| {
         Ok(std::fs::read(
             directory
@@ -255,7 +255,7 @@ fn compare(
     })?;
     #[cfg(feature = "scene-stream-metrics")]
     let mut feedback = {
-        use sashiko_renderer::passes::vt::{FeedbackProgram, FeedbackRaster};
+        use sashiko_renderer_pbr::passes::vt::{FeedbackProgram, FeedbackRaster};
         let program = FeedbackProgram::import(format, |name| -> PipelineResult<_> {
             Ok(std::fs::read(
                 directory
@@ -322,7 +322,7 @@ fn compare(
         let mut frame = renderer.begin_frame()?;
         #[cfg(feature = "scene-stream-metrics")]
         let requests = {
-            use sashiko_renderer::{passes::vt::FeedbackDraw, pbr::Transform};
+            use sashiko_renderer_pbr::{passes::vt::FeedbackDraw, pbr::Transform};
             let mut draw = FeedbackDraw::new(
                 meshes.import(frame.graph(), mesh)?,
                 Transform::IDENTITY,

@@ -11,7 +11,7 @@ def prepare(tool, scene, profile, backends):
     for backend in dict.fromkeys(backends):
         options = ["--profile", profile, "--backend", backend, "--output", output]
         subprocess.run([*tool, "shader", "package", *options,
-                        "--source", ROOT / "crates/sashiko-renderer/standard-shaders"],
+                        "--source", ROOT / "crates/sashiko-renderer-pbr/standard-shaders"],
                        cwd=ROOT, check=True)
         subprocess.run([*tool, "shader", "material", *options, "--scene", scene],
                        cwd=ROOT, check=True)

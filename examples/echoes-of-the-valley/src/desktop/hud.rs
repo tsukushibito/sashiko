@@ -2,7 +2,7 @@ use super::{Menu, Page, Result};
 #[cfg(feature = "editor")]
 mod survey;
 use crate::{Game, Phase, angle, valley::*, wrap};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     Frame,
     canvas::{Layer, Paint},
     core::graph::{ImageView, ImportImage, RasterRect},

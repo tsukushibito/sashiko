@@ -17,7 +17,7 @@ use editor::{Action, Editor, Lighting, Mode};
 use input::Input;
 use panel::Panel;
 use sashiko::window::{NativeWindow, Presentation, WindowGame, WindowHost};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     WindowRenderer,
     core::{
         PresentOutcome,
@@ -57,7 +57,7 @@ impl Resources {
         } else {
             let tool = crate::source_dir();
             let repo = tool.ancestors().nth(2).unwrap();
-            let source = repo.join("crates/sashiko-renderer");
+            let source = repo.join("crates/sashiko-renderer-pbr");
             Self {
                 shaders: source.join("standard-shaders"),
                 canvas: source.join("canvas-shaders"),
@@ -189,7 +189,7 @@ struct Metrics {
 }
 impl Metrics {
     fn sample(&mut self, renderer: &mut WindowRenderer) {
-        use sashiko_renderer::core::profiling::GpuTiming;
+        use sashiko_renderer_pbr::core::profiling::GpuTiming;
         if let Some(g) = renderer.take_graph_profile()
             && let GpuTiming::Available { elapsed, .. } = g.gpu
         {
@@ -509,7 +509,8 @@ impl WindowGame<Input> for Session {
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
-        let draw = |frame: &mut sashiko_renderer::Frame<'_>| self.scene.draw(frame, &self.panel);
+        let draw =
+            |frame: &mut sashiko_renderer_pbr::Frame<'_>| self.scene.draw(frame, &self.panel);
         #[cfg(feature = "capture")]
         let result = if self
             .shot
@@ -521,7 +522,7 @@ impl WindowGame<Input> for Session {
             }
             self.renderer.draw_with_capture(
                 self.frames,
-                sashiko_renderer::CapturePlane::DisplayColor,
+                sashiko_renderer_pbr::CapturePlane::DisplayColor,
                 draw,
             )?
         } else {
@@ -1063,7 +1064,7 @@ fn validation(runtime: Runtime) -> Result<()> {
 #[cfg(all(test, feature = "memory-profiling"))]
 mod tests {
     use super::*;
-    use sashiko_renderer::core::measurement::{CountingAllocator, NativeEvent, Snapshot};
+    use sashiko_renderer_pbr::core::measurement::{CountingAllocator, NativeEvent, Snapshot};
     use std::alloc::System;
 
     #[global_allocator]

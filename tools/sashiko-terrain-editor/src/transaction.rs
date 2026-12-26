@@ -1,13 +1,13 @@
 use super::*;
 use sashiko::landscape::{Habitat, TerrainPhysics, TerrainSurface};
 use sashiko::terrain::{HydrologyMap, TerrainChangeSet, WaterSheet};
-use sashiko_renderer::passes::water::WaterMesh;
+use sashiko_renderer_pbr::passes::water::WaterMesh;
 use sashiko_world_review_core::edit_timing;
 use std::sync::Arc;
 
 type PreparedDraw = (
     Geometry,
-    Option<sashiko_renderer::mesh::MeshData>,
+    Option<sashiko_renderer_pbr::mesh::MeshData>,
     textures::SurfaceMaps,
 );
 type PreparedEdit = (lab::Ground, TerrainChangeSet, Option<PreparedDraw>);

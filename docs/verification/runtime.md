@@ -135,7 +135,7 @@ Release 版の `qa run env-rain`（640×360、TAA、環境マップ反射）は�
 
 通常版の 12 枚を再撮影した。D3D12 は全枚一致。Vulkan は 113 枚目の飛沫付近（X = 839〜840、Y = 464〜467）で 7 画素、最大 5 階調の差があり、再撮影分は開発検証版と全枚一致した。
 D3D12 の通常版と開発検証版の間では 33・66・113 枚目に最大 1 階調の差があった。
-[粒子の描画順](../../crates/sashiko-renderer/shaders/vfx/vfx_sim.comp.hlsl)は同一の距離区分内で固定されない。CPU の着水位置や発生数は再現できるが、半透明合成後の全画素一致は保証しない。
+[粒子の描画順](../../crates/sashiko-renderer-pbr/shaders/vfx/vfx_sim.comp.hlsl)は同一の距離区分内で固定されない。CPU の着水位置や発生数は再現できるが、半透明合成後の全画素一致は保証しない。
 
 既存の `cut`、`env-weather`、`env-stars` も両 API で再検査した。カット直後の履歴再利用は 0 画素。天候と星空の REVIEW は各 23 件と 8 件。星の点像は画面左・中央・右で各 23・42・20 個、長辺の p95 はいずれも 2 画素。
 
@@ -164,7 +164,7 @@ A は従来の `env-rain`（環境マップ）、B は `env-rain-gi-fixed`（乾
 
 - B と C は [DDGI の方向別放射輝度](../design/ddgi.md#ddgi-rough-reflections)を使う。追跡範囲は 20 × 8 × 20 m、8 × 4 × 8 点、1 フレームに 64 点を巡回。1 点の分類 32 本、通常の照明 56 本と適応追加 56 本の予算を共通にした。実際の発射本数は分類と変化に依存する。
 - C は[交点の反射率](../design/ddgi.md#ddgi-wet)を地面では 128 × 96 のマスク、道・岩・小屋・幹・葉では 5 群の倍率で変える。草の板と遠景の丘はレイの形状に含まれない。葉・幹は静止形状の近似。粗さ 0.055 の水面では鮮明な反射を SSR と環境マップが担う。
-- `cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,presentation,vfx --lib` で入力範囲・バイト配置・更新拒否時の保持と版番号を検査。`frame-scene` の `native` テストで 3 経路の時計・視点・カットの一致を確認した。
+- `cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,presentation,vfx --lib` で入力範囲・バイト配置・更新拒否時の保持と版番号を検査。`frame-scene` の `native` テストで 3 経路の時計・視点・カットの一致を確認した。
 
 #### 同じ時刻の白い板を比較する
 
@@ -434,15 +434,15 @@ Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C
 
 ### 描画への影響
 
-通常プレイ用の `desktop`、画面収録用の `capture`、従来の検査用の `qa,capture` と `visual-qa` を `cargo tree -p echoes-of-the-valley -e normal --format '{p} {f}' --features <構成>` で比較した。画質検査ライブラリ（現 `sashiko-qa-core`）と `sashiko-renderer/quality-capture` を含んだのは `visual-qa` だけだった。機能を有効にしない `capture` ビルドで、変更前後の `--assets GAME --user NEW_PATH --mute --tour --frames 4 --shot FILE.png --at 1` を照合した。Vulkan では `--vulkan` を加えた。各 API 内で先頭画像の SHA-256 は一致した。
+通常プレイ用の `desktop`、画面収録用の `capture`、従来の検査用の `qa,capture` と `visual-qa` を `cargo tree -p echoes-of-the-valley -e normal --format '{p} {f}' --features <構成>` で比較した。画質検査ライブラリ（現 `sashiko-qa-core`）と `sashiko-renderer-pbr/quality-capture` を含んだのは `visual-qa` だけだった。機能を有効にしない `capture` ビルドで、変更前後の `--assets GAME --user NEW_PATH --mute --tour --frames 4 --shot FILE.png --at 1` を照合した。Vulkan では `--vulkan` を加えた。各 API 内で先頭画像の SHA-256 は一致した。
 
 `echoes-of-the-valley/visual-qa` だけの構成と、`echoes-of-the-valley/development-validation` を追加した構成で、カット試験をそれぞれ実行した。両 API とも 10 枚で `PASS`。開発用検証ありでは、終了時に Vulkan の Core と同期検証、D3D12 の Debug Layer、GPU-Based Validation と破棄の確認が有効で、警告・エラーがないことを監視結果から確認した。通常構成ではネイティブ検証を無効指定した。外部からの検証レイヤー注入の有無は未確認。
 
 両構成の保存 7 枚を `compare` すると Vulkan は全項目一致した。D3D12 では 7 枚中 6 枚で差を検出した。差は画像ごとに 1～2 画素で、比較は `REVIEW` になった。表示色では 5 枚目の (301, 60) だけに差があった。`texel` で調べると、`scene` の緑は 0.6005859375 と 0.60107421875、`color` の緑は 102 と 103 だった。9 枚目の (477, 99) は `clamped` の有無が異なり、履歴重みはどちらも 0.5。配置表、物体 ID、深度、モーション、太陽影の各面はすべて一致した。
 
-[ウィンドウ収録の試験](../../crates/sashiko-renderer/tests/window_capture/quality.rs)では、霧と太陽影を有効にして手前の 2 物体に相補的な LOD 被覆を指定し、背後の物体、動き、カット、リサイズ時の読み戻しを調べた。両 API で通常の色・深度と品質収録時の色・深度が全画素で一致した。開発用検証を無効にした準備後の 6 描画ずつでは、回収まで Rust のヒープ操作、VMA ホスト操作、描画リソースの作成がすべて 0。再利用時の `NativeEvent::Reset` は Vulkan が 30 回、D3D12 が 24 回で、通常収録と品質収録で同じ回数だった。検査ホストの画像保持、解析、PNG、ファイル書き出しは測定外。
+[ウィンドウ収録の試験](../../crates/sashiko-renderer-pbr/tests/window_capture/quality.rs)では、霧と太陽影を有効にして手前の 2 物体に相補的な LOD 被覆を指定し、背後の物体、動き、カット、リサイズ時の読み戻しを調べた。両 API で通常の色・深度と品質収録時の色・深度が全画素で一致した。開発用検証を無効にした準備後の 6 描画ずつでは、回収まで Rust のヒープ操作、VMA ホスト操作、描画リソースの作成がすべて 0。再利用時の `NativeEvent::Reset` は Vulkan が 30 回、D3D12 が 24 回で、通常収録と品質収録で同じ回数だった。検査ホストの画像保持、解析、PNG、ファイル書き出しは測定外。
 
-この読み戻し処理に変更がある場合、該当する試験は `cargo test --locked --release -p sashiko-renderer --features quality-capture,vulkan,d3d12,memory-profiling --test window_capture -- captured_presenter_input --ignored --test-threads=1 --nocapture`。コンテンツの見た目を変えるときは[対象箇所の前後比較](../development/testing.md#image-regression)を使う。
+この読み戻し処理に変更がある場合、該当する試験は `cargo test --locked --release -p sashiko-renderer-pbr --features quality-capture,vulkan,d3d12,memory-profiling --test window_capture -- captured_presenter_input --ignored --test-threads=1 --nocapture`。コンテンツの見た目を変えるときは[対象箇所の前後比較](../development/testing.md#image-regression)を使う。
 
 <a id="crate-integration"></a>
 
@@ -463,7 +463,7 @@ Vulkan で Forward+ と Visibility Buffer を起動すると準備中に最大 8
 [最小ゲーム](../../verification/hosts/standalone/main.rs)は空白と日本語を含む課題の出力先で別ワークスペースに分けた。[検証スクリプト](../../verification/hosts/standalone/verify.py)でランタイム側全体の検査、ゲームからの地形読み込み・移動・解放、デスクトップ構成の検査をオフラインで実行した。配布 SDK のインストールは対象外。
 [3 区画の往復例](../../crates/sashiko/examples/open_world.rs)も同じ保存先で 2 回実行し、いずれも帰還した。鍵の新規取得は初回に 1 個、再起動後は 0 個だった。
 
-Windows の release 試験と同じ `vulkan,d3d12,presentation,development-validation,graph-diagnostics` で `cargo tree --no-default-features --format "{p}|{f}"` の出力を比較した。レンダラー側だけ `sashiko-renderer/shader-inventory` を補い、分割後の 2 件と 49 件の各パッケージで一括実行時と同じ機能が有効になった。
+Windows の release 試験と同じ `vulkan,d3d12,presentation,development-validation,graph-diagnostics` で `cargo tree --no-default-features --format "{p}|{f}"` の出力を比較した。レンダラー側だけ `sashiko-renderer-pbr/shader-inventory` を補い、分割後の 2 件と 49 件の各パッケージで一括実行時と同じ機能が有効になった。
 
 `cargo build --locked --offline --release -p echoes-of-the-valley --bin echoes-of-the-valley --features desktop` の初回と直後の再実行。依存は取得済みで、版ごとに空の `CARGO_TARGET_DIR` を指定した。各 1 回の観測で、ビルド時間にはホスト側の負荷も影響する。
 
@@ -473,7 +473,7 @@ Windows の release 試験と同じ `vulkan,d3d12,presentation,development-valid
 | 再実行 | 0.18 秒 | 0.17 秒 |
 | 通常版の実行ファイル | 13,132,800 B | 13,006,336 B |
 
-[シェーダーの照合](../development/shaders.md#sample-cook)では、標準プログラムの登録済み 250 件のバイナリハッシュと WebGPU の出力が一致した。時間方向の解決処理にある QA 定数の参照先を直したため、HLSL のソースと WebGPU の入力ハッシュだけを更新した。クックした材質はネイティブの各 API で renderer 307、frame 18、谷 179、植生 40 ステージ。[合成材質](../../crates/sashiko-renderer/tests/material_graph/)は Vulkan と D3D12 各 50、WebGPU 22 ステージ。照合ファイルは Windows でも LF で保持する。
+[シェーダーの照合](../development/shaders.md#sample-cook)では、標準プログラムの登録済み 250 件のバイナリハッシュと WebGPU の出力が一致した。時間方向の解決処理にある QA 定数の参照先を直したため、HLSL のソースと WebGPU の入力ハッシュだけを更新した。クックした材質はネイティブの各 API で renderer 307、frame 18、谷 179、植生 40 ステージ。[合成材質](../../crates/sashiko-renderer-pbr/tests/material_graph/)は Vulkan と D3D12 各 50、WebGPU 22 ステージ。照合ファイルは Windows でも LF で保持する。
 
 #### 操作記録と画面
 
@@ -514,7 +514,7 @@ play は既定の 1 GiB では 15 枚目を保存できず、play と occlusion 
 Windows で `cargo test --locked --release --tests --workspace --no-default-features --features vulkan,d3d12,memory-profiling` を実行し、1,264 件が合格した。`development-validation,graph-diagnostics` を加えると 1,278 件が合格した。いずれも失敗 0、対象外 295 件。テスト内で別プロセスから呼ぶ `package_reader` は重複計上していない。
 谷の `editor` で 82 件、`qa` と `review-studio` は編集・検査用のライブラリや CLI を含めて 102 件が合格した。配置の取り消し・やり直しと再読み込み、地形の境界を含む。`qa,review-studio` の [review 統合試験](../../examples/echoes-of-the-valley/tests/review.rs) 16 件で部分採用、競合、公開中の旧版保持、中断からの復旧を検査した。[シーン編集ホスト](../../verification/hosts/scene-editor/verify.py) の検査も合格した。
 
-Vulkan と D3D12 は `SASHIKO_MATERIAL_FIXTURE` に[合成材質を用意](../development/shaders.md#sample-cook)し、上の 2 構成で `-- --ignored --test-threads=1 --nocapture` を指定した。各構成で `sashiko-renderer` の `material_graph` 6 件（材質・動き・静止画）、`acceleration` 6 件（更新、DDGI、規模別の記録）、`sashiko-renderer-core` の [frame_memory](../../crates/sashiko-renderer-core/tests/frame_memory.rs) 4 件、計 32 件が合格した。定常区間は各構成で CPU 24 回、両 API のバッファと Vulkan の画像が各 48 回。回収までのヒープ操作と描画資源の生成・破棄はいずれも 0 件だった。
+Vulkan と D3D12 は `SASHIKO_MATERIAL_FIXTURE` に[合成材質を用意](../development/shaders.md#sample-cook)し、上の 2 構成で `-- --ignored --test-threads=1 --nocapture` を指定した。各構成で `sashiko-renderer-pbr` の `material_graph` 6 件（材質・動き・静止画）、`acceleration` 6 件（更新、DDGI、規模別の記録）、`sashiko-renderer-core` の [frame_memory](../../crates/sashiko-renderer-core/tests/frame_memory.rs) 4 件、計 32 件が合格した。定常区間は各構成で CPU 24 回、両 API のバッファと Vulkan の画像が各 48 回。回収までのヒープ操作と描画資源の生成・破棄はいずれも 0 件だった。
 
 谷の [カメラ復帰と選択](../../examples/echoes-of-the-valley/tests/review_gpu.rs) は `SASHIKO_REVIEW_ASSETS` にゲーム素材、`SASHIKO_REVIEW_OUTPUT` に新規の出力先を指定し、`cargo test --locked --release --no-default-features -p echoes-of-the-valley --features review,development-validation,memory-profiling --test review_gpu -- --ignored --test-threads=1` で実行。Vulkan、D3D12 で 12 枚ずつ撮影した。最初の視点で岩・木・地形の選択と遠景の編集制限を検査し、カメラを戻した 4 組で色と選択表の一致を確認した。再編前後の同一 API で比較すると、全 24 組の `color.png`、`selection.bin`、`frame.json` がバイト単位で一致した。
 
@@ -633,7 +633,7 @@ GPU 実行時間はこの値から求められない。
 [クレートとモジュールの分け方](../development/repository.md#crate-boundaries)に沿った整理の確認。`sashiko-j1zv` では Windows、Core i5-14600KF、GeForce RTX 3060 12 GiB（610.88）、Rust 1.99.0 を用いた。
 
 ワークスペースの release CPU 試験は、通常構成（メモリ計測あり）で 1,111 件、開発検証と Graph 診断ありで 1,114 件が通った。
-`sashiko-renderer` の実機試験は Vulkan と D3D12、VFX、ウィンドウ表示・撮影、メモリ計測を有効にして、開発検証と Graph 診断の有無それぞれで 111 件が通った。
+`sashiko-renderer-pbr` の実機試験は Vulkan と D3D12、VFX、ウィンドウ表示・撮影、メモリ計測を有効にして、開発検証と Graph 診断の有無それぞれで 111 件が通った。
 `sashiko-renderer-core` の [定常フレームのメモリ試験](../../crates/sashiko-renderer-core/tests/frame_memory.rs) 4 件と HUD の静止・更新・スクロールも再確認し、計測区間のヒープ確保・再確保・解放、ネイティブ資源の生成・破棄はいずれも 0 件だった。
 
 - 標準シェーダーの選択を統一し、Vulkan 161、D3D12 159、WebGPU 131 モジュールを生成した。この検証用配布物だけを使い、各 API で Forward・Forward+・Deferred の計 9 通りの標準パイプラインを CPU 上で準備できた。ジオメトリのみの 36 通りと不正設定 6 件も確認した。モジュール数はこのときの設定による。

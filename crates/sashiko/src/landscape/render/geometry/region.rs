@@ -5,8 +5,8 @@ use super::*;
 use crate::asset::terrain::atlas::{Arrival, AtlasStream, Sector, StreamStats, TerrainAtlas};
 use crate::terrain::atlas::{AtlasLayout, SECTOR_METRES};
 #[cfg(feature = "frame-profiling")]
-use sashiko_renderer::core::profiling::trace;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::core::profiling::trace;
+use sashiko_renderer_pbr::{
     core::{capacity::Preparation, runtime::FrameId},
     pipeline::TransferQueue,
     scene::IndirectShadowSource,
@@ -131,7 +131,7 @@ pub(in crate::landscape::render) struct Region {
     width: u16,
     quality: bool,
     rows: Vec<mesh::Strip>,
-    manager: Option<sashiko_renderer::acceleration::AccelerationStructureManager>,
+    manager: Option<sashiko_renderer_pbr::acceleration::AccelerationStructureManager>,
     relighting: bool,
     uploading: Option<TileId>,
     pending: Option<FrameId>,
@@ -301,7 +301,7 @@ impl Region {
         // One in progress and at most two previous frames in flight.
         if self.slots[0].light.is_some() {
             prep.reserve_buffer(
-                sashiko_renderer::core::graph::BufferDesc {
+                sashiko_renderer_pbr::core::graph::BufferDesc {
                     size: self.slots.len() as u64 * 2 * 64,
                 },
                 1,
@@ -356,7 +356,7 @@ impl Region {
         }
         #[cfg(feature = "frame-profiling")]
         let issued = self.issued.take();
-        if let Some(sashiko_renderer::core::GpuTiming::Available { elapsed, .. }) =
+        if let Some(sashiko_renderer_pbr::core::GpuTiming::Available { elapsed, .. }) =
             done.metrics().map(|m| m.gpu)
         {
             self.stats.gpu_time += elapsed;

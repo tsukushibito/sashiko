@@ -10,7 +10,7 @@ publish = false
 default = []
 vulkan = ["sashiko?/vulkan"]
 d3d12 = ["sashiko?/d3d12"]
-native = ["dep:toml", "dep:png", "dep:serde", "dep:half", "dep:sashiko-inspector-core", "vulkan", "d3d12", "dep:sashiko", "dep:sashiko-renderer", "dep:sashiko-qa-core", "dep:clap", "dep:serde_json"]
+native = ["dep:toml", "dep:png", "dep:serde", "dep:half", "dep:sashiko-inspector-core", "vulkan", "d3d12", "dep:sashiko", "dep:sashiko-renderer-pbr", "dep:sashiko-qa-core", "dep:clap", "dep:serde_json"]
 memory-profiling = ["sashiko?/memory-profiling"]
 development-validation = ["sashiko?/development-validation"]
 
@@ -22,7 +22,7 @@ half = { version = "2.7.1", optional = true }
 sashiko-inspector-core = { version = "0.1.0", path = "../../../tools/crates/sashiko-inspector-core", optional = true }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"], optional = true }
 sashiko = { path = "../../../crates/sashiko", version = "0.1.0", default-features = false, features = ["presentation", "frame-profiling", "live-inspector", "vfx", "audio-output"], optional = true }
-sashiko-renderer = { path = "../../../crates/sashiko-renderer", version = "0.1.0", default-features = false, features = ["quality-capture"], optional = true }
+sashiko-renderer-pbr = { path = "../../../crates/sashiko-renderer-pbr", version = "0.1.0", default-features = false, features = ["quality-capture"], optional = true }
 sashiko-qa-core = { path = "../../../tools/crates/sashiko-qa-core", version = "0.1.0", optional = true }
 serde_json = { version = "1", optional = true }
 

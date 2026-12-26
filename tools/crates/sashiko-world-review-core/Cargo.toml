@@ -10,14 +10,14 @@ publish = false
 edit-timing = []
 terrain-cli = ["dep:clap"]
 studio = []
-selection = ["dep:sashiko-renderer"]
+selection = ["dep:sashiko-renderer-pbr"]
 
 [dependencies]
 clap = { version = "4", optional = true, default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset", features = ["terrain"] }
 sashiko-terrain = { version = "0.1.0", path = "../../../crates/sashiko-terrain" }
 sashiko-world-cook = { version = "0.1.0", path = "../sashiko-world-cook" }
-sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer", default-features = false, optional = true }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../../../crates/sashiko-renderer-pbr", default-features = false, optional = true }
 glam = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

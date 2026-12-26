@@ -8,7 +8,7 @@ def entry(path, revision="a"):
 
 class LinkedArtifactsTests(unittest.TestCase):
     def test_rebuild_boundary_includes_renames_and_deleted_sources(self):
-        shared = entry("Cargo.lock") + entry("crates/sashiko-renderer/src/light.rs")
+        shared = entry("Cargo.lock") + entry("crates/sashiko-renderer-pbr/src/light.rs")
         src = "crates/sashiko-physics/src/world.rs"
         fixed, sources, _ = inventory(shared + entry(src))
         for files in (b"", entry(src, "b"), entry(src + ".rs")):

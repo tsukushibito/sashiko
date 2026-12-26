@@ -6,7 +6,7 @@ use super::{
     textures::{Baked, Texture},
 };
 use sashiko_asset::vt::PageKey;
-use sashiko_renderer::core::graph::ImageDesc;
+use sashiko_renderer_pbr::core::graph::ImageDesc;
 use std::path::Path;
 
 mod archive;

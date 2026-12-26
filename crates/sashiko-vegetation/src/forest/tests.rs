@@ -104,8 +104,8 @@ fn only_query_the_wind_field_for_layers_that_can_move() {
 
 #[test]
 fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
--> sashiko_renderer::PipelineResult<()> {
-    use sashiko_renderer::{
+-> sashiko_renderer_pbr::PipelineResult<()> {
+    use sashiko_renderer_pbr::{
         material::{Materials, graph},
         mesh::{MeshCapacity, Meshes},
         pbr::AtlasTile,
@@ -201,7 +201,7 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
             o.mesh == mesh
                 && matches!(
                     o.surface.indirect_shadow_source,
-                    sashiko_renderer::scene::IndirectShadowSource::Disabled
+                    sashiko_renderer_pbr::scene::IndirectShadowSource::Disabled
                 )
         }));
         blended |= objects.len() > 64 * 3;

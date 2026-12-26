@@ -1,6 +1,6 @@
 //! Reuse the interactive scene with animated input, no readbacks or window.
 use super::{Options, PipelineResult, SceneRenderer, Shot, Studio, Variant, WAIT, submit};
-use sashiko_renderer::core::{profiling::GpuTiming, runtime::FrameId};
+use sashiko_renderer_pbr::core::{profiling::GpuTiming, runtime::FrameId};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, time::Instant};

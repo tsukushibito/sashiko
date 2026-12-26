@@ -8,7 +8,7 @@ use sashiko_asset::vt::{PageKey, PageLayout, PageProducer, TexturePolicy};
 use sashiko_asset_renderer::vt::{
     GpuPage, GpuPageProducer, StreamStats, TextureId, VirtualPlan, VirtualTextures,
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{capacity::Preparation, graph::Graph, runtime::ManagedImage},
     material::MaterialTexture,
     passes::ground::{self, CoverProgram, CoverSources},
@@ -24,8 +24,8 @@ mod demand;
 mod sources;
 use demand::View;
 #[cfg(feature = "frame-profiling")]
-use sashiko_renderer::core::profiling::trace;
-use sashiko_renderer::core::runtime::FrameId;
+use sashiko_renderer_pbr::core::profiling::trace;
+use sashiko_renderer_pbr::core::runtime::FrameId;
 pub use sources::GroundSourceStats;
 use sources::Sources;
 pub(super) use sources::apron_width;
@@ -143,7 +143,7 @@ impl Plan {
         if self.cache.is_some() {
             // Source patches reuse the VT transfer slot between batches.
             // The latter may use the entire transfer budget.
-            prep.add_graph_requirements(sashiko_renderer::core::capacity::GraphRequirements {
+            prep.add_graph_requirements(sashiko_renderer_pbr::core::capacity::GraphRequirements {
                 upload_bytes: sources::TRANSFER - self.plan.batch_bytes() as usize,
                 ..Default::default()
             })?;
@@ -387,7 +387,7 @@ impl Pages {
         self.stats.submissions += 1;
         #[cfg(feature = "frame-profiling")]
         let issued = self.issued.take();
-        if let Some(sashiko_renderer::core::GpuTiming::Available { elapsed, .. }) =
+        if let Some(sashiko_renderer_pbr::core::GpuTiming::Available { elapsed, .. }) =
             done.metrics().map(|m| m.gpu)
         {
             #[cfg(feature = "frame-profiling")]

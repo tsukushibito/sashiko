@@ -65,7 +65,7 @@ def main():
     args = parser.parse_args()
     tool = bridge.build()
     tools = Path(__file__).resolve().parent
-    shaders = tools.parents[1] / "crates/sashiko-renderer/shaders/ddgi"
+    shaders = tools.parents[1] / "crates/sashiko-renderer-pbr/shaders/ddgi"
     variants = {
         "as-surfaces": [""],
         "as-intersect": [""],

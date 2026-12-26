@@ -5,10 +5,10 @@ use crate::passes::output::{SdrOutput, SdrProgram};
 
 #[derive(Clone)]
 pub struct SurfaceProgram {
-    pub(crate) program: ManagedRasterProgram,
-    pub(crate) scene: SdrProgram,
-    pub(crate) encoding: SdrOutput,
-    pub(crate) capacity: usize,
+    program: ManagedRasterProgram,
+    scene: SdrProgram,
+    encoding: SdrOutput,
+    capacity: usize,
 }
 
 /// Source and destination rectangles survive clipping. The shader uses a
@@ -24,6 +24,19 @@ pub struct Tile {
 }
 
 impl SurfaceProgram {
+    pub fn program(&self) -> &ManagedRasterProgram {
+        &self.program
+    }
+    pub fn scene(&self) -> &SdrProgram {
+        &self.scene
+    }
+    pub fn encoding(&self) -> SdrOutput {
+        self.encoding
+    }
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     pub fn import(
         format: shader_assets::ShaderFormat,
         fragment: &[u8],

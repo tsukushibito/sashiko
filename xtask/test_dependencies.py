@@ -64,6 +64,35 @@ class Boundaries(unittest.TestCase):
         self.package["manifest_path"] = str(crates / "sashiko-asset-renderer/Cargo.toml")
         self.assertFalse(list(violations(self.metadata)))
 
+    def test_view_driver_cannot_pull_in_standard_renderer_through_helpers(self):
+        crates = self.root / "crates"
+        shared = crates / "sashiko-renderer"
+        pbr = crates / "sashiko-renderer-pbr"
+        core = crates / "sashiko-renderer-core"
+        self.package.update(manifest_path=str(shared / "Cargo.toml"), dependencies=[
+            {"name": "helper", "kind": None, "path": str(crates / "helper")}])
+        edge = {"name": "alias", "kind": "build", "optional": True, "path": str(core)}
+        self.metadata["packages"].append({
+            "manifest_path": str(crates / "helper/Cargo.toml"), "dependencies": [edge]})
+        self.assertFalse(list(violations(self.metadata)))
+        for target in (pbr, crates / "sashiko-material"):
+            edge["path"] = str(target)
+            self.assertIn(f"sashiko-renderer -> helper -> {target.name}",
+                          next(violations(self.metadata)))
+        self.package["manifest_path"] = str(core / "Cargo.toml")
+        edge.update(kind=None, path=str(shared))
+        self.assertIn("sashiko-renderer-core -> helper -> sashiko-renderer",
+                      next(violations(self.metadata)))
+
+    def test_standard_renderer_uses_the_shared_core_api(self):
+        crates = self.root / "crates"
+        self.package["manifest_path"] = str(crates / "sashiko-renderer-pbr/Cargo.toml")
+        edge = {"name": "core", "kind": None, "path": str(crates / "sashiko-renderer-core")}
+        self.package["dependencies"].append(edge)
+        self.assertIn("shared renderer", next(violations(self.metadata)))
+        edge["kind"] = "dev"
+        self.assertFalse(list(violations(self.metadata)))
+
     def test_game_cannot_rename_backend_to_bypass_checks(self):
         self.package["manifest_path"] = str(self.root / "examples/app/Cargo.toml")
         self.package["dependencies"] = [{"name": "glam", "rename": "math"}]

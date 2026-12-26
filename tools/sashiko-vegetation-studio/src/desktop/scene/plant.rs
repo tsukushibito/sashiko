@@ -6,7 +6,7 @@ use crate::studio::Preview;
 use sashiko::vegetation::forest::{
     Canopy, Cards, Detail, History, Instance, Model, Prototype, View, ViewLayout,
 };
-use sashiko_renderer::material::{MaterialHandle, PbrMaterial};
+use sashiko_renderer_pbr::material::{MaterialHandle, PbrMaterial};
 use sashiko_vegetation_cook::Vec3;
 use sashiko_vegetation_cook::{cooked, tree::TRIANGLE_BUDGETS};
 use std::sync::Arc;

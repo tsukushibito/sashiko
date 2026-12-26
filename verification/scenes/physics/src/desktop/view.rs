@@ -1,4 +1,4 @@
-#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use super::{FOV, Lab, Player, Result, hud::Hud};
 use crate::lab::{FLOOR, MAX_BOXES};
@@ -6,8 +6,8 @@ use sashiko::{
     math::{Pose3, Vec3},
     window::NativeWindow,
 };
-use sashiko_renderer::pipeline::AssetPreparation;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::pipeline::AssetPreparation;
+use sashiko_renderer_pbr::{
     Frame, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::runtime::{ManagedImage, Runtime, RuntimeConfig},
@@ -30,9 +30,12 @@ use std::{
 };
 
 pub(super) fn camera(player: &Player, extent: [u32; 2]) -> Result<CameraView> {
-    player
-        .camera(extent)
-        .view(sashiko_renderer::view::ViewId(0), extent, FOV, [0.1, 100.])
+    player.camera(extent).view(
+        sashiko_renderer_pbr::view::ViewId(0),
+        extent,
+        FOV,
+        [0.1, 100.],
+    )
 }
 fn basis(p: Vec3, x: Vec3, y: Vec3, z: Vec3) -> Transform {
     let cols = [x, y, z, p].map(Vec3::to_array);
@@ -118,8 +121,8 @@ impl Stage {
         camera: CameraView,
     ) -> Result<(Self, WindowRenderer)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let dir = root.join("crates/sashiko-renderer/standard-shaders");
-        let canvas = root.join("crates/sashiko-renderer/canvas-shaders");
+        let dir = root.join("crates/sashiko-renderer-pbr/standard-shaders");
+        let canvas = root.join("crates/sashiko-renderer-pbr/canvas-shaders");
         let format = backend.shader_format();
         let read = |name: &str| {
             let folder = if name.starts_with("canvas") {

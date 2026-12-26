@@ -4,7 +4,7 @@
 use sashiko_asset::{ObjectStore, scene::ScenePackage};
 use sashiko_asset_renderer::scene::{FilmProjection, SceneLoad, SceneSpatialIndex};
 use sashiko_asset_renderer::scene::{RenderCamera, RenderSettings};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         graph::ImageDesc,
@@ -30,7 +30,7 @@ fn read_planes(
     let dim = load.settings().shadow_resolution;
     let mut config = StandardConfig::new(camera.extent);
     config.shadows = load.settings().direct_shadows();
-    use sashiko_renderer::{
+    use sashiko_renderer_pbr::{
         passes::pbr::{PbrShaderAssets, ReviewedMaterials},
         shader_assets::ShaderFormat,
     };
@@ -54,10 +54,10 @@ fn read_planes(
     let max = ids.len();
     let mut plan = RendererSetup::new(group).prepare(load.assets())?;
     let shader_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../crates/sashiko-renderer/tests/fixtures/shaders/vulkan");
+        .join("../../../crates/sashiko-renderer-pbr/tests/fixtures/shaders/vulkan");
     let read = |name: &str| std::fs::read(shader_root.join(format!("{name}.spv")));
     let programs = PickPrograms::import(
-        sashiko_renderer::shader_assets::ShaderFormat::SpirV,
+        sashiko_renderer_pbr::shader_assets::ShaderFormat::SpirV,
         &read(PickPrograms::VERTEX)?,
         &read(PickPrograms::FRAGMENT)?,
     )?;
@@ -89,7 +89,10 @@ fn read_planes(
     renderer.prepare_assets(scene.assets())?;
     let mut frame = renderer.begin_frame()?;
     frame.draw_scene(&camera, scene.input())?;
-    let images = frame.update::<sashiko_renderer::pipeline::StandardPipeline>(camera.id).unwrap().scene;
+    let images = frame
+        .update::<sashiko_renderer_pbr::pipeline::StandardPipeline>(camera.id)
+        .unwrap()
+        .scene;
     let ids = frame
         .with_geometry(scene.input(), |graph, geometry| {
             pick.record(graph, &camera, geometry, ids)

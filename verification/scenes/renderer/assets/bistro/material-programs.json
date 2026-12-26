@@ -2,16 +2,16 @@
   "schema_version": 1,
   "templates": {
     "bistro/forward": {
-      "vertex": "../../../../../crates/sashiko-renderer/shaders/forward/pbr.vert.hlsl",
-      "fragment": "../../../../../crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl"
+      "vertex": "../../../../../crates/sashiko-renderer-pbr/shaders/forward/pbr.vert.hlsl",
+      "fragment": "../../../../../crates/sashiko-renderer-pbr/shaders/forward/pbr.frag.hlsl"
     },
     "bistro/shadow": {
-      "vertex": "../../../../../crates/sashiko-renderer/shaders/shadow/shadow.vert.hlsl",
-      "fragment": "../../../../../crates/sashiko-renderer/shaders/shadow/shadow.frag.hlsl"
+      "vertex": "../../../../../crates/sashiko-renderer-pbr/shaders/shadow/shadow.vert.hlsl",
+      "fragment": "../../../../../crates/sashiko-renderer-pbr/shaders/shadow/shadow.frag.hlsl"
     }
   },
   "materials": {
-    "bistro/pbr": "../../../../../crates/sashiko-renderer/shaders/material/material_sampling.hlsli"
+    "bistro/pbr": "../../../../../crates/sashiko-renderer-pbr/shaders/material/material_sampling.hlsli"
   },
   "programs": [
     {
@@ -25,9 +25,9 @@
   ],
   "include_dirs": [
     "../../../../../crates/sashiko-material/tables",
-    "../../../../../crates/sashiko-renderer/shaders/geometry",
-    "../../../../../crates/sashiko-renderer/shaders/material",
-    "../../../../../crates/sashiko-renderer/shaders/lighting",
-    "../../../../../crates/sashiko-renderer/shaders/shadow"
+    "../../../../../crates/sashiko-renderer-pbr/shaders/geometry",
+    "../../../../../crates/sashiko-renderer-pbr/shaders/material",
+    "../../../../../crates/sashiko-renderer-pbr/shaders/lighting",
+    "../../../../../crates/sashiko-renderer-pbr/shaders/shadow"
   ]
 }

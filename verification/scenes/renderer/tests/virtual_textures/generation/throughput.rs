@@ -1,7 +1,7 @@
 //! Profile a single generated page under eviction. Include its final
 //! publication in the GPU total, with readback and setup outside the loop.
 use super::*;
-use sashiko_renderer::core::profiling::{GpuTiming, PassProfiler};
+use sashiko_renderer_pbr::core::profiling::{GpuTiming, PassProfiler};
 
 fn duration(time: GpuTiming) -> PipelineResult<f64> {
     let GpuTiming::Available { elapsed, .. } = time else {
@@ -51,10 +51,10 @@ fn run(mut config: RuntimeConfig, side: u16, planes: u8) -> PipelineResult<()> {
     let mut totals = Vec::with_capacity(120);
     let mut generates = Vec::with_capacity(120);
     #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
-    let mut memory = sashiko_renderer::core::measurement::Snapshot::default();
+    let mut memory = sashiko_renderer_pbr::core::measurement::Snapshot::default();
     for i in 0..132 {
         #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
-        let start = sashiko_renderer::core::measurement::Snapshot::now();
+        let start = sashiko_renderer_pbr::core::measurement::Snapshot::now();
         let key = PageKey::leaf([(i * 257) % 32000, (i * 193) % 32000]);
         stream.begin_requests();
         stream.prefetch(id, key, 1)?;
@@ -75,7 +75,8 @@ fn run(mut config: RuntimeConfig, side: u16, planes: u8) -> PipelineResult<()> {
             totals.push(total);
             generates.push(generation.ok_or("missing generator dispatch")?);
             #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]
-            memory.accumulate(sashiko_renderer::core::measurement::Snapshot::now().since(start));
+            memory
+                .accumulate(sashiko_renderer_pbr::core::measurement::Snapshot::now().since(start));
         }
     }
     #[cfg(all(feature = "memory-profiling", not(feature = "development-validation")))]

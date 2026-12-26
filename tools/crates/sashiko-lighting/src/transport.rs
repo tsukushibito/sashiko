@@ -102,7 +102,7 @@ impl BakeScene {
         &self,
         scenarios: impl LightingScenarios<N>,
     ) -> Result<[Lighting; N], BakeError> {
-        if !(1..=sashiko_renderer::pbr::BakedLighting::MAX_SCENARIOS).contains(&N) {
+        if !(1..=sashiko_renderer_pbr::pbr::BakedLighting::MAX_SCENARIOS).contains(&N) {
             return Err(BakeError("unsupported lighting scenario count"));
         }
         let lights = scenarios.scenarios();
@@ -341,7 +341,7 @@ mod tests {
         let l = Lighting {
             environment: None,
             sky_rgb_nits: [0.5, 0.25, 1.],
-            sun: sashiko_renderer::pbr::Sun::from_lux([0., 1., 0.], [1.; 3], 10.).unwrap(),
+            sun: sashiko_renderer_pbr::pbr::Sun::from_lux([0., 1., 0.], [1.; 3], 10.).unwrap(),
         };
         let actual = scene.reference_irradiance(&[surface()], l, 16).unwrap()[0];
         for (v, sky) in actual.into_iter().zip(l.sky_rgb_nits) {

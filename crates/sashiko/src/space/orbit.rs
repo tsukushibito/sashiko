@@ -69,12 +69,12 @@ impl OrbitView {
     /// Build a symmetric perspective view with the renderer's top-origin Y convention.
     pub fn view(
         self,
-        id: sashiko_renderer::view::ViewId,
+        id: sashiko_renderer_pbr::view::ViewId,
         extent: [u32; 2],
         fov_y_degrees: f32,
         clip: [f32; 2],
-    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::view::CameraView> {
-        use sashiko_renderer::{
+    ) -> sashiko_renderer_pbr::PipelineResult<sashiko_renderer_pbr::view::CameraView> {
+        use sashiko_renderer_pbr::{
             pbr::{Projection, ViewInput},
             view::CameraView,
         };
@@ -141,7 +141,7 @@ mod tests {
         assert!((side.eye.x() + 5.).abs() < 1e-5);
         #[cfg(feature = "rendering")]
         side.view(
-            sashiko_renderer::view::ViewId(1),
+            sashiko_renderer_pbr::view::ViewId(1),
             [1280, 720],
             60.,
             [0.1, 100.],

@@ -88,11 +88,11 @@ impl FilmProjection {
     /// The pixel offset is relative to its centre, positive right and down.
     pub fn raster_sample(
         &self,
-        centred: &sashiko_renderer::view::CameraView,
+        centred: &sashiko_renderer_pbr::view::CameraView,
         pixel_offset: Vec2,
         aperture: Vec2,
-    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::pbr::ViewInput> {
-        use sashiko_renderer::pbr::{Projection, ViewInput};
+    ) -> sashiko_renderer_pbr::PipelineResult<sashiko_renderer_pbr::pbr::ViewInput> {
+        use sashiko_renderer_pbr::pbr::{Projection, ViewInput};
         let base = centred.camera;
         let matrix = Mat4::from_cols_array_2d(&base.clip_from_world()).as_dmat4();
         let offset = (self.basis.radius
@@ -123,10 +123,10 @@ impl FilmProjection {
     /// Restrict this sample to a top-origin rectangle on the original film.
     /// Every retained pixel has the same ray, subpixel offset and lens sample.
     pub fn crop(
-        full: sashiko_renderer::view::CameraView,
+        full: sashiko_renderer_pbr::view::CameraView,
         [x, y, width, height]: [u32; 4],
-    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::view::CameraView> {
-        use sashiko_renderer::pbr::{Projection, ViewInput};
+    ) -> sashiko_renderer_pbr::PipelineResult<sashiko_renderer_pbr::view::CameraView> {
+        use sashiko_renderer_pbr::pbr::{Projection, ViewInput};
         let [w, h] = full.extent;
         if width == 0
             || height == 0
@@ -152,7 +152,7 @@ impl FilmProjection {
             base.near_far(),
             Projection::Perspective,
         )?;
-        Ok(sashiko_renderer::view::CameraView {
+        Ok(sashiko_renderer_pbr::view::CameraView {
             extent: [width, height],
             camera,
             ..full
@@ -161,12 +161,12 @@ impl FilmProjection {
 
     pub(super) fn output<'a>(
         &self,
-        sky: &'a sashiko_renderer::core::graph::ImportImage,
+        sky: &'a sashiko_renderer_pbr::core::graph::ImportImage,
         light_from_world: Mat3,
         scale: f32,
         filter_backdrop: bool,
-        view: &sashiko_renderer::view::CameraView,
-    ) -> sashiko_renderer::passes::output::FilmOutput<'a> {
+        view: &sashiko_renderer_pbr::view::CameraView,
+    ) -> sashiko_renderer_pbr::passes::output::FilmOutput<'a> {
         // Unproject the frame's actual projection, including a moved camera,
         // without performing perspective division at the far plane.
         let inverse = Mat4::from_cols_array_2d(&view.camera.clip_from_world())
@@ -177,7 +177,7 @@ impl FilmProjection {
         let corner = direction(inverse * glam::DVec4::new(-1., -1., 1., 1.));
         let dx = direction(inverse.x_axis) * (2. / view.extent[0] as f32);
         let dy = direction(inverse.y_axis) * (2. / view.extent[1] as f32);
-        sashiko_renderer::passes::output::FilmOutput {
+        sashiko_renderer_pbr::passes::output::FilmOutput {
             sky,
             light_scale: scale,
             filter_backdrop,

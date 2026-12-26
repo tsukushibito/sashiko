@@ -1,5 +1,5 @@
 //! Backend policy shared by the package viewer and texture inspector.
-use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig};
+use sashiko_renderer_pbr::{PipelineResult, core::runtime::RuntimeConfig};
 use std::ffi::OsStr;
 
 pub(super) const DEFAULT: &str = if cfg!(all(windows, feature = "d3d12", not(feature = "vulkan"))) {
@@ -26,6 +26,6 @@ pub(super) fn select(name: &OsStr) -> PipelineResult<RuntimeConfig> {
     allow(unused_variables)
 )]
 pub(super) mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
+    use sashiko_renderer_pbr::core as sashiko_renderer_core;
     include!("../../../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }

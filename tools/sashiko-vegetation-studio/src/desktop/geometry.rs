@@ -2,7 +2,7 @@
 //! polygon reduction level chosen for the two production meshes.
 use super::{Result, editor::Mode};
 use crate::studio::Preview;
-use sashiko_renderer::{material::graph as ir, mesh::MeshData, pbr::PbrVertex};
+use sashiko_renderer_pbr::{material::graph as ir, mesh::MeshData, pbr::PbrVertex};
 use sashiko_vegetation_cook::{Mesh, Vec3};
 
 pub const EXPOSURE: [(&str, u32); 4] = [
@@ -217,7 +217,10 @@ impl Inspection {
                 };
                 let [r, g, b, _] = super::panel::rgba(rgb);
                 let material = overlay([r, g, b], [r, g, b]);
-                out.push((MeshData::surface(&group.vertices, &group.indices)?, material));
+                out.push((
+                    MeshData::surface(&group.vertices, &group.indices)?,
+                    material,
+                ));
             }
         }
         Ok(out)

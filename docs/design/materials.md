@@ -9,7 +9,7 @@ Rust と `*.material.json` のどちらからでも作成できる。入力は�
   `instantiate` のたびに独立した値を持つ。CPU 評価、材質 LOD、照明ベイクはこの表現を共有する。
 - `sashiko-asset-cook` は指定された構造と描画パスから HLSL 2021 の評価関数を生成する。
   DXC でコンパイルし、WebGPU 向けには WGSL への変換とインターフェースの照合も行う。
-- `sashiko-renderer` は描画パス、GPU の引数配置、バインド、承認済みプログラムの選択を担当する。
+- `sashiko-renderer-pbr` は描画パス、GPU の引数配置、バインド、承認済みプログラムの選択を担当する。
   ゲーム中は値と画像を更新し、登録した構造のインスタンスを増減できる。新しい演算や入力を加える場合は再クックする。
 
 地形、葉群、肌、眼は固有の頂点・テクスチャ形式を使う。Unlit とアプリ独自のラスタープログラムも
@@ -121,7 +121,7 @@ door.set(Scope::Instance, "wet", &[0.8])?;
 
 ## テクスチャの勾配
 
-ラスタライズ時は [`material_uv_gradient`](../../crates/sashiko-renderer/shaders/material/uv_gradient.hlsli)
+ラスタライズ時は [`material_uv_gradient`](../../crates/sashiko-renderer-pbr/shaders/material/uv_gradient.hlsli)
 で UV の `ddx_coarse` と `ddy_coarse` を求める。深度、本描画、影、速度の各パスで
 同じ規則を使い、アルファ判定に使うミップのずれを抑える。
 表裏やアルファによる画素の破棄より先に勾配を計算する。
@@ -151,7 +151,7 @@ Rust はビルド時に配列を `OUT_DIR` に生成し、HLSL はクック時�
 間接照明向けの色、法線、粗さと F0 は一つのローブへの近似で、層ごとの方向依存性は失われる。
 
 直接光の合成は太陽、点光源、矩形光源で同じ演算順を使う。
-[矩形光源](../../crates/sashiko-renderer/shaders/lighting/rect_light.hlsli)では
+[矩形光源](../../crates/sashiko-renderer-pbr/shaders/lighting/rect_light.hlsli)では
 基材とコートの GGX 反射を各層の法線・粗さ・Fresnel で別々に LTC 積分する。
 Charlie と粗い拡散反射には 4×4 に分割した発光面の余弦重み付き立体角を使う。
 下層への透過率は発光面の中心方向で近似するため、近くの大きな光源や斜めからの照明では誤差が残る。
@@ -167,7 +167,7 @@ Charlie と粗い拡散反射には 4×4 に分割した発光面の余弦重み
 シェーダーのソースに入らない。マップの役割、UV、定数の配置、演算の構造はコードを選ぶ。
 影とカメラ深度のプログラムは被覆判定が同じなら異なる色や層の材質でも共有する。
 両面の影では表裏判定が不要になる。頂点ステージも必要な UV と表裏の出力で共有する。
-[パスごとの指定](../../crates/sashiko-renderer/src/material/variant.rs)から引数の範囲、
+[パスごとの指定](../../crates/sashiko-renderer-pbr/src/material/variant.rs)から引数の範囲、
 頂点属性、表裏判定、ステージの識別子を決める。クックと描画はこの定義を共有する。
 ローカルライトがない場合はタイル作成を省き、太陽光と環境光を扱うプログラムを使う。
 
@@ -191,7 +191,7 @@ LOD、パスと内訳が出る。この場合、同じ描画設定のまま材�
 クックするプロファイルの指定は `visibility_buffer`。Vulkan と D3D12 の 1× が対象で、
 WebGPU、4×、フラグメントで PrimitiveId が使えない Vulkan デバイスでは準備時にエラーを返す。
 
-1. [可視面の記録](../../crates/sashiko-renderer/src/techniques/visibility.rs)では
+1. [可視面の記録](../../crates/sashiko-renderer-pbr/src/techniques/visibility.rs)では
    カメラ深度と同じ切り抜き、表裏、地形の変形、LOD のディザを評価する。
    D32 と RG32Uint をクリアし、背景の ID を 0 とする。第 1 成分の上位 22 ビットに
    1 始まりのグループ番号、下位 10 ビットに変換ページ内の位置を置く。
@@ -199,13 +199,13 @@ WebGPU、4×、フラグメントで PrimitiveId が使えない Vulkan デバ�
    個体、カード、表現の段階を保持し、速度パスと同じ風とディザを適用する。
 2. 材質、頂点・索引範囲、変換ページ、ライトマップの組が同じ描画をまとめる。
    GPU で画素数を数え、排他的累積和を取り、連続した領域に画素位置を配置する。
-   [集計と書き込み](../../crates/sashiko-renderer/shaders/visibility/classify.comp.hlsl)では
+   [集計と書き込み](../../crates/sashiko-renderer-pbr/shaders/visibility/classify.comp.hlsl)では
    8×8 画素の中で同じグループをまとめ、共通のカウンターを一度に進める。
    共有メモリの同じ場所に別のグループが重なった場合は個別に加算する。
-   [間接命令](../../crates/sashiko-renderer/shaders/visibility/prefix.comp.hlsl)は 64 画素で
+   [間接命令](../../crates/sashiko-renderer-pbr/shaders/visibility/prefix.comp.hlsl)は 64 画素で
    1 ワークグループ、空の範囲は X が 0。CPU は画素数を読み戻さず、各組のリソースを
    明示的にバインドする。インスタンス別に異なる材質やメッシュが多いほど命令数が増える。
-3. [材質の評価](../../crates/sashiko-renderer/shaders/visibility/shade_visible.hlsli)では
+3. [材質の評価](../../crates/sashiko-renderer-pbr/shaders/visibility/shade_visible.hlsli)では
    各頂点の同次クリップ座標から透視補正した重心座標と画素方向の微分を求め、
    UV0、UV1、ライトマップを復元する。テクスチャの勾配は `SampleGrad` に渡す。
    Forward+ と同じサーフェス評価と光源選択を使い、画素ごとの逆引き表で HDR と
@@ -270,7 +270,7 @@ group 0 の b1 は 16 B の仮想テクスチャ識別子と必要な float 値�
 単体の `PbrMaterial::resolve` は準備前にも必要な長さだけグラフ内で一時転送できる。
 group 1 は t0 から連番の画像と s12 から連番のサンプラー。現行のネイティブ実装では
 一つの評価に最大 12 組、定数バッファは最大 64 KiB。超過は初期化前に検出する。
-[塗装材質の例](../../crates/sashiko-renderer/tests/material_graph/paint.material.json)では
+[塗装材質の例](../../crates/sashiko-renderer-pbr/tests/material_graph/paint.material.json)では
 UV1 を変換して被覆に使い、深度・仮想影・速度の各パスは 1 組・48 B、色パスは 6 組・176 B を読む。
 仮想影では受け側と影を落とす側の双方、速度では現在の頂点の UV を使う。既に解決した画像と
 先頭の定数範囲をグラフ内で共有する。マップのない不透明材質は被覆の画像を一切束縛しない。
@@ -328,7 +328,7 @@ UV1 を変換して被覆に使い、深度・仮想影・速度の各パスは 
 - `Materials::create_lods` に両版と元の画像列を渡し、返されたハンドルを両方準備する。
   画像を差し替える場合は `update_lods` で両方を更新する。被覆が同じと確認できたペアでは影の
   キャッシュを共有する。マスクには同じ系統のシェーダーも必要。片方だけ差し替えると共有が外れる。
-- [MaterialLod](../../crates/sashiko-renderer/src/model/material_lod.rs) を配置とビューごとに保持する。
+- [MaterialLod](../../crates/sashiko-renderer-pbr/src/model/material_lod.rs) を配置とビューごとに保持する。
   `draws` は元の描画と投影範囲の長辺を受け取り、最大二つの描画を返す。64 px を境に
   0.88〜1.12 倍の範囲で履歴を保持し、前後の帯域では互いに補完するディザを適用する。
   ライトマップは同じ配置を使い、直接影と間接影の代理形状はそれぞれ一つ。

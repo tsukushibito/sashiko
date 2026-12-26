@@ -1,7 +1,7 @@
 #![cfg(feature = "vulkan")]
-#[path = "../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         capacity::{GraphRequirements, WorkingSet},
@@ -108,7 +108,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
     });
     let format = config.shader_format();
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../crates/sashiko-renderer/standard-shaders");
+        .join("../../../crates/sashiko-renderer-pbr/standard-shaders");
     let programs = GeometryPrograms::import(technique, format, true, |module| {
         Ok(std::fs::read(
             directory
@@ -306,7 +306,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
                     tick,
                     0,
                     DdgiSky::Ambient([0.; 3]),
-                    sashiko_renderer::pbr::Sun::OFF,
+                    sashiko_renderer_pbr::pbr::Sun::OFF,
                     &lights,
                 )
             };

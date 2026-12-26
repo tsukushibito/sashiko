@@ -128,7 +128,9 @@ def profile_settings(root, name):
 def source_snapshot(package="sashiko-renderer-core"):
     # sashiko-renderer-core examples use renderer as a dev-dependency.
     sources = ["crates/sashiko-renderer-core", "crates/sashiko-renderer"]
-    if package in ("sashiko-renderer-core", "sashiko-renderer", "renderer-scenes"):
+    if package not in ("sashiko-renderer-core", "sashiko-renderer"):
+        sources.append("crates/sashiko-renderer-pbr")
+    if package in ("sashiko-renderer-core", "sashiko-renderer-pbr", "renderer-scenes"):
         sources.append("verification/fixtures/verification-support")
     if package == "effects-scenes":
         sources.extend(["verification/scenes/effects/Cargo.toml", "verification/scenes/effects/src",
@@ -226,7 +228,7 @@ def instrumentation_dependencies(messages, instrumentation):
         if item.get("reason") != "compiler-artifact":
             continue
         target = item.get("target", {})
-        if target.get("name") in ("sashiko_renderer_core", "sashiko_renderer") and "lib" in target.get("kind", []):
+        if target.get("name") in ("sashiko_renderer_core", "sashiko_renderer_pbr") and "lib" in target.get("kind", []):
             forbidden = DIAGNOSTICS.intersection(item.get("features", []))
             if forbidden:
                 raise BuildError("Renderer enabled diagnostics transitively: " + ", ".join(sorted(forbidden)))
@@ -347,7 +349,7 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("profiling", "release"), default="profiling")
-    parser.add_argument("--package", choices=("sashiko-renderer-core", "sashiko-renderer", "renderer-scenes",
+    parser.add_argument("--package", choices=("sashiko-renderer-core", "sashiko-renderer", "sashiko-renderer-pbr", "renderer-scenes",
                                               "effects-scenes"),
                         default="sashiko-renderer-core")
     target = parser.add_mutually_exclusive_group()

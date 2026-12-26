@@ -50,7 +50,8 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 Bistroの原本と検証済み素材はGit LFSで共有します。
 取得・ライセンス・容量は[素材ガイド](verification/scenes/renderer/assets/bistro/README.md)を参照してください。
 
-`sashiko-renderer` と `sashiko-renderer-core` は RenderGraph を中心とした 3D 描画を担当します。
+[描画基盤](docs/design/renderer-pipelines.md)は、Graph と実行環境の `sashiko-renderer-core`、
+カメラ・形状・ビュー記録を共有する `sashiko-renderer`、標準描画の `sashiko-renderer-pbr` に分かれます。
 GPUに依存しないRenderGraphの宣言・解析と、Vulkan 1.3（ash / vk-mem）および
 WindowsのD3D12による実行を提供します。どちらも単一キューで、メッシュ描画、深度、Raster・Compute、
 資源の転送、import/export、履歴、読み戻し、Windows表示に対応します。
@@ -60,7 +61,8 @@ WindowsのD3D12による実行を提供します。どちらも単一キュー�
 
 | 用途 | 入口 |
 | --- | --- |
-| メッシュ・材質を登録し、カメラごとに描く | `sashiko-renderer` の `ViewRenderer` に標準または独自の `ViewPipeline` を登録します。複数の方式・解像度のビューを一つのGraphに記録できます。[組み込み手順](docs/development/rendering.md#scene-materials) |
+| 画風に合わせて材質とパスを定義する | `sashiko-renderer` の `GeometryScene` と `MaterialTable` を使い、`ViewPipeline` を実装します。[入力と履歴](docs/design/renderer-pipelines.md) |
+| 標準シーンにメッシュ・材質を登録し、カメラごとに描く | `sashiko-renderer-pbr` の `ViewRenderer` に標準または独自の `ViewPipeline` を登録します。複数の方式・解像度のビューを一つのGraphに記録できます。[組み込み手順](docs/development/rendering.md#scene-materials) |
 | 標準PBRに独自パスを組み込む | `GeometryPipeline` からHDRと必要な深度を受け取り、Bloomや独自エフェクト、SDR出力をつなぎます。[パス合成](docs/development/rendering.md#rust-pipeline) |
 | 描画をエンジン独自に定義する | `sashiko_renderer_core::graph` で依存と描画を宣言し、`sashiko_renderer_core::runtime::Runtime` で準備・投入・完了確認を行います。[RenderGraphの契約](docs/design/rendergraph.md) |
 
@@ -69,7 +71,7 @@ PBR は合成材質を使い、Forward+（既定、1×・4×）とネイティ�
 native実行のmip/layer等の制約は[対応範囲](docs/design/rendergraph.md#対応範囲と処理の境界)、
 実行済みの確認と未確認範囲は[検証状況](docs/verification/current.md)を参照してください。
 
-既定featureはGPU・ウィンドウに依存しません。アプリは依存するクレート（`sashiko-renderer` または `sashiko-renderer-core`）の `vulkan`、`d3d12`、必要なら `presentation` を選びます。
+既定featureはGPU・ウィンドウに依存しません。アプリは依存するクレート（`sashiko-renderer-pbr`、`sashiko-renderer`、`sashiko-renderer-core`）の `vulkan`、`d3d12`、必要なら `presentation` を選びます。
 独自パイプラインのクレートはバックエンドを指定せずに実装できます。起動や構成変更時に `Preparation` で容量を集約し、通常フレームで再利用します。
 
 - [ドキュメント一覧](docs/README.md)

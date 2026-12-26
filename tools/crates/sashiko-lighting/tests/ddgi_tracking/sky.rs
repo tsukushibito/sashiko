@@ -1,5 +1,5 @@
 use super::*;
-use sashiko_renderer::{core::capacity::ResourceClass, ddgi::DdgiObservation, pbr::Sun};
+use sashiko_renderer_pbr::{core::capacity::ResourceClass, ddgi::DdgiObservation, pbr::Sun};
 
 #[test]
 #[ignore = "requires Vulkan Ray Query with Core and SyncVal"]

@@ -5,7 +5,7 @@ use crate::vegetation::model::{
     CookedTree,
     relief::{Page as FlakePage, Skin, TreeDetail},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{ImageFormat, graph::ImageDesc, runtime::ManagedImage},
     material::LeafCluster,
     model::LodFade,
@@ -226,7 +226,7 @@ fn caster_mesh(buf: &Buffer) -> Result<MeshData> {
     Ok(MeshData::surface_with_shadow_meshlets(
         &buf.vertices,
         &buf.indices,
-        sashiko_renderer::mesh::ShadowPartition::Labels(&groups),
+        sashiko_renderer_pbr::mesh::ShadowPartition::Labels(&groups),
     )?)
 }
 

@@ -6,7 +6,7 @@ use crate::{
 use crate::{RenderImage, RenderMesh, TextureFormat, scene::spatial::RenderDetail};
 use glam::Vec3;
 use sashiko_material::MaterialTemplate;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         graph::{BufferDesc, ImageDesc},
@@ -144,8 +144,8 @@ struct Selection {
     full: bool,
 }
 
-pub(super) fn retryable(err: &sashiko_renderer::AssetPrepareError) -> bool {
-    use sashiko_renderer::CapacityRecovery::{Poll, ReleaseOwners, ReleaseResults};
+pub(super) fn retryable(err: &sashiko_renderer_pbr::AssetPrepareError) -> bool {
+    use sashiko_renderer_pbr::CapacityRecovery::{Poll, ReleaseOwners, ReleaseResults};
     err.capacity()
         .is_some_and(|c| matches!(c.recovery(), Poll | ReleaseOwners | ReleaseResults))
 }
@@ -176,9 +176,9 @@ fn decode(
             BufferDesc {
                 size: blob.vertices.len() as u64
                     * u64::from(if template.uses_uv1() {
-                        sashiko_renderer::pbr::PbrVertex::UV1_STRIDE
+                        sashiko_renderer_pbr::pbr::PbrVertex::UV1_STRIDE
                     } else {
-                        sashiko_renderer::pbr::PbrVertex::STRIDE
+                        sashiko_renderer_pbr::pbr::PbrVertex::STRIDE
                     }),
             },
             BufferDesc {
@@ -355,7 +355,7 @@ impl Stream {
     }
     pub(super) fn finish(
         &mut self,
-        runtime: &mut sashiko_renderer::core::runtime::Runtime,
+        runtime: &mut sashiko_renderer_pbr::core::runtime::Runtime,
     ) -> PipelineResult<()> {
         match self.change.take() {
             Some(Change::Read(_, reader)) => {

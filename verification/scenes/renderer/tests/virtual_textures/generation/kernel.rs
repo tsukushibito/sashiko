@@ -1,6 +1,6 @@
 //! Reviewed verification kernels. Neither is included in a game shader set.
 use super::*;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         ImageFormat,
         capacity::GraphRequirements,
@@ -28,7 +28,7 @@ impl Kernel {
             "vt_generate.comp"
         };
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../crates/sashiko-renderer/tests/fixtures/shaders")
+            .join("../../../crates/sashiko-renderer-pbr/tests/fixtures/shaders")
             .join(format.asset_directory())
             .join(format!("{name}.{}", format.extension()));
         let raw = std::fs::read(file)?;

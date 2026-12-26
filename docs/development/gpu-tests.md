@@ -419,7 +419,7 @@ Runtimeが未完了処理を所有し、容量不足なら利用側がpollや明
 readback結果は`FrameCompletion::result`から消費でき、未読結果の保持中にも完了済みnative資源を再利用できます。
 終了時の`drain_frames(timeout)`は結果を破棄するため、必要な結果を先に受け取ります。
 
-`geometry::MeshRegistry`はGPUなしでメッシュの版を管理し、UnlitのView・Drawは `sashiko_renderer::techniques::unlit` で捕捉します。
+`geometry::MeshRegistry`はGPUなしでメッシュの版を管理し、UnlitのView・Drawは `sashiko_renderer_pbr::techniques::unlit` で捕捉します。
 `VulkanEngine`は外部で作ったsnapshotを上限付きGPU mesh cacheと通常のGraphへ接続します。
 `MeshCacheConfig`で常駐件数・論理byte数・未回収upload数を指定します。
 `prepare_snapshot(snapshot, non_mesh_resources)`／`poll_uploads`で分割転送を進め、必要なら`wait_uploads(timeout)`で明示的に待ちます。
@@ -439,12 +439,12 @@ graph.raster("opaque", attachments, |raster| {
 ```
 
 mesh inputは読み取り専用で直接exportできません。必要な変更・exportは独立bufferへのcopy後に行います。
-`sashiko_renderer::techniques::unlit::forward`の出力を標準または独自の後処理へ直接つなげます。
-`sashiko_renderer::passes`のopaqueやdepth prepassを直接組み合わせることもできます。
+`sashiko_renderer_pbr::techniques::unlit::forward`の出力を標準または独自の後処理へ直接つなげます。
+`sashiko_renderer_pbr::passes`のopaqueやdepth prepassを直接組み合わせることもできます。
 出力handleから必要な消費方法を選び、同formatの別画像に保存する場合は`Graph::copy_image`を使います。
 API例・Load/Store・任意depth・色／深度規約は[標準部品の契約](../design/rendergraph.md#公開標準パスと標準グラフ)を参照してください。
 同geometry prepass後には`OpaqueDepth::Prepassed`とdepth Loadを使い、`mesh_prepassed`／`mesh_hdr_prepassed`も明示準備します。
-`sashiko_renderer::techniques::unlit::snapshot::build_vulkan`も公開の非照明用 forwardを呼び、
+`sashiko_renderer_pbr::techniques::unlit::snapshot::build_vulkan`も公開の非照明用 forwardを呼び、
 custom passは描画後の同寸linear RGBA8画像にGraph操作を追加する構築時の拡張です。
 返した画像を直接exportし、無変換の全画面copyを追加しません。
 出力はconsumer投入後に`release_output`で解放します。callerがimportした出力の登録は維持します。
@@ -496,7 +496,7 @@ VSyncは既定ON。`--vsync on|off`で起動時に選び、Vキーで変更し�
 OFFにはVulkanのIMMEDIATE、DXGIのtearing capabilityが必要で、未対応要求は既存設定を維持して失敗します。
 タイトルの要求設定と、prepare後に反映されるnative状態、実際のcompositor／driverの表示挙動は区別します。
 
-同じ常駐cube meshと入力行列から、`--graph standard`は`sashiko_renderer::techniques::unlit::forward`、
+同じ常駐cube meshと入力行列から、`--graph standard`は`sashiko_renderer_pbr::techniques::unlit::forward`、
 `--graph custom`は利用側のRasterと明示的な出力copyを使います。backendごとにGraphを実装し直しません。
 操作はWASDで前後左右、Q／Eで上下、Shiftで加速、右mouseで視点操作、Tで固定巡回、Escで終了です。
 focusを失うと押下状態とmouse操作を解除し、復帰直後の長いdeltaを移動へそのまま適用しません。

@@ -1,5 +1,5 @@
 use sashiko::window::{KeyCode, WindowControls, WindowHost};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     CapturePlane, Frame, PipelineResult as Result, WindowRenderer,
     core::runtime::RuntimeConfig,
     ddgi::WindowProbes,
@@ -10,7 +10,7 @@ use sashiko_renderer::{
     pipeline::SceneAssets,
 };
 #[cfg(test)]
-use sashiko_renderer::{material::graph as ir, pbr::Bounds};
+use sashiko_renderer_pbr::{material::graph as ir, pbr::Bounds};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -259,7 +259,7 @@ pub(super) fn run(
         return Err("--atlas requires a static capture or profile with --ground-vt 960".into());
     }
     let backend = if options.vulkan {
-        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+        RuntimeConfig::Vulkan(sashiko_renderer_pbr::core::runtime::VulkanConfig {
             window_ray_query: Light::for_scene(scene) != Light::Ibl
                 || (options.shots.is_none() && options.profile.frames.is_none()),
             ..Default::default()
@@ -492,7 +492,7 @@ fn open(
     };
     let overlay = if interactive {
         let output = SdrOutput::display(false);
-        use sashiko_renderer::canvas::{CanvasFragment, FrameCanvas};
+        use sashiko_renderer_pbr::canvas::{CanvasFragment, FrameCanvas};
         let ui = sashiko_ui_renderer::surface::native_program(
             fmt,
             false,
@@ -836,7 +836,7 @@ impl Stage {
 }
 
 mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
+    use sashiko_renderer_pbr::core as sashiko_renderer_core;
     include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 

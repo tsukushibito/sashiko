@@ -1,6 +1,6 @@
 //! Offline resolution of application-selected standard shader variants.
-use sashiko_renderer::core::program::BindingLayout;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::core::program::BindingLayout;
+use sashiko_renderer_pbr::{
     canvas::CanvasFragment,
     core::graph::{GraphError, SampleCount},
     mesh::ComputeSkinProgram,
@@ -366,7 +366,7 @@ impl ShaderPlan {
     pub fn check_material(
         &self,
         name: &str,
-        variant: sashiko_renderer::material::MaterialVariant,
+        variant: sashiko_renderer_pbr::material::MaterialVariant,
     ) -> Result<(), GraphError> {
         if self.format == ShaderFormat::Wgsl {
             // Coverage-only motion and shadow stages have no scene textures.

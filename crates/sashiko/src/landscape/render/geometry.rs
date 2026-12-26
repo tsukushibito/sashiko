@@ -2,7 +2,7 @@
 //! Only the ray scene uses coarse distant occluders and small shrub proxies.
 use super::*;
 use crate::terrain::{TerrainChangeSet, TileId};
-use sashiko_renderer::pbr::PbrVertex;
+use sashiko_renderer_pbr::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
 mod grove;
@@ -113,7 +113,7 @@ impl Buffer {
         Ok(MeshData::surface_with_shadow_meshlets(
             &self.vertices,
             &self.indices,
-            sashiko_renderer::mesh::ShadowPartition::Spatial,
+            sashiko_renderer_pbr::mesh::ShadowPartition::Spatial,
         )?)
     }
     fn triangle(&mut self, face: [Vec3; 3], n: Vec3) -> Result<()> {
@@ -248,7 +248,7 @@ fn outcrop(field: &crate::terrain::RockField, mut buffer: Buffer) -> Result<Mesh
         &buffer.vertices,
         &gravel,
         &buffer.indices,
-        sashiko_renderer::mesh::ShadowPartition::Spatial,
+        sashiko_renderer_pbr::mesh::ShadowPartition::Spatial,
     )?)
 }
 pub struct Geometry {
@@ -342,7 +342,7 @@ impl Geometry {
                 &patch.vertices,
                 &detail_uv,
                 &patch.indices,
-                sashiko_renderer::mesh::ShadowPartition::Ground,
+                sashiko_renderer_pbr::mesh::ShadowPartition::Ground,
             )?;
             pages.push(Page {
                 slot,
@@ -383,7 +383,7 @@ pub fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
     )
 }
 
-use sashiko_renderer::passes::water::{WaterMesh, WaterVertex};
+use sashiko_renderer_pbr::passes::water::{WaterMesh, WaterVertex};
 /// Build the river portion while the priority flood is still running.
 pub fn channel(detail: &TerrainDetail, sheet: &crate::terrain::WaterSheet) -> Result<WaterMesh> {
     let mut mesh = WaterMesh::default();

@@ -6,7 +6,7 @@ use crate::{
     rain::{Footfall, Footsteps, Patch, Rain, RainContact, RainSurface, RippleField, WetMaterial},
 };
 use geometry::{ROCK, SHRUB, SOIL};
-use sashiko_renderer::passes::water::{WaterImpulses, WaterLevels};
+use sashiko_renderer_pbr::passes::water::{WaterImpulses, WaterLevels};
 
 const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
 

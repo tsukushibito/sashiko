@@ -1,6 +1,6 @@
 //! Combine directional maps without re-filtering their individual mips.
 use super::Canopy;
-use sashiko_renderer::{PipelineResult, core::graph::ImageDesc, pbr::AtlasTile};
+use sashiko_renderer_pbr::{PipelineResult, core::graph::ImageDesc, pbr::AtlasTile};
 
 /// Build an atlas at registration. All models sharing its material use
 /// identical card meshes, regardless of the height or species of the tree.

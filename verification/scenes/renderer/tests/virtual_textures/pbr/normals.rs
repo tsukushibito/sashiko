@@ -1,6 +1,6 @@
 //! BC5 requires explicit XY decoding to reconstruct Z. DirectX maps also flip Y.
 use super::*;
-use sashiko_renderer::material::{MaterialTexture, NormalEncoding};
+use sashiko_renderer_pbr::material::{MaterialTexture, NormalEncoding};
 
 struct Normals(PageLayout);
 impl PageProducer for Normals {
@@ -97,7 +97,7 @@ fn check(mut config: RuntimeConfig) -> PipelineResult<()> {
         ));
     }
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../crates/sashiko-renderer/standard-shaders");
+        .join("../../../crates/sashiko-renderer-pbr/standard-shaders");
     let shaders = procedural::load(format, directory)?;
     let mut setup = RendererSetup::standard(camera, shaders).prepare(SceneAssets::new(
         &mut meshes,

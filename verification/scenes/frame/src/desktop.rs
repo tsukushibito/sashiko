@@ -1,7 +1,7 @@
 use crate::scene::{Sample, Scene};
 use clap::Parser;
 use sashiko::window::{KeyCode, WindowControls, WindowHost};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     CapturePlane, Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::runtime::RuntimeConfig,
     material::{Materials, graph as ir},
@@ -66,7 +66,7 @@ const SIZE: [u32; 2] = [256, 160];
 pub fn run() -> Result<()> {
     let args = Args::parse();
     let backend = if args.vulkan {
-        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+        RuntimeConfig::Vulkan(sashiko_renderer_pbr::core::runtime::VulkanConfig {
             window_ray_query: args.measurement.scene.is_some_and(Scene::probes),
             ..Default::default()
         })
@@ -274,7 +274,7 @@ fn open(
     // SAFETY: The reviewed inventory pins all three opaque two-sided graphs
     // and the exact AO, quality and reflection stage binaries for both APIs.
     let pbr = unsafe {
-        sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
+        sashiko_renderer_pbr::passes::pbr::PbrShaderAssets::from_reviewed_directory(
             fmt,
             &shaders,
             include_str!("../materials.sha256"),
@@ -432,7 +432,7 @@ impl Stage {
 }
 
 mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
+    use sashiko_renderer_pbr::core as sashiko_renderer_core;
     include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 use validation::check_validation as close;

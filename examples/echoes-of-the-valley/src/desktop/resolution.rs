@@ -2,8 +2,8 @@
 //! Completions arrive asynchronously. Never use presentation or CPU time
 //! to infer the cost of rendering pixels.
 use super::{Result, shadows::ShadowOptions};
-use sashiko_renderer::passes::froxel::{FroxelQuality, FroxelSettings, MAX_FOG_VOLUMES};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::passes::froxel::{FroxelQuality, FroxelSettings, MAX_FOG_VOLUMES};
+use sashiko_renderer_pbr::{
     RenderScale, WindowRenderer, core::profiling::GpuTiming, passes::temporal::TemporalQuality,
 };
 
@@ -69,9 +69,9 @@ pub(super) fn virtual_lod_bias(args: &[std::ffi::OsString]) -> Result<Option<i8>
 #[derive(Default)]
 pub(super) struct Settings {
     pub forest_tour: bool,
-    pub material_lod: sashiko_renderer::model::MaterialLodMode,
+    pub material_lod: sashiko_renderer_pbr::model::MaterialLodMode,
     pub ddgi: super::scene::Lighting,
-    pub ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
+    pub ddgi_view: Option<sashiko_renderer_pbr::pbr::DdgiView>,
     pub scale: RenderScale,
     pub budget: Option<Budget>,
     pub quality: Option<TemporalQuality>,
@@ -120,7 +120,7 @@ impl Settings {
             );
         }
         let ddgi_view = if has("--ddgi-view") {
-            use sashiko_renderer::pbr::DdgiView;
+            use sashiko_renderer_pbr::pbr::DdgiView;
             if !has("--forest-tour") || has("--no-ddgi") {
                 return Err("--ddgi-view requires --forest-tour with DDGI enabled".into());
             }
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn forest_diagnostics_require_actual_ddgi() {
         use crate::desktop::scene::Lighting;
-        use sashiko_renderer::pbr::DdgiView;
+        use sashiko_renderer_pbr::pbr::DdgiView;
         assert_eq!(parse("").unwrap().ddgi, Lighting::Auto);
         let diag = parse("--forest-tour --ddgi-view indirect").unwrap();
         assert_eq!(diag.ddgi, Lighting::Directional);
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn select_only_cooked_material_levels() {
-        use sashiko_renderer::model::MaterialLodMode;
+        use sashiko_renderer_pbr::model::MaterialLodMode;
         assert_eq!(parse("").unwrap().material_lod, MaterialLodMode::Auto);
         for mode in [
             MaterialLodMode::Auto,

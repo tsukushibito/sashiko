@@ -1,6 +1,6 @@
 //! One owner for live GPU results. Only finish waits. All JSON is built after drain.
 use super::{GpuTiming, PipelineResult, Value, WindowRenderer, json, performance_counter};
-use sashiko_renderer::core::profiling::{Calibration, PassProfiler, trace};
+use sashiko_renderer_pbr::core::profiling::{Calibration, PassProfiler, trace};
 use std::{
     io::{BufWriter, Write},
     path::Path,

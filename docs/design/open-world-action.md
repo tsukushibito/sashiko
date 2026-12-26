@@ -496,14 +496,14 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 ### 時間的 AA
 
-[時間的合成](../../crates/sashiko-renderer/src/passes/temporal.rs)は透視投影と 1 サンプルの深度を使う。等倍の TAA と低解像度からの時間的アップスケーリングは同じ経路を通る。表示用の色変換前にシーンリニア HDR を復元する。ジッターを除いた格子に履歴を置き、レンズ効果、粒子、ブルーム、表示変換、UI を履歴に混ぜない。空と不透明面を物理カメラで合成するときは、アルファを奥行きに転用する前に空を加える。
+[時間的合成](../../crates/sashiko-renderer-pbr/src/passes/temporal.rs)は透視投影と 1 サンプルの深度を使う。等倍の TAA と低解像度からの時間的アップスケーリングは同じ経路を通る。表示用の色変換前にシーンリニア HDR を復元する。ジッターを除いた格子に履歴を置き、レンズ効果、粒子、ブルーム、表示変換、UI を履歴に混ぜない。空と不透明面を物理カメラで合成するときは、アルファを奥行きに転用する前に空を加える。
 
 [UE5 の Temporal Super Resolution の公開解説](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)にある出力解像度での復元、明滅の判定、遮蔽解除時の過去色の利用、高密度の履歴、動的解像度を、Sashiko の速度画像と RenderGraph に合わせて独自に実装した。High でも以前の場面を保存する追加画像は 1 枚で、静的な面に対するカメラ再投影に限る。速度を持たない半透明の変化には任意のマスクを利用できる。画質と性能の比較対象は[同じゲームの変更前と各設定](../verification/world.md#taa-stability)。
 
 #### 寸法と標本位置
 
 - 3D 描画寸法を `R`、復元用の履歴寸法を `H` とする。通常の `H` は表示寸法。`TemporalPrograms::with_supersampled_history` は縦横をさらに 2 倍にして、線形 HDR の 2×2 の平均を表示に渡す。履歴の画素数と復元処理の対象は 4 倍になる。明示的に表示より大きいシーンを設定したときはその寸法で復元し、従来の表示縮小を使う。
-- [TemporalJitter](../../crates/sashiko-renderer/src/passes/temporal/sampling.rs) は `new(R, H, frame)` で各軸平均ゼロの位置を選ぶ。面積比に合わせて 8、16、32、64、128 位相を使い分ける。等倍は 8、縦横 50% からの等倍出力は 32。投影行列の同次倍率を除き、元のビューにそのフレームのずれだけを適用する。影のカスケードは安定した視錐台に合わせる。再試行では位相を進めない。
+- [TemporalJitter](../../crates/sashiko-renderer-pbr/src/passes/temporal/sampling.rs) は `new(R, H, frame)` で各軸平均ゼロの位置を選ぶ。面積比に合わせて 8、16、32、64、128 位相を使い分ける。等倍は 8、縦横 50% からの等倍出力は 32。投影行列の同次倍率を除き、元のビューにそのフレームのずれだけを適用する。影のカスケードは安定した視錐台に合わせる。再試行では位相を進めない。
 - 投影で形状が動く量を描画画素で `J` とする。履歴の画素 `p` に対応する現在画像の位置は `(p + 0.5) × R / H − 0.5 + J`。中心の周囲 3×3 の色から双線形と 2 次補間を組み合わせ、負の重みの影響を近傍の範囲に収める。拡大時は各標本と出力中心の距離を履歴画素で測り、近い標本ほど新しい情報として強く加える。勾配の一様な面や雲ではその強調を抑える。
 - `SurfacePoint::motion` の XY は現在から過去への画素差、Z は前回の予測奥行き、W は現在の奥行きで単位は m。変形後の対応点を前後の投影で同じ描画寸法に写す。ジッター差 `Jprev × R / Rprev − J` を引いた移動量に `H / R` を掛けて履歴を引く。寸法を変えたときも前回の受理済み位置を使う。画面の端と各寸法は軸ごとに扱う。
 
@@ -512,7 +512,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 1. 近傍の最前面から移動量と前後の奥行きを組で選ぶ。中心の対応が無効なら周囲から復活させない。草のように手前の面が標本ごとに入れ替わる所では、奥行き区間の重なりと速度の一致度で履歴を評価する。滑らかな動きは近傍の速度勾配を使って出力中心に補正する。
 2. 小数画素の再投影は、奥行きが対応する中心 4 点で重みを付ける。画面内で外側まで同じ面が続くときだけ差分補正を加える。整数位置では中心 1 点から取得する。
 3. 履歴を現在の事前露出に換算し、近傍の色域・平均・分散で制限する。画素ごとに有効標本数、前回の輝度変化、符号反転による明滅の強さ、奥行きの広がりを保存する。明滅が繰り返す所では安定を優先し、照明変化や異なる方向に動く境界では現在色を優先する。
-4. High は[過去のカラー画像](../../crates/sashiko-renderer/src/passes/temporal/archive.rs)を 1 枚余分に保持する。履歴が連続してから初回と以後 7 投入ごとに参照を交換する。直前の対応が弱く、カメラから予測した移動と奥行きが一致する面をもう一度投影する。古い奥行きと現在の明るさが合えば小さい重みで復帰させる。動く遮蔽物の裏側、複数の面が重なる輪郭や急な変化では近似となる。[実測と制約](../verification/world.md#taa-stability)
+4. High は[過去のカラー画像](../../crates/sashiko-renderer-pbr/src/passes/temporal/archive.rs)を 1 枚余分に保持する。履歴が連続してから初回と以後 7 投入ごとに参照を交換する。直前の対応が弱く、カメラから予測した移動と奥行きが一致する面をもう一度投影する。古い奥行きと現在の明るさが合えば小さい重みで復帰させる。動く遮蔽物の裏側、複数の面が重なる輪郭や急な変化では近似となる。[実測と制約](../verification/world.md#taa-stability)
 
 | `TemporalQuality` | 速度の探索 | 小数画素での履歴の再投影 | HDR 色・統計の履歴枚数 |
 |---|---|---|---|
@@ -522,7 +522,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 #### 組み込み
 
-`SceneAssets::with_temporal_programs` に [TemporalPrograms](../../crates/sashiko-renderer/src/passes/temporal/programs.rs) を渡す。速度と大気には `MOTION_MODULE` と `CLOUD_MODULE` を渡す。`with_quality` で品質を選ぶ。倍密度履歴には追加で `DOWNSAMPLE_MODULE` が必要。`Frame::set_temporal_reactivity` はそのフレーム限り有効で、描画寸法の RGBA8 UNORM の赤成分を使い履歴を弱める。1 で現在色だけを使う。速度を持たない半透明や発光の変化をアプリが指定できる。
+`SceneAssets::with_temporal_programs` に [TemporalPrograms](../../crates/sashiko-renderer-pbr/src/passes/temporal/programs.rs) を渡す。速度と大気には `MOTION_MODULE` と `CLOUD_MODULE` を渡す。`with_quality` で品質を選ぶ。倍密度履歴には追加で `DOWNSAMPLE_MODULE` が必要。`Frame::set_temporal_reactivity` はそのフレーム限り有効で、描画寸法の RGBA8 UNORM の赤成分を使い履歴を弱める。1 で現在色だけを使う。速度を持たない半透明や発光の変化をアプリが指定できる。
 
 `TemporalPrograms::with_object_motion` は `RenderObject::with_motion(MotionId { instance, generation })` を持つ不透明・マスク物体に三角形ごとの移動を与える。ID は同一ビューの同時描画で一意にし、再利用や瞬間移動時には世代を進める。メッシュ、リビジョン、インデックス範囲、スキンの対応が変わった画素では履歴を使わない。スキンは同時に使うポーズごとに頂点数を予約する。`Frame::set_motion_volumes` は最大 32 個の楕円体による近似。霧だけを使うなど、速度パスを準備しない構成では入力を無視する。割り当てを変更するときは `cut_camera` を呼ぶ。谷では旅人や各部品の速度に加え、`WorldPrograms::with_motion` で草木の風とカメラ向きの変化を追う。雲そのものの変形と半透明の個別速度は扱わない。
 
@@ -536,9 +536,9 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 ### 大気散乱
 
-[大気の設定](../../crates/sashiko-renderer/src/passes/temporal/atmosphere.rs)を `Frame::set_atmosphere` で描画前に渡す。設定は当該フレームに限り有効で、省略時は背景と地表の色を維持する。`Atmosphere::new` は標高 0 m でのエアロゾル消散係数（0〜1 /m）、密度が 1/e になる高さ（1〜10,000 m）、RGB の単一散乱アルベド（0〜1）を検査する。視点の高度に応じた密度、太陽からの入射光と拡散光の近似値をビューごとに用意する。光源は地形と同じ `SceneInput::sun`。太陽に向かう方向と法線入射時の RGB 照度を使い、カメラの露出倍率を一度だけ掛ける。
+[大気の設定](../../crates/sashiko-renderer-pbr/src/passes/temporal/atmosphere.rs)を `Frame::set_atmosphere` で描画前に渡す。設定は当該フレームに限り有効で、省略時は背景と地表の色を維持する。`Atmosphere::new` は標高 0 m でのエアロゾル消散係数（0〜1 /m）、密度が 1/e になる高さ（1〜10,000 m）、RGB の単一散乱アルベド（0〜1）を検査する。視点の高度に応じた密度、太陽からの入射光と拡散光の近似値をビューごとに用意する。光源は地形と同じ `SceneInput::sun`。太陽に向かう方向と法線入射時の RGB 照度を使い、カメラの露出倍率を一度だけ掛ける。
 
-[深度から復元した視線](../../crates/sashiko-renderer/shaders/post/temporal_motion.comp.hlsl)に沿って、分子のレイリー散乱と、砂塵や靄によるミー散乱の近似（Henyey–Greenstein、g = 0.83）を計算する。分子のスケールハイトは 8 km。地形までの実距離と高低差から指数密度の積分を求め、水平付近では極限を使う。空では水平線付近の光路長を制限して地球の曲率を近似する。空と地形の境界で距離に依存したフェードを行わない。
+[深度から復元した視線](../../crates/sashiko-renderer-pbr/shaders/post/temporal_motion.comp.hlsl)に沿って、分子のレイリー散乱と、砂塵や靄によるミー散乱の近似（Henyey–Greenstein、g = 0.83）を計算する。分子のスケールハイトは 8 km。地形までの実距離と高低差から指数密度の積分を求め、水平付近では極限を使う。空では水平線付近の光路長を制限して地球の曲率を近似する。空と地形の境界で距離に依存したフェードを行わない。
 
 [透過と経路上の散乱光](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/functions.glsl.html)を分け、各層で透過率 T = exp(−光学的厚さ) を用いて、奥の放射輝度 × T と散乱源 × (1 − T) を足す。低負荷を優先し、分子層の手前に薄いエアロゾル層を置く近似を採用した。画素ごとの大気の多段階積分や新しい LUT は不要。多重散乱や地面からの照り返しは簡易な拡散項、太陽円盤は輝度を制限した近似である。[天体と昼夜の設定](environment.md#sky)を渡すと太陽・月と星を背景に合成する。地上からの観察を対象にする。
 
@@ -548,18 +548,18 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 ### 体積霧と木漏れ日
 
-標準 Renderer の [Froxel](../../crates/sashiko-renderer/src/passes/froxel.rs) は透視投影の視錐台を XY のタイルと奥行き区間に分ける。木陰でも空気中の粒子は光を吸収・散乱する。太陽の影で直射成分を減らし、間接光はその場所のプローブの値で決める。視線に沿う減衰、局所光と発光は残る。このため同じ濃度の霧の中で、葉の隙間から日光が届いた部分に光の筋が見える。
+標準 Renderer の [Froxel](../../crates/sashiko-renderer-pbr/src/passes/froxel.rs) は透視投影の視錐台を XY のタイルと奥行き区間に分ける。木陰でも空気中の粒子は光を吸収・散乱する。太陽の影で直射成分を減らし、間接光はその場所のプローブの値で決める。視線に沿う減衰、局所光と発光は残る。このため同じ濃度の霧の中で、葉の隙間から日光が届いた部分に光の筋が見える。
 
 構成は Philipp Krause の [GPC 2025 講演資料 pp.40–45](https://static.graphicsprogrammingconference.com/public/2025/talks/the-fog-is-lifting-volumetric-rendering-enshrouded/Krause-the-fog-is-lifting-volumetric-rendering-enshrouded.pdf#page=40) を参考にした。Sashiko では既存の分子散乱、遠景の霧と雲を引き続き利用する。Enshrouded の独自の濃霧のレイマーチや雲の実装は対象外。
 
-1. [深度の縮小](../../crates/sashiko-renderer/shaders/post/froxel/froxel_depth.comp.hlsl)では、線形補間で寄与し得る領域全体の最大深度を取る。空の見える隙間を含む列は奥まで処理する。奥行きはビュー空間の m で、層境界は `z(i) = 0.05 D (21^(i/N) − 1)`。既定の距離 D は 100 m、層数 N は品質で決まる。距離の積算では斜めの視線の長さを補正する。
-2. [媒質の評価](../../crates/sashiko-renderer/shaders/post/froxel/froxel_inject.comp.hlsl)では、高さに応じたエアロゾルと球・軸平行箱の局所霧の散乱係数 RGB、消散係数を足す。アルベドに消散係数を掛けてから足すので、色と濃さの異なる領域も重ねられる。発光は消散ゼロでも指定できる。1 ビュー最大 64 領域で、境界の外側に指定した距離で滑らかに減衰する。
-3. [照明](../../crates/sashiko-renderer/shaders/post/froxel/froxel_lighting.hlsli)には点光源・スポット光源、間接光と霧自身の発光を含める。局所光は既存の光源表と、利用できる場合はタイルマスクを参照する。間接光は表面と同じ照明画像から求める。DDGI は[下記の球面平均](#froxel-ddgi)、ベイク済みプローブは位置補正・壁の遮蔽・時刻の補間を適用した球面調和関数の定数項、環境マップは 6 方向の拡散照度を使う。光源がない場合は大気の拡散光を使う。明示指定の環境放射輝度は加算する。矩形光と局所光の体積影は含めない。
-4. [太陽の可視率](../../crates/sashiko-renderer/shaders/post/froxel/froxel_shadow.hlsli)は別に保存する。CSM はカスケード境界を補間し、法線のない点に一定の奥行きバイアスだけを使う。VSM は受光面の解像度から粗い親へ探索する。[ページの要求と欠落時の規則](vulkan.md#froxel-vsm)も参照。影のない太陽は可視率 1。
+1. [深度の縮小](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_depth.comp.hlsl)では、線形補間で寄与し得る領域全体の最大深度を取る。空の見える隙間を含む列は奥まで処理する。奥行きはビュー空間の m で、層境界は `z(i) = 0.05 D (21^(i/N) − 1)`。既定の距離 D は 100 m、層数 N は品質で決まる。距離の積算では斜めの視線の長さを補正する。
+2. [媒質の評価](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_inject.comp.hlsl)では、高さに応じたエアロゾルと球・軸平行箱の局所霧の散乱係数 RGB、消散係数を足す。アルベドに消散係数を掛けてから足すので、色と濃さの異なる領域も重ねられる。発光は消散ゼロでも指定できる。1 ビュー最大 64 領域で、境界の外側に指定した距離で滑らかに減衰する。
+3. [照明](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_lighting.hlsli)には点光源・スポット光源、間接光と霧自身の発光を含める。局所光は既存の光源表と、利用できる場合はタイルマスクを参照する。間接光は表面と同じ照明画像から求める。DDGI は[下記の球面平均](#froxel-ddgi)、ベイク済みプローブは位置補正・壁の遮蔽・時刻の補間を適用した球面調和関数の定数項、環境マップは 6 方向の拡散照度を使う。光源がない場合は大気の拡散光を使う。明示指定の環境放射輝度は加算する。矩形光と局所光の体積影は含めない。
+4. [太陽の可視率](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_shadow.hlsli)は別に保存する。CSM はカスケード境界を補間し、法線のない点に一定の奥行きバイアスだけを使う。VSM は受光面の解像度から粗い親へ探索する。[ページの要求と欠落時の規則](vulkan.md#froxel-vsm)も参照。影のない太陽は可視率 1。
 5. 格子内の標本位置をフレームごとに変え、格子の中心を前フレームに再投影する。視野外、以前の遮蔽、露出倍率の大幅な変更、カメラカットでは過去を使わない。密度・照明の差に応じて履歴の重みを下げる。太陽方向の変化、ページの欠落状態の変化、直前に日光を評価していない領域では可視率の履歴を減らすか棄却する。色の履歴は露出倍率を合わせる。
-6. [視線方向の積算](../../crates/sashiko-renderer/shaders/post/froxel/froxel_integrate.comp.hlsl)で現在の太陽の位相関数を適用する。消散係数 σ、区間長 d に対し透過率は exp(−σd)、積分係数は (1−exp(−σd))/σ。光学的厚さが小さいときは極限 d 付近の展開を使う。手前から各層の奥までの放射輝度と透過率を保存する。位相適用後の太陽光を格子の履歴に混ぜない。
+6. [視線方向の積算](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_integrate.comp.hlsl)で現在の太陽の位相関数を適用する。消散係数 σ、区間長 d に対し透過率は exp(−σd)、積分係数は (1−exp(−σd))/σ。光学的厚さが小さいときは極限 d 付近の展開を使う。手前から各層の奥までの放射輝度と透過率を保存する。位相適用後の太陽光を格子の履歴に混ぜない。
 
-[合成](../../crates/sashiko-renderer/shaders/post/froxel/froxel_transfer.hlsli)は視点で放射輝度 0、透過率 1 とし、受光点の深度までを補間する。遠方の解析的なエアロゾル光路長から格子内の区間を引き、分子層と遠景を通した背景へ手前の霧を合成する。空と雲はそれぞれ空の深度と雲の代表距離を使う。不透明・MASK と投影デカールの後、標準 BLEND は各面の深度、ワールドの粒子・リボンは各フラグメントの深度で同じ格子を引く。加算描画には透過だけを掛ける。画面の演出と HUD は対象外。
+[合成](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_transfer.hlsli)は視点で放射輝度 0、透過率 1 とし、受光点の深度までを補間する。遠方の解析的なエアロゾル光路長から格子内の区間を引き、分子層と遠景を通した背景へ手前の霧を合成する。空と雲はそれぞれ空の深度と雲の代表距離を使う。不透明・MASK と投影デカールの後、標準 BLEND は各面の深度、ワールドの粒子・リボンは各フラグメントの深度で同じ格子を引く。加算描画には透過だけを掛ける。画面の演出と HUD は対象外。
 
 単一散乱と無彩色の局所消散の近似であり、格子より細い領域、急な濃度変化、移動する遮蔽物にはぼけや短い残像が生じ得る。霧自身が光源からの光路を遮る効果は計算しない。[有効化と画質の選択](../../examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)・[比較と実機試験](../verification/vegetation.md#froxel)
 
@@ -567,7 +567,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 #### 木陰の霧に届く間接光
 
-霧の間接光を等方散乱で近似する。法線を全球にわたって動かしたときの照度 E/π の平均は、入射放射輝度の球面平均に等しい。各プローブで ±X、±Y、±Z の 6 方向の照度を読み、符号化を解いて線形量に戻してから平均する。[表面と共通の参照処理](../../crates/sashiko-renderer/shaders/lighting/probe_volume.hlsli)で周囲 8 点の位置補正と距離のモーメントによる遮蔽を使い、平方根の空間で補間する。空中の点には面法線による重みの差やカメラ方向への位置補正を加えない。鏡面反射用のタイルは参照しない。
+霧の間接光を等方散乱で近似する。法線を全球にわたって動かしたときの照度 E/π の平均は、入射放射輝度の球面平均に等しい。各プローブで ±X、±Y、±Z の 6 方向の照度を読み、符号化を解いて線形量に戻してから平均する。[表面と共通の参照処理](../../crates/sashiko-renderer-pbr/shaders/lighting/probe_volume.hlsli)で周囲 8 点の位置補正と距離のモーメントによる遮蔽を使い、平方根の空間で補間する。空中の点には面法線による重みの差やカメラ方向への位置補正を加えない。鏡面反射用のタイルは参照しない。
 
 近段の端では遠段に移行する。上半球の天空を使う通常表示では、格子の外縁で空の放射輝度の半分に移行する。上半球だけが光る場合の全球平均に相当する。プローブが捉えた天空光に大気の拡散光を重ねず、露出倍率は積算前に一度掛ける。太陽の直射による散乱はこれと分け、影と視線方向に応じた位相関数を適用する。
 
@@ -583,10 +583,10 @@ Phase 7 の演出を `sashiko-m4n1` で共通化した。[残響の谷の発生�
 
 `TemporalPrograms::import` と `TemporalPrograms::atmosphere_only` には、
 `MOTION_MODULE` の次に `CLOUD_MODULE` を渡す。シェーダーのクックで `temporal` を選ぶと両方が含まれる。
-標準の大気では、[雲の積算](../../crates/sashiko-renderer/shaders/post/temporal_clouds.comp.hlsl)を
+標準の大気では、[雲の積算](../../crates/sashiko-renderer-pbr/shaders/post/temporal_clouds.comp.hlsl)を
 縦横それぞれ半分の解像度で行い、端数は切り上げる。2×2 画素の中央から光線を出し、左上の深度で打ち切る。
 不透明度を掛けた放射輝度と不透明度を RGBA16F に保持する。
-[合成](../../crates/sashiko-renderer/shaders/post/temporal_motion.comp.hlsl)では
+[合成](../../crates/sashiko-renderer-pbr/shaders/post/temporal_motion.comp.hlsl)では
 元の解像度で雲層との交差を判定し、周辺 3×3 点の重みを深度差に応じて下げる。
 速度は元の解像度を保つ。雲の指定がない場合、被覆率か消散係数がゼロの場合は積算パスを省く。
 Froxel の合成では霧の格子を参照するため、従来どおりその場で雲を積算する。

@@ -21,7 +21,7 @@ fn read(
     fragment: CanvasFragment,
 ) -> std::io::Result<Vec<u8>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/sashiko-renderer/canvas-shaders")
+        .join("../../crates/sashiko-renderer-pbr/canvas-shaders")
         .join(format.asset_directory());
     std::fs::read(root.join(format!("{}.{}", fragment.module(), format.extension())))
 }

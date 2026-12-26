@@ -21,7 +21,7 @@ native = [
     "sashiko/audio-output",
     "sashiko/terrain-rendering",
     "sashiko/vfx",
-    "dep:sashiko-renderer",
+    "dep:sashiko-renderer-pbr",
     "dep:sashiko-ui",
     "dep:sashiko-ui-renderer",
     "dep:clipboard-win",
@@ -40,7 +40,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [target.'cfg(windows)'.dependencies]
-sashiko-renderer = { path = "../../crates/sashiko-renderer", version = "0.1.0", default-features = false, features = ["quality-capture"], optional = true }
+sashiko-renderer-pbr = { path = "../../crates/sashiko-renderer-pbr", version = "0.1.0", default-features = false, features = ["quality-capture"], optional = true }
 sashiko-ui = { path = "../../crates/sashiko-ui", version = "0.1.0", optional = true }
 sashiko-ui-renderer = { path = "../../crates/sashiko-ui-renderer", version = "0.1.0", features = ["d3d12", "vulkan", "presentation"], optional = true }
 clipboard-win = { version = "5.4", optional = true }

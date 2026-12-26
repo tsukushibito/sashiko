@@ -2,7 +2,7 @@
 //! fixed simulation ticks, and the same lighting it uses for the rest of the scene.
 use crate::environment::water::{WaterGrid, Wetness};
 use crate::math::Vec2;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::graph::GraphError,
     material::{MaterialHandle, MaterialTexture, Materials, graph as ir},
 };
@@ -16,7 +16,7 @@ pub use drops::{Rain, RainSettings, RainStats};
 #[cfg(feature = "vfx")]
 pub use model::{RainClass, RainContact, RainImpact, RainModel, RainSurface};
 #[cfg(feature = "vfx")]
-pub use sashiko_renderer::vfx::rain::RainRenderer;
+pub use sashiko_renderer_pbr::vfx::rain::RainRenderer;
 
 /// A dielectric and its saturated appearance. The shader interpolates
 /// substrate properties before lighting so that the surface remains one BRDF.
@@ -317,10 +317,10 @@ impl RippleField {
     /// without rasterizing normals on the CPU.
     pub fn waves(
         &self,
-    ) -> impl ExactSizeIterator<Item = sashiko_renderer::passes::water::WaterImpact> + '_ {
+    ) -> impl ExactSizeIterator<Item = sashiko_renderer_pbr::passes::water::WaterImpact> + '_ {
         self.rings
             .iter()
-            .map(|ring| sashiko_renderer::passes::water::WaterImpact {
+            .map(|ring| sashiko_renderer_pbr::passes::water::WaterImpact {
                 center: ring.hit.to_array(),
                 age: ring.age as f32 / ring.lifetime as f32,
                 strength: ring.strength,

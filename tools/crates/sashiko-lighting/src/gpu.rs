@@ -1,6 +1,6 @@
 mod material;
 use crate::{BakeBackend, BakeScene, Lighting, SurfaceSample};
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool, ImageDesc},
     program::{
         BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
@@ -8,7 +8,7 @@ use sashiko_renderer::core::{
     },
     runtime::{ResourceClass, Runtime, RuntimeConfig, RuntimeLimits, WorkingSet},
 };
-use sashiko_renderer::pbr::ProbeShOrder;
+use sashiko_renderer_pbr::pbr::ProbeShOrder;
 use std::{error::Error, time::Duration};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const RECEIVER_BYTES: u64 = 32;
@@ -52,13 +52,13 @@ const fn descriptor<const RESPONSE_BYTES: u64>(
     }
 }
 const L1_PROGRAM: ComputeProgramDescriptor = descriptor::<{ response_bytes(ProbeShOrder::L1) }>(
-    sashiko_renderer::core::program::embedded_shader_binaries!(
+    sashiko_renderer_pbr::core::program::embedded_shader_binaries!(
         include_bytes!("../shaders/transport/generated/vulkan/bake_transport.comp.spv"),
         include_bytes!("../shaders/transport/generated/d3d12/bake_transport.comp.dxil")
     ),
 );
 const L2_PROGRAM: ComputeProgramDescriptor = descriptor::<{ response_bytes(ProbeShOrder::L2) }>(
-    sashiko_renderer::core::program::embedded_shader_binaries!(
+    sashiko_renderer_pbr::core::program::embedded_shader_binaries!(
         include_bytes!("../shaders/transport/generated/vulkan/bake_transport_l2.comp.spv"),
         include_bytes!("../shaders/transport/generated/d3d12/bake_transport_l2.comp.dxil")
     ),
@@ -242,7 +242,7 @@ pub(super) struct Transport<const N: usize> {
     pub(super) execution: crate::BakeExecution,
     runtime: Runtime,
     pool: GraphPool,
-    image: sashiko_renderer::core::runtime::ManagedImage,
+    image: sashiko_renderer_pbr::core::runtime::ManagedImage,
     program: ManagedProgram,
     input: BufferDesc,
     output: BufferDesc,
@@ -323,7 +323,7 @@ impl<const N: usize> Transport<N> {
             let config = match candidate {
                 #[cfg(feature = "vulkan")]
                 BakeBackend::Vulkan => {
-                    RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+                    RuntimeConfig::Vulkan(sashiko_renderer_pbr::core::runtime::VulkanConfig {
                         // The dispatch graph owns the receiver upload and its readback concurrently.
                         staging_bytes: upload
                             .max(input.size.next_multiple_of(256) + output.size)
@@ -333,7 +333,7 @@ impl<const N: usize> Transport<N> {
                 }
                 #[cfg(all(windows, feature = "d3d12"))]
                 BakeBackend::D3D12 => {
-                    RuntimeConfig::D3D12(sashiko_renderer::core::runtime::D3D12Config {
+                    RuntimeConfig::D3D12(sashiko_renderer_pbr::core::runtime::D3D12Config {
                         upload_bytes: upload.max(input.size),
                         max_buffer_bytes: output.size,
                         readback_bytes: output.size,

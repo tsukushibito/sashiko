@@ -3,7 +3,7 @@
 //! independent record ranges preserve the ground wet mask and rock film.
 use super::*;
 use crate::terrain::{RockField, RockInstance, RockKind, TerrainSnapshot};
-use sashiko_renderer::acceleration::{
+use sashiko_renderer_pbr::acceleration::{
     AccelerationStructureConfig, AccelerationStructureManager as Manager, BuildBudget,
     Geometry as Shape, GeometryClass, Placement, PoolConfig,
 };

@@ -3,8 +3,8 @@ use crate::{
     math::{LocalTransform, Vec2, Vec3},
     scene::Registry,
 };
-pub use sashiko_renderer::pbr::PointLight;
-use sashiko_renderer::{
+pub use sashiko_renderer_pbr::pbr::PointLight;
+use sashiko_renderer_pbr::{
     PipelineResult,
     pbr::{Projection, Transform, ViewInput},
     scene::RenderObject,

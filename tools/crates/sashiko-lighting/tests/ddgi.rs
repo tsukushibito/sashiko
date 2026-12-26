@@ -1,6 +1,6 @@
 #![cfg(feature = "vulkan")]
 
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode},
@@ -238,7 +238,7 @@ fn constant_radiance_moments_and_history() -> Result<(), Box<dyn Error>> {
 #[ignore = "requires Vulkan Ray Query and effective Core/SyncVal"]
 fn same_graph_captures_each_instance_scene() -> Result<(), Box<dyn Error>> {
     use sashiko_lighting::{OpaqueInstance, OpaqueInstanceScenes};
-    use sashiko_renderer::core::vulkan::VulkanRuntime;
+    use sashiko_renderer_pbr::core::vulkan::VulkanRuntime;
     let mut rt = VulkanRuntime::try_new_ray_query(Default::default(), ValidationMode::Required)?
         .ok_or("no Vulkan ray query")?;
     let monitor = rt.validation_monitor();
@@ -266,7 +266,7 @@ fn same_graph_captures_each_instance_scene() -> Result<(), Box<dyn Error>> {
         ..Default::default()
     };
     let classes = [(grid.atlas_bytes(), 1), (FRAME_BYTES, 1), (2048, 2)].map(|(size, count)| {
-        sashiko_renderer::core::vulkan::ResourceClass::Buffer {
+        sashiko_renderer_pbr::core::vulkan::ResourceClass::Buffer {
             desc: BufferDesc { size },
             count,
         }

@@ -106,7 +106,7 @@ fn compare(backend: BakeBackend) {
     let lights = [[0.25, 0.5, 0.75], [0.1, 0.05, 0.02]].map(|sky| Lighting {
         environment: Some(sky_map),
         sky_rgb_nits: sky,
-        sun: sashiko_renderer::pbr::Sun::from_lux([0., 1., 0.], [1.; 3], 1.).unwrap(),
+        sun: sashiko_renderer_pbr::pbr::Sun::from_lux([0., 1., 0.], [1.; 3], 1.).unwrap(),
     });
     compare_keys(
         &layered_scene(),
@@ -207,7 +207,7 @@ fn d3d12_matches_cpu() {
 #[ignore = "requires Vulkan ray queries"]
 fn reflection_capture_preserves_radiance_and_radial_depth() {
     use sashiko_lighting::{ReflectionProbeDesc, ReflectionTracer, Sun};
-    use sashiko_renderer::pbr::ReflectionProbes;
+    use sashiko_renderer_pbr::pbr::ReflectionProbes;
 
     let scene = BakeScene::new(
         vec![Triangle {

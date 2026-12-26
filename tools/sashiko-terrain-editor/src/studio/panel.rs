@@ -3,7 +3,7 @@
 use super::*;
 #[path = "panel/outcrops.rs"]
 mod outcrops;
-use sashiko_renderer::core::runtime::ManagedImage;
+use sashiko_renderer_pbr::core::runtime::ManagedImage;
 use sashiko_ui::{
     DisplayList, Draw, ImageId, Paint, Rect,
     text::{TextEngine, TextLayout},

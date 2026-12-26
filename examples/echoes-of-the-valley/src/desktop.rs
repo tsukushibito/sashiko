@@ -12,7 +12,7 @@ use sashiko::{
     streaming::capacity::{Importance, Outcome, Pending},
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::{PresentOutcome, runtime::RuntimeConfig},
     techniques::Technique,
@@ -93,7 +93,7 @@ fn held_tick_consumes_edges_and_mouse_travel_once() {
 }
 
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+use sashiko_renderer_pbr::core::measurement::{CountingAllocator, Snapshot};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
@@ -541,7 +541,7 @@ impl WindowGame<Controls> for Session {
         let start = Instant::now();
         #[cfg(feature = "capture")]
         self.collect()?;
-        let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
+        let draw = |frame: &mut sashiko_renderer_pbr::Frame<'_>| {
             let hud = Some(&mut self.hud);
             #[cfg(feature = "capture")]
             let hud = hud.filter(|_| !self.forest_tour);
@@ -573,7 +573,7 @@ impl WindowGame<Controls> for Session {
         let outcome = if self.renderer.capture_available() && wants_capture {
             self.renderer.draw_with_capture(
                 self.frames,
-                sashiko_renderer::CapturePlane::DisplayColor,
+                sashiko_renderer_pbr::CapturePlane::DisplayColor,
                 draw,
             )?
         } else {
@@ -688,7 +688,7 @@ fn close_inspection(mut session: Session) -> Result<()> {
     validation(rt)
 }
 
-fn validation(rt: sashiko_renderer::core::runtime::Runtime) -> Result<()> {
+fn validation(rt: sashiko_renderer_pbr::core::runtime::Runtime) -> Result<()> {
     let strict = cfg!(feature = "development-validation");
     if let Some(vk) = rt.as_vulkan() {
         let monitor = vk.validation_monitor();
@@ -1023,7 +1023,8 @@ fn play(
             .to_string_lossy()
             .parse()?;
     } else if has("--no-vsync") {
-        window_config.presentation.present_mode = sashiko_renderer::core::PresentMode::Immediate;
+        window_config.presentation.present_mode =
+            sashiko_renderer_pbr::core::PresentMode::Immediate;
     }
     let max_fps = if has("--max-fps") {
         Some(
@@ -1037,15 +1038,15 @@ fn play(
     };
     #[cfg(feature = "capture")]
     if inspection || arg("--shot").is_some() {
-        window_config.capture = Some(sashiko_renderer::CapturePlane::DisplayColor);
+        window_config.capture = Some(sashiko_renderer_pbr::CapturePlane::DisplayColor);
     }
     #[cfg(feature = "visual-qa")]
     if driver.is_some() {
-        window_config.capture = Some(sashiko_renderer::CapturePlane::Quality);
+        window_config.capture = Some(sashiko_renderer_pbr::CapturePlane::Quality);
     }
     let backend = if has("--vulkan") {
         window_config.presentation.max_frames = 1;
-        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+        RuntimeConfig::Vulkan(sashiko_renderer_pbr::core::runtime::VulkanConfig {
             window_ray_query: reconstruction.ddgi != scene::Lighting::Off,
             ..Default::default()
         })
@@ -1214,13 +1215,13 @@ fn play(
         Some(driver) => driver.occlusion()?,
         None => two_pass_occlusion,
     };
-    let config = sashiko_renderer::pipeline::StandardConfig {
+    let config = sashiko_renderer_pbr::pipeline::StandardConfig {
         technique,
         two_pass_occlusion,
-        ..sashiko_renderer::pipeline::StandardConfig::new(camera.extent)
+        ..sashiko_renderer_pbr::pipeline::StandardConfig::new(camera.extent)
     };
     #[cfg(feature = "capture")]
-    let config = sashiko_renderer::pipeline::StandardConfig {
+    let config = sashiko_renderer_pbr::pipeline::StandardConfig {
         depth_prepass: config.depth_prepass && !has("--no-depth-prepass"),
         two_pass_occlusion: config.two_pass_occlusion && !has("--no-depth-prepass"),
         front_to_back: config.front_to_back && !has("--no-z-sort"),

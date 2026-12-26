@@ -1,5 +1,5 @@
 use crate::studio::{Desk, LIVE, UI_DRAWS};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     AssetCapacity, AssetPrepareError, CapacityRecovery, Frame, GraphCapacityKind,
     PipelineResult as Result, WindowRenderer,
     core::{
@@ -226,7 +226,7 @@ impl Textures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko_renderer::core::{graph::GraphError, runtime::TextureUploadError};
+    use sashiko_renderer_pbr::core::{graph::GraphError, runtime::TextureUploadError};
 
     #[test]
     fn studio_retries_busy_graph_slots_but_not_a_missing_reservation_or_bad_image() {

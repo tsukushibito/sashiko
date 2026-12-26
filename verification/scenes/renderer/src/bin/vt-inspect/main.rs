@@ -9,8 +9,8 @@ use backend::validation;
 
 use sashiko_asset::vt::Residency;
 #[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::CountingAllocator;
-use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig};
+use sashiko_renderer_pbr::core::measurement::CountingAllocator;
+use sashiko_renderer_pbr::{PipelineResult, core::runtime::RuntimeConfig};
 use std::{path::PathBuf, time::Duration};
 #[cfg(feature = "memory-profiling")]
 #[global_allocator]

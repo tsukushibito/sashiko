@@ -12,14 +12,14 @@ use upload::UploadBatch;
 mod meshlets;
 mod skin;
 pub mod unlit;
-pub(crate) use meshlets::ShadowMeshlet;
+pub use meshlets::ShadowMeshlet;
 pub use meshlets::ShadowPartition;
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
-pub(crate) use skin::PoseSnapshot;
+pub use skin::PoseSnapshot;
 mod upload;
 pub use skin::{ComputeSkinProgram, JointWeights, PreparedComputeSkin, SkinPoseId};
 pub use skin::{FramePoses, PosedStream};
-pub(crate) use upload::MeshCheckpoint;
+pub use upload::MeshCheckpoint;
 pub use upload::MeshUploadProgress;
 
 const VERTEX_BUFFER: &str = "mesh vertices";
@@ -45,7 +45,9 @@ impl<'a> MeshStreams<'a> {
         self.meshes
     }
 
-    pub(crate) fn pose_stream(
+    /// Resolve the graph-local vertices for the chosen pose, recording its
+    /// deformation at most once per revision in this frame.
+    pub fn pose_stream(
         &self,
         graph: &mut Graph,
         id: SkinPoseId,
@@ -447,22 +449,22 @@ impl Meshes {
         Ok(())
     }
 
-    pub(crate) fn source_revision(&self, mesh: MeshHandle) -> Result<u64, MeshError> {
+    pub fn source_revision(&self, mesh: MeshHandle) -> Result<u64, MeshError> {
         self.registry.mesh_revision(mesh)
     }
 
-    pub(crate) fn resident_revision(&self, mesh: MeshHandle) -> Option<u64> {
+    pub fn resident_revision(&self, mesh: MeshHandle) -> Option<u64> {
         Some(self.assets.get(&mesh)?.active.as_ref()?.revision)
     }
 
-    pub(crate) fn resident_submission(
+    pub fn resident_submission(
         &self,
         mesh: MeshHandle,
     ) -> Option<sashiko_renderer_core::runtime::FrameId> {
         Some(self.assets.get(&mesh)?.active.as_ref()?.uploaded_by)
     }
 
-    pub(crate) fn retirement_usage(&self) -> (usize, usize) {
+    pub fn retirement_usage(&self) -> (usize, usize) {
         self.registry.retirement_usage()
     }
     /// Register resident buffer classes once. Budget overlapping versions at updates.
@@ -470,7 +472,7 @@ impl Meshes {
         self.reserve_selection(preparation, self.registry.live_mesh_handles())
     }
 
-    pub(crate) fn reserve_selection(
+    pub fn reserve_selection(
         &self,
         preparation: &mut Preparation,
         handles: impl Iterator<Item = MeshHandle>,
@@ -517,7 +519,7 @@ impl Meshes {
             },
         )
     }
-    pub(crate) fn revision(&self, mesh: MeshHandle) -> Result<u64, GraphError> {
+    pub fn revision(&self, mesh: MeshHandle) -> Result<u64, GraphError> {
         let asset = self
             .assets
             .get(&mesh)
@@ -562,7 +564,7 @@ impl Meshes {
             ..Default::default()
         })
     }
-    pub(crate) fn position_stride(&self, mesh: MeshHandle) -> Result<u32, GraphError> {
+    pub fn position_stride(&self, mesh: MeshHandle) -> Result<u32, GraphError> {
         let layout = self
             .assets
             .get(&mesh)
@@ -589,7 +591,7 @@ impl Meshes {
         )
     }
 
-    pub(crate) fn check_vertex_layout(
+    pub fn check_vertex_layout(
         &self,
         mesh: MeshHandle,
         attributes: &[VertexAttribute],

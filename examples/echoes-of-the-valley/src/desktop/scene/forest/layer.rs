@@ -6,7 +6,7 @@ use crate::valley::world::forest as cook;
 use sashiko::vegetation::forest::{
     Archive, Atlas, Canopy, Forest, Model, Prototype, ViewLayout, Visibility,
 };
-use sashiko_renderer::pbr::AtlasTile;
+use sashiko_renderer_pbr::pbr::AtlasTile;
 use std::io;
 
 pub(in crate::desktop::scene) struct Revision {

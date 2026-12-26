@@ -1,7 +1,7 @@
 //! Tie a cooked scene to the viewer's backend, output and camera programs.
 use sashiko_asset_renderer::scene::RenderSettings;
 use sashiko_asset_renderer::scene::{DisplayScene, SceneLoad, SceneShaders};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     Frame, PipelineResult, Renderer,
     core::runtime::{Runtime, RuntimeConfig},
     passes::{
@@ -223,8 +223,8 @@ pub(super) fn window(
     package: &Path,
     mut load: SceneLoad,
     window: std::sync::Arc<winit::window::Window>,
-) -> PipelineResult<(DisplayScene, sashiko_renderer::WindowRenderer, f32)> {
-    use sashiko_renderer::{WindowRenderer, WindowRendererConfig};
+) -> PipelineResult<(DisplayScene, sashiko_renderer_pbr::WindowRenderer, f32)> {
+    use sashiko_renderer_pbr::{WindowRenderer, WindowRendererConfig};
     let display = ProjectDisplay::read(package, None)?;
     let mut frames = load.frame_slots();
     if load.settings().virtual_shadows {

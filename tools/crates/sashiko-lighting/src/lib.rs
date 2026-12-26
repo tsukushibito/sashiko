@@ -52,7 +52,9 @@ pub use reflection_placement::{
     RankedCapture, ReflectionPlacementMethod, ReflectionPlacementSettings,
 };
 pub use reflection_reference::{ReflectionReceiver, ReflectionReference};
-pub use sashiko_renderer::pbr::{PointLight, ProbeShOrder, RectLight, ReflectionProbeDesc, Sun};
+pub use sashiko_renderer_pbr::pbr::{
+    PointLight, ProbeShOrder, RectLight, ReflectionProbeDesc, Sun,
+};
 mod transport;
 
 use bvh::Bvh;

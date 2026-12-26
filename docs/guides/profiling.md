@@ -183,7 +183,7 @@ foreach ($line in Get-Content crates/sashiko/src/landscape/render/diagnostics.sh
    `no-cover vulkan <sha256>` のように比較名、API、ハッシュの順で 1 行ずつアプリに組み込みます。
    [Terrain Lab の承認一覧](../../crates/sashiko/src/landscape/render/diagnostics.sha256)はこの作例専用です。
    省略対象を使わない材質では通常版と同じコードになることがあります。通常版の一覧との差分を確認してください。
-3. `sashiko-renderer/frame-profiling` を有効にした計測ビルドで、起動時に
+3. `sashiko-renderer-pbr/frame-profiling` を有効にした計測ビルドで、起動時に
    `PbrShaderAssets::from_reviewed_diagnostic(format, shader_root, mode, pins)` を使います。
    `pins` は審査したファイルを `include_str!` で渡し、実行時の素材から取得しません。
    通常は従来の `from_reviewed_directory` を使います。環境変数による選択は作例の実装です。

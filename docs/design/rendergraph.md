@@ -25,11 +25,11 @@ Bistro では[二 API の描画試験](../verification/runtime.md#crate-integrat
 
 ## 実行時のレイトレーシング用加速構造
 
-Vulkan Ray Query と DXR の共通入口は `sashiko_renderer::acceleration::AccelerationStructureManager`。準備時に `Meshes::ray_layout` でレイ用の頂点・三角形数とストライドを取得し、`PoolConfig` に形状クラス、各クラスの枠数、圧縮先サイズ、TLAS 枠数、最大配置数とヒット記録数を渡す。デバイスの事前照会から求めた結果領域と共有 scratch の要求バイト数の合計を `max_bytes` で制限する。この値はドライバーの物理確保量ではなく、Graph の転送・読み戻し領域も含まない。RT 能力がないランタイムは `None` を返す。準備やネイティブ操作の失敗はエラーとして扱う。
+Vulkan Ray Query と DXR の共通入口は `sashiko_renderer_pbr::acceleration::AccelerationStructureManager`。準備時に `Meshes::ray_layout` でレイ用の頂点・三角形数とストライドを取得し、`PoolConfig` に形状クラス、各クラスの枠数、圧縮先サイズ、TLAS 枠数、最大配置数とヒット記録数を渡す。デバイスの事前照会から求めた結果領域と共有 scratch の要求バイト数の合計を `max_bytes` で制限する。この値はドライバーの物理確保量ではなく、Graph の転送・読み戻し領域も含まない。RT 能力がないランタイムは `None` を返す。準備やネイティブ操作の失敗はエラーとして扱う。
 
 1. `scene.register(&meshes, geometry)` はメッシュ、LOD とポーズが同じ形状に同じ世代付きハンドルを返す。`add`、`update`、`remove` が配置を編集する。参照を外して `unregister` すると古いハンドルは無効になる。未使用でも登録を維持した形状は再入場に備えてキャッシュする。 変形形状の登録時にポーズ 1 回分の CPU 領域を用意する。GPU スキニングは関節パレット、CPU スキニングは変形済み頂点列が対象で、`max_bytes` の GPU 予算には含めない。
 2. `AccelerationStructureManager::record` は常駐版の更新とポーズ変更を検出する。単独なら `Meshes::streams()`、ラスタ描画と変形済み頂点を共有する場合は `ViewFrame::with_geometry` で借りた `geometry.streams` を渡す。DDGI の法線生成にも同じストリームを渡し、記録ごとにポーズの世代をそろえる。CPU のジオメトリ取り込みで索引と座標の条件を確立し、常駐版、ポーズと不変の入力バッファで維持する。低水準の `AccelerationPool::triangles` では呼び出し側が有効な位置と索引、Refit 時のトポロジー不変を保証する。通常フレームで頂点配列を再検査しない。
-3. [構築スケジュール](../../crates/sashiko-renderer/src/acceleration/schedule.rs)は BLAS の件数と三角形数の枠を繰り越し期間、差し替え、視点との距離の順に割り当てる。配置が揃うまでは前の完全なビューを返し、初回なら `None` を返す。複数回の投入にわたる構築では、先に受理された変形 BLAS とそのポーズを次の TLAS 公開まで保持する。後から来たポーズは次の構築で最新のものを使う。配置数が同じなら別枠へ TLAS を更新し、個数が変わると再構築する。新規 BLAS の依存は配置ごとに重複させない。
+3. [構築スケジュール](../../crates/sashiko-renderer-pbr/src/acceleration/schedule.rs)は BLAS の件数と三角形数の枠を繰り越し期間、差し替え、視点との距離の順に割り当てる。配置が揃うまでは前の完全なビューを返し、初回なら `None` を返す。複数回の投入にわたる構築では、先に受理された変形 BLAS とそのポーズを次の TLAS 公開まで保持する。後から来たポーズは次の構築で最新のものを使う。配置数が同じなら別枠へ TLAS を更新し、個数が変わると再構築する。新規 BLAS の依存は配置ごとに重複させない。
 4. 利用側は返った `RayTracingSceneView::binding` を Graph 上で参照する。未投入のビューは生成元の Graph 専用で、生成パスが依存に入る。構築パス単体でも後続フレームに必要なため除去しない。投入成功後に同じ `FrameSubmission` で `accept` し、記録・投入を破棄する場合は `cancel` して Graph も捨てる。構築済みの Graph の再投入は禁止する。 独自のレイクエリープログラムを次回も使う場合は `clear_ray_query_scene()` で記録後に枠の参照を外す。Graph が捕捉した参照は実行完了まで有効。
 5. `retire` へ完了結果を渡すと、静的・剛体の BLAS の圧縮後サイズを回収する。対応する小さい空き枠があり、コピー予算に収まれば後続 Graph で圧縮し、新しい TLAS へ切り替える。純粋な圧縮で内容の世代は変わらない。変形中は圧縮を避け、ポーズだけの変更は Refit する。GPU 完了前の Graph、ビューおよび TLAS が参照する BLAS の枠は再利用できない。通常枠の不足は容量エラー、任意の圧縮先の不足は延期とし、暗黙の拡張や CPU 待機を行わない。
 
@@ -1122,17 +1122,17 @@ depth-only／color-only、HDR、MRT／mip等の契約を検討するもので、
 | 責務 | 主な入口 |
 |---|---|
 | フレームの進行 | `Renderer` と `Frame` がビューの履歴、合成、投入と結果の回収を扱う。 |
-| シーンの準備と描画 | [`pipeline`](../../crates/sashiko-renderer/src/pipeline.rs) が登録資源、容量、カメラごとの描画順と材質の解決を担当する。`FramePrograms` はここで準備し、フレームに渡す。 |
-| 描画方式 | [`techniques`](../../crates/sashiko-renderer/src/techniques.rs) が各方式の準備、描画リスト、パスの組み合わせを扱う。`GeometryPipeline`、`GeometryPrograms`、`Technique` で方式を選ぶ。 |
-| 描画パス | [`passes`](../../crates/sashiko-renderer/src/passes.rs) は Graph の入出力を受ける。例えば `passes::pbr` が PBR 用のプログラム、影と可視性の記録を、`passes::camera_matrix` がカメラ深度と仮想テクスチャの投影行列の転送を提供する。 |
+| シーンの準備と描画 | [`pipeline`](../../crates/sashiko-renderer-pbr/src/pipeline.rs) が登録資源、容量、カメラごとの描画順と材質の解決を担当する。`FramePrograms` はここで準備し、フレームに渡す。 |
+| 描画方式 | [`techniques`](../../crates/sashiko-renderer-pbr/src/techniques.rs) が各方式の準備、描画リスト、パスの組み合わせを扱う。`GeometryPipeline`、`GeometryPrograms`、`Technique` で方式を選ぶ。 |
+| 描画パス | [`passes`](../../crates/sashiko-renderer-pbr/src/passes.rs) は Graph の入出力を受ける。例えば `passes::pbr` が PBR 用のプログラム、影と可視性の記録を、`passes::camera_matrix` がカメラ深度と仮想テクスチャの投影行列の転送を提供する。 |
 | 共有する入力 | `material` に描画用の係数と束縛、`mesh` に静的・スキン頂点、`scene` に配置・動体識別子と形状の参照、`view` にカメラとビューの入出力、`pbr` に照明、変換と描画データを置く。 |
 | 実行基盤 | `sashiko-renderer-core` が Graph のコンパイル、同期、ネイティブ資源の寿命と実行を管理する。 |
 
 `ViewFrame::with_geometry` は Graph と同じフレームのポーズを含む `scene::SceneGeometry` を渡す。
-選択処理では `PreparedSetup::prepare_picking` で読み戻し枠を確保し、[`passes::picking::PickPass::record`](../../crates/sashiko-renderer/src/passes/picking.rs) に対象の形状と ID を渡す。
+選択処理では `PreparedSetup::prepare_picking` で読み戻し枠を確保し、[`passes::picking::PickPass::record`](../../crates/sashiko-renderer-pbr/src/passes/picking.rs) に対象の形状と ID を渡す。
 頂点色の形式は `mesh::unlit`、PBR の基本頂点形式は `pbr::PbrVertex` を使う。各プログラムも同じ属性定義とストライドを参照する。
 
-`sashiko_renderer::passes`は公開Graph操作を使う構築関数を提供する。
+`sashiko_renderer_pbr::passes`は公開Graph操作を使う構築関数を提供する。
 Unlit、Forward+、Visibility Buffer は公開パスを組み合わせるレシピである。
 レシピはGraphを借用してパスを追加する。unlit Forwardの入口は`RasterPass::draw`と同じowned／borrowed `RasterDraw`のiteratorを受け取り、
 `SceneColor { color, depth }`というGraph内のhandleを返す。
@@ -1153,7 +1153,7 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 `with_lights` または `LocalLights::new` で一覧を設定したときに数え、シーンを共有する各ビューの容量判定と矩形影の履歴に再利用する。
 一覧の変更には新しい値が必要になる。光源の投影と履歴の対応、描画リストとアトラスの容量は入力ごとに確認する。
 
-[描画リストの検査](../../crates/sashiko-renderer/src/techniques/scene/inputs.rs)では、直前に検査した影用リストと先頭・長さが同一のときに結果を再利用する。
+[描画リストの検査](../../crates/sashiko-renderer-pbr/src/techniques/scene/inputs.rs)では、直前に検査した影用リストと先頭・長さが同一のときに結果を再利用する。
 有効範囲は一つのビューの構築中に限り、同じ材質、変換表、直接描画の条件と容量を使うカスケードおよび矩形影が対象になる。
 描画先の形式と書き込みの競合は個別に検査する。別のスライス、通常の不透明・半透明パス、次のビューには結果を引き継がない。
 
@@ -1163,7 +1163,7 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 
 両出力パスは`RasterPass::draw_fullscreen`を使う。頂点入力のないtrusted Programが3頂点を生成し、Graphは頂点・インデックスbufferへの依存を追加しない。
 標準出力は、`sashiko_renderer_core::program::fullscreen_triangle_shaders`を通じて同じ管理下の頂点shaderを使う。
-標準出力のfragment shader、ABI、露出・FXAA・SDRの選択は `sashiko_renderer::passes::output` が所有する。
+標準出力のfragment shader、ABI、露出・FXAA・SDRの選択は `sashiko_renderer_pbr::passes::output` が所有する。
 独自の出力方式も同じ頂点shaderと `draw_fullscreen` を利用し、自分のProgramのtrusted取込でABIとアクセス範囲を保証する。
 アプリの出力アセットから `OutputPrograms` を取り込み、その `tone_pipeline()` と `sdr_pipeline()` を実行前に準備する。
 ウィンドウには`SdrEncoding::Linear`で書いた画像を渡し、PresenterがsRGB変換を行う。オフスクリーンのSDRデータには`SdrEncoding::Srgb`を選ぶ。
@@ -1187,11 +1187,11 @@ Loadは初期化済み内容を保持し、Clearは0 drawでも初期化する�
 
 #### 標準カメラの深度と描画順
 
-[標準パイプライン](../../crates/sashiko-renderer/src/pipeline.rs)の `GeometryPrograms::Standard` は `StandardConfig::technique` を使い、既定は Forward+。ウィンドウ、ヘッドレスの標準カメラ、`RendererSetup::standard` に適用する。局所光源の容量があるときだけ標準のシェーダーライブラリからタイル判定用のプログラムを準備する。入力光源が空のフレームではタイル生成を省く。Forward+ と Visibility Buffer を選べる。
+[標準パイプライン](../../crates/sashiko-renderer-pbr/src/pipeline.rs)の `GeometryPrograms::Standard` は `StandardConfig::technique` を使い、既定は Forward+。ウィンドウ、ヘッドレスの標準カメラ、`RendererSetup::standard` に適用する。局所光源の容量があるときだけ標準のシェーダーライブラリからタイル判定用のプログラムを準備する。入力光源が空のフレームではタイル生成を省く。Forward+ と Visibility Buffer を選べる。
 
 `StandardConfig::new` は次の 3 項目を有効にする。設定の変更は準備時に行う。
 
-1. `front_to_back` は不透明面とアルファマスク面のワールド AABB のうち、視線方向に最も手前の点をカメラから測る。[24 m ごとの帯](../../crates/sashiko-renderer/src/pipeline/batching.rs)に分け、同じ帯では材質、メッシュ、先頭インデックス、入力順で並べる。カメラをまたぐものは最初の帯へ、境界不明のものは末尾へ入力順に置く。描画系ごとに列が分かれ、各三角形やメッシュレットの厳密な深度順は保証しない。半透明面は奥から手前へ並べる。
+1. `front_to_back` は不透明面とアルファマスク面のワールド AABB のうち、視線方向に最も手前の点をカメラから測る。[24 m ごとの帯](../../crates/sashiko-renderer-pbr/src/pipeline/batching.rs)に分け、同じ帯では材質、メッシュ、先頭インデックス、入力順で並べる。カメラをまたぐものは最初の帯へ、境界不明のものは末尾へ入力順に置く。描画系ごとに列が分かれ、各三角形やメッシュレットの厳密な深度順は保証しない。半透明面は奥から手前へ並べる。
 2. `batch_instances` は可視判定後に隣り合う単一のモデル描画で、頂点・インデックスバッファ、範囲、PBR 材質が同じものをまとめる。カメラと太陽の各カスケードは別々に処理する。変換列が連続なら元の範囲を使い、飛びがあれば予約済み変換表の空きに順番どおり写す。空きが足りなければ個別の命令を残す。ページ境界で分割し、統合前の命令数を超えない。世界座標の頂点、個別のライトマップ、半透明、専用の光学パラメーターを使う肌と眼の色描画はまとめない。
 3. `depth_prepass` は Forward+ の不透明面とマスク面を対象にする。通常の PBR、ライトマップ付き PBR、肌、眼、組み込みの頂点カラー材質を含む。通常はカメラから見える対象があるときに `scene_depth` で D32 を 1 にクリアし、LESS で書いて保存する。`scene_opaque` は同じ D32 をロードし、対象面は LESS_OR_EQUAL でテストして書き込みを省く。無効時は色のパスでクリア、テスト、書き込みを行う。1×、4× とも深度画像は 1 枚で、サンプル数は色と一致させる。間接影用の半解像度受影面は独立の深度を持つ。
 
@@ -1214,7 +1214,7 @@ Forward+ は不透明・マスク描画の後にalpha blendを行い、透明な
 
 ```rust,ignore
 use sashiko_renderer_core::graph::ImageDesc;
-use sashiko_renderer::techniques::unlit;
+use sashiko_renderer_pbr::techniques::unlit;
 
 let config = unlit::ForwardConfig {
     color: ImageDesc::rgba8(1280, 720),
@@ -1261,7 +1261,7 @@ callbackは保持せず、完成命令は入力を所有する。準備済み容
 ## エンジン入力と標準描画
 
 **現行実装:** 利用側がGraphから構築を始め、必要なsnapshotだけを接続できる。
-`sashiko_renderer::techniques::unlit::snapshot`は標準opaque、単一出力と任意のreadbackを構築する便利経路を提供する。
+`sashiko_renderer_pbr::techniques::unlit::snapshot`は標準opaque、単一出力と任意のreadbackを構築する便利経路を提供する。
 そのRGBA8・View寸法の契約は標準描画の便利経路で適用する。入力接続は利用側の任意の構成で使える。
 [公開標準パスと標準グラフ](#公開標準パスと標準グラフ)を同じ入力接続から選択できる。
 
@@ -1325,7 +1325,7 @@ GPU完了後までのnative保持は通常のRuntimeの仕事であり、frame m
 
 ### 現行の標準描画便利経路
 
-`sashiko_renderer::techniques::unlit::snapshot::build_graph(&snapshot, &mut graph_pool, readback, extension)`は
+`sashiko_renderer_pbr::techniques::unlit::snapshot::build_graph(&snapshot, &mut graph_pool, readback, extension)`は
 GPU・windowなしで標準Graphを構築できる。
 この単独経路はmeshをGraph内でuploadするため、小さい入力やCPU解析用とする。
 mesh解決はsnapshot slotの予約済み配列とsort/index検索で行い、frameごとの一時BTreeMapを作らない。
@@ -1380,7 +1380,7 @@ frame・execution・readbackのleaseを従来どおり返すが、旧assetを最
 内容の版ごとに元のimmutableな入力を共有し、chunkごとのCPUコピーを永続的な鏡像として保持しない。
 同じqueueの後続描画はCPU完了待ちを要求しない。通常の準備・poll・build・submitに暗黙waitを入れず、
 明示的な待機には`wait_uploads(timeout)`を使う。uploadの回収が別の描画frameの結果を消費しないよう、
-所有するsubmissionを分ける。`sashiko_renderer::techniques::unlit::snapshot::build_vulkan`は準備済み常駐を使う。
+所有するsubmissionを分ける。`sashiko_renderer_pbr::techniques::unlit::snapshot::build_vulkan`は準備済み常駐を使う。
 同モジュールの`render_vulkan`は構築・compile・submitまで扱い、uploadと待機は明示した準備経路で行う。
 Fence完了後の結果・計測取得だけが失敗した場合も、退役済みuploadを回収して元のエラーを返す。
 完了不明のFenceエラーやtimeoutは同じ回収扱いにせず、所有を維持する。

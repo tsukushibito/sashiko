@@ -14,7 +14,7 @@ from sample_assets import FIXTURES, REFLECTION, REVIEWS, SAMPLES, owners_for
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[1]
 COOK = ROOT / "tools/sashiko-asset-cook/shaders"
-SHADERS = ROOT / "crates/sashiko-renderer/shaders"
+SHADERS = ROOT / "crates/sashiko-renderer-pbr/shaders"
 
 
 def text_hash(path):

@@ -12,7 +12,7 @@ metrics = ["sashiko-asset/metrics"]
 
 [dependencies]
 sashiko-asset = { version = "0.1.0", path = "../sashiko-asset", features = ["material", "reflection-cache"] }
-sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer", default-features = false }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../sashiko-renderer-pbr", default-features = false }
 sashiko-material.workspace = true
 glam = "0.30"
 half = "2.7.1"

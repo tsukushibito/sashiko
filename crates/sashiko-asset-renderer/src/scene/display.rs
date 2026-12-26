@@ -1,7 +1,7 @@
 use super::{FilmProjection, InfiniteSky, PerspectiveView};
 use crate::{BlobRef, ObjectStore};
 use glam::{Mat4, Vec3};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         graph::ImageDesc,
@@ -27,14 +27,14 @@ pub use load::SceneLoad;
 /// External standard stages published for one backend of a cooked scene.
 pub struct SceneShaders {
     directory: std::path::PathBuf,
-    format: sashiko_renderer::shader_assets::ShaderFormat,
+    format: sashiko_renderer_pbr::shader_assets::ShaderFormat,
     manifest: std::collections::BTreeMap<String, String>,
 }
 
 impl SceneShaders {
     pub fn open(
         root: &Path,
-        format: sashiko_renderer::shader_assets::ShaderFormat,
+        format: sashiko_renderer_pbr::shader_assets::ShaderFormat,
     ) -> PipelineResult<Self> {
         let directory = root.join(format.asset_directory());
         let file = directory.join("manifest.json");
@@ -64,12 +64,12 @@ impl SceneShaders {
 
     pub fn read(&self, module: &str) -> PipelineResult<Vec<u8>> {
         if module.starts_with("materials/") {
-            let file = sashiko_renderer::shader_assets::module_path(self.format, module)?;
+            let file = sashiko_renderer_pbr::shader_assets::module_path(self.format, module)?;
             let path = self.directory.join(file);
             return Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
         }
         let relative =
-            sashiko_renderer::shader_assets::asset_path(&self.manifest, self.format, module)
+            sashiko_renderer_pbr::shader_assets::asset_path(&self.manifest, self.format, module)
                 .map_err(|e| format!("{}: {e}", self.directory.display()))?;
         let path = self.directory.join(relative);
         Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
@@ -126,7 +126,7 @@ impl RenderCamera for PerspectiveView {
 
 /// CPU-side draw registrations and device image owners for a cooked scene.
 pub struct DisplayScene {
-    lighting: Option<sashiko_renderer::pipeline::ResidentBakedLighting>,
+    lighting: Option<sashiko_renderer_pbr::pipeline::ResidentBakedLighting>,
     store: ObjectStore,
     stream: Option<streaming::Stream>,
     reflection_stream: Option<reflections::ReflectionStream>,
@@ -138,7 +138,7 @@ pub struct DisplayScene {
     selected: Vec<RenderObject>,
     material_mode: MaterialLodMode,
     material_stats: MaterialLodStats,
-    lod_pairs: Vec<(sashiko_renderer::mesh::MeshHandle, MaterialHandle)>,
+    lod_pairs: Vec<(sashiko_renderer_pbr::mesh::MeshHandle, MaterialHandle)>,
     images: HashMap<BlobRef, ManagedImage>,
     environment_maps: Option<EnvironmentMaps>,
     environment_images: Vec<ManagedImage>,
@@ -169,8 +169,8 @@ struct SurfaceLod {
 
 struct PlacementLod {
     object: usize,
-    full: sashiko_renderer::mesh::MeshHandle,
-    coarse: sashiko_renderer::mesh::MeshHandle,
+    full: sashiko_renderer_pbr::mesh::MeshHandle,
+    coarse: sashiko_renderer_pbr::mesh::MeshHandle,
     center: Vec3,
     diameter: f32,
     min_pixels: f32,
@@ -245,7 +245,7 @@ impl DisplayScene {
             }
             let size = projected_size(
                 lod.bounds,
-                sashiko_renderer::pbr::Transform::IDENTITY,
+                sashiko_renderer_pbr::pbr::Transform::IDENTITY,
                 camera,
             );
             let (draw, other) = lod
@@ -310,7 +310,8 @@ impl DisplayScene {
         for lod in &self.surfaces {
             let mut extra = self.objects[lod.object];
             extra.material = lod.distant;
-            extra.surface.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
+            extra.surface.indirect_shadow_source =
+                sashiko_renderer_pbr::scene::IndirectShadowSource::Disabled;
             assets.add_object(extra);
         }
         for &(mesh, material) in &self.lod_pairs {

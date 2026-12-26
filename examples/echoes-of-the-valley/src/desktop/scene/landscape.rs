@@ -30,7 +30,7 @@ pub(super) fn instances(peak: world::Population) -> Result<usize> {
 pub(super) struct BoulderMaterial {
     pub distant: Option<MaterialHandle>,
     pub bounds: Bounds,
-    pub mode: sashiko_renderer::model::MaterialLodMode,
+    pub mode: sashiko_renderer_pbr::model::MaterialLodMode,
 }
 
 /// Both meshes share the graph, including its cooked texture remap.

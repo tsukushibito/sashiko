@@ -1,5 +1,5 @@
 use super::{Player, Result, Scene};
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     Frame,
     canvas::{Layer, Paint},
     core::graph::{ImageDesc, ImageView, ImportImage, RasterRect},

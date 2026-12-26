@@ -4,7 +4,7 @@ use crate::{
     math::Vec3,
     vfx::{Emitter, Sprite, VfxAsset, VfxCapacity, VfxDefinition, VfxLayer, VfxLibrary, VfxWorld},
 };
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     vfx::rain::{RainRenderer, RainSpray, RainVolume},
 };

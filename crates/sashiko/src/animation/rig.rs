@@ -6,7 +6,7 @@ pub use palette_batch::{PaletteBatch, PaletteRequest};
 use sashiko_animation::{
     Clip as PoseClip, LocalPose, Playback, PoseBatch, PoseWorkspace, Skeleton,
 };
-use sashiko_renderer::PipelineResult;
+use sashiko_renderer_pbr::PipelineResult;
 use std::{num::NonZeroU32, sync::Arc};
 
 pub(super) struct Rig {
@@ -152,7 +152,7 @@ fn write_palette(
     workspace: &PoseWorkspace,
     inverse: &[Mat4],
     palette: &mut [Transform],
-) -> Result<(), sashiko_renderer::core::graph::GraphError> {
+) -> Result<(), sashiko_renderer_pbr::core::graph::GraphError> {
     for (i, (dest, &inverse_bind)) in palette.iter_mut().zip(inverse).enumerate() {
         let model = Mat4::from_cols_array_2d(&workspace.joint(i).expect("full skeleton workspace"));
         let cols = (model * inverse_bind).to_cols_array_2d();

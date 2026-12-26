@@ -54,7 +54,7 @@ cargo xtask shaders materials
 ```powershell
 cargo xtask shaders verify
 cargo xtask shaders abi
-cargo test --locked -p sashiko-renderer -p sashiko-asset-cook --features sashiko-renderer/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
+cargo test --locked -p sashiko-renderer-pbr -p sashiko-asset-cook --features sashiko-renderer-pbr/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
 ```
 
 ## SPIR-Vの検証
@@ -102,7 +102,7 @@ WebGPU 用のコピーだけで深度画像型、有限値判定、書き込み�
 
 WGSL を再解析して SPIR-V に戻し、元のステージ、バインディング座標、ワークグループ寸法と照合する。
 共通ステージは[クック先](../../tools/sashiko-asset-cook/shaders/sample-layout.json)の `webgpu/` に置く。
-`--validate-packaged` では変換入力と出力の[承認ハッシュ](../../crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json)も検証する。
+`--validate-packaged` では変換入力と出力の[承認ハッシュ](../../crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json)も検証する。
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
 深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
 
@@ -114,7 +114,7 @@ WGSL を再解析して SPIR-V に戻し、元のステージ、バインディ�
 次の例で `$out` には当該作業の出力ディレクトリを指定する。複数の材質は `--material` を繰り返す。
 
 ```powershell
-$dir = "crates/sashiko-renderer/tests/material_graph"
+$dir = "crates/sashiko-renderer-pbr/tests/material_graph"
 $inputs = @("--profile", "$dir/profile.json", "--material", "$dir/paint.material.json",
             "--material", "$dir/plain.material.json")
 cargo build --locked -p sashiko-asset-cook
@@ -131,7 +131,7 @@ foreach ($api in "vulkan", "d3d12", "webgpu") {
 レビュー対象は生成器、パスの HLSL、入力グラフ、リフレクション結果、
 出力した `materials-<api>.review` のプログラム名と SHA-256。配布先でレビュー結果を更新しない。
 審査後にアプリ側に保存したリストだけを `include_str!` で取り込み、`ReviewedMaterials::new` の
-安全契約を満たす。[実行例](../../crates/sashiko-renderer/tests/material_graph.rs)はチェックイン済みの一覧と
+安全契約を満たす。[実行例](../../crates/sashiko-renderer-pbr/tests/material_graph.rs)はチェックイン済みの一覧と
 実行時に読む全モジュールの照合を初期化時に行う。
 
 <a id="material-cook"></a>
@@ -167,7 +167,7 @@ WebGPU の画像数が上限を超える場合は[内訳](../design/materials.md
 
 ```powershell
 $env:SASHIKO_MATERIAL_FIXTURE = $out
-cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph _still -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer-pbr --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph _still -- --ignored --test-threads=1
 cargo xtask verify webgpu --channel chrome --development-validation --material-fixture $out
 ```
 
@@ -199,10 +199,10 @@ python -B xtask/shaders/build_material_programs.py --manifest verification/scene
 テンプレートや材質の変更時は該当する組をビルドし直す。実行時のresolverはその組のバイナリと、レビュー済みの
 頂点・定数・リソースのABIおよびアクセス契約を[既存の取込境界](rendering.md#runtime-shader-import)で照合してProgramを返す。
 
-標準シェーダの HLSL は `crates/sashiko-renderer/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
-[クック定義](../../tools/sashiko-asset-cook/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../crates/sashiko-renderer/src/shader_assets/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
+標準シェーダの HLSL は `crates/sashiko-renderer-pbr/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
+[クック定義](../../tools/sashiko-asset-cook/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../crates/sashiko-renderer-pbr/src/shader_assets/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
 
-描画品質を収録する `qa_` バリアントは、同じ HLSL を `SASHIKO_QUALITY=1` でコンパイルする。Vulkan と D3D12 のモジュールを `crates/sashiko-renderer/quality-shaders/` に置き、[ビルド時](../../crates/sashiko-renderer/build.rs)に `quality-capture` 付きのレンダラーに組み込む。ゲームは通常の素材とシェーダーを読み込む。追加する画像と画素の意味は [描画品質の観測](../design/live-inspector.md#visual-qa)を参照。
+描画品質を収録する `qa_` バリアントは、同じ HLSL を `SASHIKO_QUALITY=1` でコンパイルする。Vulkan と D3D12 のモジュールを `crates/sashiko-renderer-pbr/quality-shaders/` に置き、[ビルド時](../../crates/sashiko-renderer-pbr/build.rs)に `quality-capture` 付きのレンダラーに組み込む。ゲームは通常の素材とシェーダーを読み込む。追加する画像と画素の意味は [描画品質の観測](../design/live-inspector.md#visual-qa)を参照。
 
 標準シェーダーの実装や生成方法を変更し、承認内容を更新するときだけ、次の順で再生成する。ソース、ツールチェーン、ABI と出力差分を確認し、照合データの変更をレビューする。
 
@@ -211,7 +211,7 @@ cargo xtask shaders standard
 cargo xtask shaders webgpu
 ```
 
-ネイティブ専用の変更も WebGPU の入力ハッシュに含まれる。Rust 用の照合コードは [build.rs](../../crates/sashiko-renderer/build.rs) が二つの承認データから Cargo の `OUT_DIR` に生成する。エンジンが直接組み込むシェーダーと承認データは Git で管理する。固定 SDK の出力は次のコマンドで照合する。
+ネイティブ専用の変更も WebGPU の入力ハッシュに含まれる。Rust 用の照合コードは [build.rs](../../crates/sashiko-renderer-pbr/build.rs) が二つの承認データから Cargo の `OUT_DIR` に生成する。エンジンが直接組み込むシェーダーと承認データは Git で管理する。固定 SDK の出力は次のコマンドで照合する。
 
 ```powershell
 cargo xtask shaders standard --sdk C:/VulkanSDK/1.4.341.1 --verify

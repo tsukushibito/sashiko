@@ -29,7 +29,7 @@ pub(super) fn capture(
     output: &Path,
     technique: Technique,
     rest: &[OsString],
-) -> sashiko_renderer::PipelineResult<()> {
+) -> sashiko_renderer_pbr::PipelineResult<()> {
     let (rest, cycle) = match rest {
         [args @ .., flag] if flag == "--lod-cycle" => (args, true),
         _ => (rest, false),
@@ -109,7 +109,7 @@ pub(super) fn capture(
             let metrics = renderer
                 .last_capture_metrics()
                 .ok_or("capture metrics missing")?;
-            let sashiko_renderer::core::profiling::GpuTiming::Available { elapsed, .. } =
+            let sashiko_renderer_pbr::core::profiling::GpuTiming::Available { elapsed, .. } =
                 metrics.gpu
             else {
                 return Err("GPU timestamp unavailable".into());

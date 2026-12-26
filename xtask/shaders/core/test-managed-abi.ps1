@@ -247,7 +247,7 @@ Expect-Rejected 'DXIL readonly storage image treated as SRV' {
     param($s, $d) [regex]::Replace($d, '(?m)(^;[^\r\n]+\s+)UAV(\s+f32\s+2d\s+\S+\s+u0\s+1\s*$)', '${1}texture${2}')
 }
 Expect-Rejected 'DXIL HDR storage input buffer register' { param($s, $d) $d.Replace('t1', 't0') }
-$outputAssets = Join-Path $PSScriptRoot '../../../crates/sashiko-renderer/tests/fixtures/reflection/output'
+$outputAssets = Join-Path $PSScriptRoot '../../../crates/sashiko-renderer-pbr/tests/fixtures/reflection/output'
 $verify = { param($s, $d) Assert-SdrOutputAbi $s $d -Exposure }
 $json = Get-Content -LiteralPath (Join-Path $outputAssets 'tone_neutral.frag.spirv-reflection.json') -Raw
 $reflection = Get-Content -LiteralPath (Join-Path $outputAssets 'tone_neutral.frag.reflection.txt') -Raw

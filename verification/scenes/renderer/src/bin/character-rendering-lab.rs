@@ -8,18 +8,18 @@ mod capture;
 #[path = "character-rendering-lab/options.rs"]
 mod options;
 mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
+    use sashiko_renderer_pbr::core as sashiko_renderer_core;
     include!("../../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 
-#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use assets::Studio;
 use options::{Mode, Options};
 use sashiko::math::Vec3;
 use sashiko_asset::{AssetPackage, scene::PerspectiveView};
 use sashiko_asset_renderer::scene::RenderCamera;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult,
     core::{
         graph::{ImageDesc, PassHandle},
@@ -138,7 +138,7 @@ fn build(
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../crates/sashiko-renderer/standard-shaders")
+                .join("../../../crates/sashiko-renderer-pbr/standard-shaders")
         });
     let programs = GeometryPrograms::import(
         options.technique,

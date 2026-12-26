@@ -183,7 +183,7 @@ pub(super) fn run(
         view.camera([1, 1], [0.02, 1500.])?;
     }
     let light = &recipe.settings;
-    sashiko_renderer::pbr::Sun::from_lux(light.sun_direction, light.sun_color, light.sun_lux)?;
+    sashiko_renderer_pbr::pbr::Sun::from_lux(light.sun_direction, light.sun_color, light.sun_lux)?;
     if light.shadow_resolution < 8
         || light.shadow_distance <= 0.
         || light.sky_color.iter().any(|v| *v < 0.)

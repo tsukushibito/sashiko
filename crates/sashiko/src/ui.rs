@@ -2,8 +2,8 @@
 //! Reserve enough layers before drawing. With `live-inspector`, `debug` appends diagnostic
 //! shapes to the same list. For retained controls, shaped text and logical coordinates, use
 //! `sashiko-ui` and `sashiko-ui-renderer` in the application.
-use sashiko_renderer::canvas::{Layer, Paint};
-pub use sashiko_renderer::core::graph::RasterRect as Rect;
+use sashiko_renderer_pbr::canvas::{Layer, Paint};
+pub use sashiko_renderer_pbr::core::graph::RasterRect as Rect;
 use serde::{Deserialize, Serialize};
 
 pub type Color = [f32; 4];

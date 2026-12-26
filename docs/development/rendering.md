@@ -1,5 +1,8 @@
 # 描画パイプラインと材質の組み込み
 
+カメラやメッシュだけを共有する独自描画には `sashiko-renderer` を使う。標準描画は `sashiko-renderer-pbr` を使う。
+[クレートの選択と移行手順](../design/renderer-pipelines.md)に、両者を一つの Graph に記録する方法を示す。
+
 <a id="shader-profiles"></a>
 
 ## アプリが使う標準シェーダーを生成・配布する
@@ -130,7 +133,7 @@ Computeでは`ManagedProgram::from_trusted_owned_descriptor`へ、該当バイ�
 パイプライン側はバックエンド別のCargo featureや条件コンパイルを用意せずに、同じ `ViewPipeline` を実装できる。
 
 描画・dispatchの予約には以下の `Preparation` を使う。直接 `WorkingSet` を組む場合はRasterを `WorkingSet::raster`、
-Computeを `WorkingSet::compute` に渡す。標準の表示プリセットは `sashiko_renderer::passes::output` が提供する。
+Computeを `WorkingSet::compute` に渡す。標準の表示プリセットは `sashiko_renderer_pbr::passes::output` が提供する。
 アプリが選択した出力用バイナリを `OutputPrograms::import` で取り込み、単独で使う場合はその `tone_pipeline()` と `sdr_pipeline()` を予約する。フレーム API には `SceneAssets::with_output_programs` で渡す。
 起動時の `Runtime::new` または変更時の `Runtime::prepare_working_set` がGPUパイプラインを準備する。
 Graphでは同じProgramで `draw_fullscreen`、`draw`、`dispatch` する。差し替えた版を使うGraphは再構築する。
@@ -142,7 +145,7 @@ Graphでは同じProgramで `draw_fullscreen`、`draw`、`dispatch` する。差
 
 ## Rustで描画パイプラインを組み立てる
 
-`sashiko-renderer`の標準レシピは、フレームの`Graph`にパスを追加し、後段へ渡す画像ハンドルを返す。
+`sashiko-renderer-pbr`の標準レシピは、フレームの`Graph`にパスを追加し、後段へ渡す画像ハンドルを返す。
 利用側は標準パスと独自のRaster、Compute、copyを同じGraphに登録する。
 独自のShader Programは[外部取込](#runtime-shader-import)の契約に従って用意し、標準部品と同じように準備する。
 
@@ -190,14 +193,14 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 
 ### エンジンのシーンとカメラから描画する
 
-シーンに `sashiko_renderer::material::Materials` を持たせる。
+シーンに `sashiko_renderer_pbr::material::Materials` を持たせる。
 下の例は色をインスタンスごとに変えられる塗装を作る。あらかじめ同じ構造のグラフを
 [クック](shaders.md#合成材質をコンパイルする)し、`SceneAssets::with_pbr_shaders` で登録する。
 画像やパラメーターを持たない単色の面なら `graph::Material::dielectric().base_color([0.8, 0.04, 0.02])` でよい。
 同じハンドルを複数の描画に渡すと、そのハンドルへの更新が次に構築する Graph から全描画に反映される。
 
 ```rust
-use sashiko_renderer::material::{Materials, UnlitParams, graph};
+use sashiko_renderer_pbr::material::{Materials, UnlitParams, graph};
 use graph::{Color, Scope};
 
 let mut materials = Materials::default();
@@ -214,7 +217,7 @@ materials.set_parameter(blue_paint, Scope::Instance, "tint", &[0.03, 0.1, 0.8])?
 アプリケーションがシーン、階層、アニメーションを所有する。描画時には、メッシュと材質のハンドルと
 ワールド変換を持つ `RenderObject` のスライスを渡す。同じスライスを複数のカメラから描画できる。
 
-標準カメラを画面外で使う場合は `sashiko_renderer::Renderer::headless` で準備する。シーンと HUD は同じ Frame に記録する。
+標準カメラを画面外で使う場合は `sashiko_renderer_pbr::Renderer::headless` で準備する。シーンと HUD は同じ Frame に記録する。
 画面上の矩形とクリップは出力画素単位、画像と塗りの色は表示リニアの乗算済みアルファで渡す。
 
 ```rust,ignore
@@ -240,7 +243,7 @@ Windows では `WindowRenderer::draw` のクロージャに同じ Frame を受�
 ウィンドウの GPU 時間を調べるには準備後に `set_profiling(true)` を呼び、各 `draw` の試行と最後の `wait_idle` の後で `take_graph_profile` と `take_presentation_profile` を回収する。Graph と提示用コマンドの GPU 区間を分けて扱い、通常版の提示間隔は計測を無効にした別走で採る。
 
 空からモデルを追加するときは、ロードの境界で `renderer.prepare_scene(SceneAssets::new(&mut meshes, &mut materials, scene.objects()))?` を呼ぶ。
-標準 `Renderer` はこの一覧から独立に動かせる個体数と必要なシェーダーを求め、同じデバイス上で必要な分を準備する。読取中の画像が変更を妨げる場合は、`error.capacity().map(|c| c.recovery())` が `Some(sashiko_renderer::CapacityRecovery::ReleaseOwners)` なら、その結果を回収して再試行する。ホストが固定した GPU 予算を使う場合は `SceneRenderer::replace_working_set` で上限超過を受け取れる。
+標準 `Renderer` はこの一覧から独立に動かせる個体数と必要なシェーダーを求め、同じデバイス上で必要な分を準備する。読取中の画像が変更を妨げる場合は、`error.capacity().map(|c| c.recovery())` が `Some(sashiko_renderer_pbr::CapacityRecovery::ReleaseOwners)` なら、その結果を回収して再試行する。ホストが固定した GPU 予算を使う場合は `SceneRenderer::replace_working_set` で上限超過を受け取れる。
 転送が完了したら同じビューで描画できる。準備した個体を動かすフレームは描画入力の変換だけを更新する。
 画面内の端末のように自作のパスを組み込む場合は、`headless_with` または `WindowRenderer::new_with` でパスの資源を予約し、`frame.graph()` に記録する。
 そこで描いた画像ビューはそのフレーム内の Canvas に渡せる。
@@ -266,7 +269,7 @@ let receipt = runtime.submit(&graph.compile()?)?;
 histories.publish(&receipt)?;
 ```
 
-ホストは自分の受理票で表示・読み戻しを続ける。提出を取り消す場合は Graph と `histories` を破棄する。投入が受理された後でビュー履歴の確定が中断した場合は、その受理票で `histories.publish` を再試行できる。トークンを手放した後は `drawing.finish_host_submission(&receipt)` で残りを確定する。[ホスト提出と履歴の回復試験](../../crates/sashiko-renderer/tests/view_pipelines/publication.rs)
+ホストは自分の受理票で表示・読み戻しを続ける。提出を取り消す場合は Graph と `histories` を破棄する。投入が受理された後でビュー履歴の確定が中断した場合は、その受理票で `histories.publish` を再試行できる。トークンを手放した後は `drawing.finish_host_submission(&receipt)` で残りを確定する。[ホスト提出と履歴の回復試験](../../crates/sashiko-renderer-pbr/tests/view_pipelines/publication.rs)
 
 <a id="character-materials"></a>
 
@@ -275,7 +278,7 @@ histories.publish(&receipt)?;
 頭部と左右の眼球をそれぞれインデックス付きの PBR メッシュとして登録する。`Materials` には `create_skin` と `create_eye` で材質を作成する。例えば、肌と左目の材質を作り、姿勢や瞳孔だけを描画ごとに変える場合は次のように書く。
 
 ```rust,ignore
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     material::{CharacterControls, EyeParams, SkinParams},
     scene::RenderObject,
 };
@@ -345,7 +348,7 @@ left.character = CharacterControls::default().with_eye(0.5, local_eye_rotation_x
 | `graph::Material::emission_nits` | 線形 RGB の輝度（cd/m²）。画像を使う場合は白に相当する値を乗数として指定する |
 
 ```rust
-use sashiko_renderer::pbr::{LocalLight, PointLight, Sun};
+use sashiko_renderer_pbr::pbr::{LocalLight, PointLight, Sun};
 
 let sun = Sun::from_lux([0., 1., 0.], [1.; 3], 20_000.)?;
 let bulb = PointLight::from_lumens([0., 2., 0.], 12., [1., 0.8, 0.6], 800.)?;
@@ -364,7 +367,7 @@ let lighting = sashiko_lighting::Lighting::environment_map(sky_map, nits_per_uni
 次は Sponza の中庭で使った下向きの面光源。長さの単位はメートルで、半辺の外積が発光面の表を向く。
 
 ```rust
-use sashiko_renderer::pbr::{LocalLight, RectLight};
+use sashiko_renderer_pbr::pbr::{LocalLight, RectLight};
 
 let panel = |x| RectLight::from_lumens(
     [x, 10.431109, -0.559192], [2.5, 0.0, 0.0], [0.0, 0.0, 0.5],
@@ -395,7 +398,7 @@ bake_scene.set_rect_lights(panels.to_vec());
 
 ```rust
 use sashiko_renderer_core::capacity::Preparation;
-use sashiko_renderer::techniques::{GeometryPipeline, GeometryPrograms};
+use sashiko_renderer_pbr::techniques::{GeometryPipeline, GeometryPrograms};
 
 let mut preparation = Preparation::new(scene_limits.frames_in_flight);
 let defaults = config.defaults().prepare(&mut preparation)?;
@@ -445,12 +448,12 @@ Graphへのレシピ追加が途中で失敗した場合は、そのフレーム
 #### 標準 Renderer で体積霧を使う
 
 Vulkan と D3D12 の Forward+ と Visibility Buffer に共通の機能。透視投影・単一サンプルのビューを使う。
-初期化時に [FroxelPrograms](../../crates/sashiko-renderer/src/passes/froxel/programs.rs) を取り込む。
+初期化時に [FroxelPrograms](../../crates/sashiko-renderer-pbr/src/passes/froxel/programs.rs) を取り込む。
 `read` は実行 API の標準シェーダーをモジュール名から読む関数で、`assets` は通常の `SceneAssets`。
 次の例では局所霧を最大 8 個、VSM を使うときの追加ページを最大 120 枚にする。
 
 ```rust
-use sashiko_renderer::passes::{
+use sashiko_renderer_pbr::passes::{
     froxel::{FogVolume, FroxelPrograms, FroxelSettings, VolumeShape},
     temporal::Atmosphere,
 };
@@ -486,7 +489,7 @@ frame.draw_scene(scene, exposure)?;
 点・スポット光と間接光はシーンの照明を共有する。`SceneInput::with_ddgi` を使うと、霧の間接光にも同じフレームの[公開画像](../design/open-world-action.md#froxel-ddgi)を使う。発光する霧は `mist.with_emission(rgb)?` で指定する。
 カメラの連続移動は `set_camera`、別の視点への切り替えは `cut_camera` を使う。
 `with_history(false)` は再投影を切って格子内の標本位置を固定する。TAA の設定は独立。
-[実行できるフレーム API の例](../../crates/sashiko-renderer/tests/froxel.rs)、
+[実行できるフレーム API の例](../../crates/sashiko-renderer-pbr/tests/froxel.rs)、
 [散乱・合成の範囲と制限](../design/open-world-action.md#froxel)、
 [谷の起動設定と品質](../../examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)を参照。
 
@@ -512,7 +515,7 @@ Runtimeが投入を受理した時点で履歴が反映される。アプリが�
 先行フレームのGPU完了はRuntimeが管理する。影の解像度変更や終了時には`clear`で画像の登録を解除する。
 キャッシュで保持する4枚の登録をRuntimeの容量に含める。
 
-準備、入力アップロード、Bloom、シャドウ再利用は[`pbr_forward`のソース](../../crates/sashiko-renderer/examples/pbr_forward.rs)で確認できる。
+準備、入力アップロード、Bloom、シャドウ再利用は[`pbr_forward`のソース](../../crates/sashiko-renderer-pbr/examples/pbr_forward.rs)で確認できる。
 実行方法は[小さなPBRシーン](renderer-examples.md#pbr-forward-example)を参照する。
 
 #### 照明方式と描画リストを選ぶ

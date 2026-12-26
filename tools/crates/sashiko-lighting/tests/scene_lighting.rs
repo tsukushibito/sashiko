@@ -1,9 +1,9 @@
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
-use sashiko_renderer::scene::ObjectLighting;
 use sashiko_lighting::{BakeBackend, BakeScene, Lighting, ProbeSettings, ReflectionProbeDesc};
-#[path = "../../../../crates/sashiko-renderer/examples/support/output_assets.rs"]
+use sashiko_renderer_pbr::scene::ObjectLighting;
+#[path = "../../../../crates/sashiko-renderer-pbr/examples/support/output_assets.rs"]
 mod output_assets;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     PipelineResult, Renderer,
     core::runtime::RuntimeConfig,
     material::{Materials, graph},
@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 mod validation {
-    use sashiko_renderer::core as sashiko_renderer_core;
+    use sashiko_renderer_pbr::core as sashiko_renderer_core;
     include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 
@@ -75,11 +75,11 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
     )?;
     let mut file = Vec::new();
     diffuse.write(&mut file)?;
-    let diffuse = sashiko_renderer::pbr::BakedLighting::from_bytes(&file)?;
+    let diffuse = sashiko_renderer_pbr::pbr::BakedLighting::from_bytes(&file)?;
     assert_eq!(diffuse.scenario_count(), 1);
     file.clear();
     reflections.write(&mut file)?;
-    let reflections = sashiko_renderer::pbr::ReflectionProbes::from_bytes(&file)?;
+    let reflections = sashiko_renderer_pbr::pbr::ReflectionProbes::from_bytes(&file)?;
     assert_eq!(reflections.extent(), [128, 132]);
     assert_eq!(reflections.scenario_count(), 1);
     let view = CameraView {
@@ -100,7 +100,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
     let vertices = [[-0.8, -0.8, 0.5], [0.8, -0.8, 0.5], [0., 0.8, 0.5]].map(|p| {
         PbrVertex::new(p, [2. / 7., 3. / 7., -6. / 7.], [1., 0., 0., 1.], [0.; 2]).unwrap()
     });
-    use sashiko_renderer::pbr::{ShadowCapsule, ShadowProxy};
+    use sashiko_renderer_pbr::pbr::{ShadowCapsule, ShadowProxy};
     let caster = ShadowCapsule::new([0.04, 0.04, 0.32], [0.04, 0.04, 0.32], 0.18)?;
     let far = ShadowCapsule::new([4.; 3], [4.; 3], 0.18)?;
     let proxies = (0..256)
@@ -129,7 +129,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
             ..Default::default()
         });
     let matte = materials.create_pbr(matte, &[])?;
-    let translated = sashiko_renderer::pbr::Transform::new([
+    let translated = sashiko_renderer_pbr::pbr::Transform::new([
         [1., 0., 0., 0.03],
         [0., 1., 0., 0.],
         [0., 0., 1., 0.],
@@ -149,7 +149,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
             .with_pbr_shaders(output_assets::pbr(backend)?)
             .with_output_programs(output_assets::load(
                 backend,
-                sashiko_renderer::passes::output::SdrOutput::capture(false),
+                sashiko_renderer_pbr::passes::output::SdrOutput::capture(false),
             )?),
     )?;
     for (include_diffuse, include_reflections) in [(false, true), (true, false), (true, true)] {
@@ -181,15 +181,15 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
         194, 123, 0, 0, 8, 0, 0, 0, 128, 0, 188, 109, 219, 182, 109, 219,
     ];
     let blocks = red_block.repeat(128 * 132 / 16);
-    let asset = sashiko_renderer::pbr::ReflectionProbes::new(
+    let asset = sashiko_renderer_pbr::pbr::ReflectionProbes::new(
         reflections.probes().to_vec(),
         1,
-        sashiko_renderer::core::ImageFormat::Bc6hRgbUfloat,
+        sashiko_renderer_pbr::core::ImageFormat::Bc6hRgbUfloat,
         blocks,
     )?;
     let mut file = Vec::new();
     asset.write(&mut file)?;
-    let asset = sashiko_renderer::pbr::ReflectionProbes::from_bytes(&file)?;
+    let asset = sashiko_renderer_pbr::pbr::ReflectionProbes::from_bytes(&file)?;
     let mut reference_pixel: Option<[u8; 3]> = None;
     for probe in [&reflections, &asset] {
         let lighting = renderer.load_probe_lighting(ProbeLighting {
@@ -226,7 +226,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
         }
         texels.resize(8 * 7 * 4, 0.);
         let bytes: Vec<_> = texels.into_iter().flat_map(f32::to_le_bytes).collect();
-        let record = sashiko_renderer::pbr::SurfacePageRecord::from_texels(
+        let record = sashiko_renderer_pbr::pbr::SurfacePageRecord::from_texels(
             3,
             [8, 7],
             vec![placement],
@@ -252,12 +252,12 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
     drop(reference);
     let mut probes = Vec::new();
     quadratic_volume(probe_keys)?.write(&mut probes)?;
-    let index = sashiko_renderer::pbr::SurfaceLightmapIndex::new(
+    let index = sashiko_renderer_pbr::pbr::SurfaceLightmapIndex::new(
         3,
         records,
         Sha256::digest(&probes).into(),
     )?;
-    let index = sashiko_renderer::pbr::SurfaceLightmapIndex::from_bytes(&index.to_bytes())?;
+    let index = sashiko_renderer_pbr::pbr::SurfaceLightmapIndex::from_bytes(&index.to_bytes())?;
     let sequence = index.load([0, 1], Some(&probes), |hash| Ok(pages[hash].clone()))?;
     let resident = renderer.load_surface_lighting(&sequence, None)?;
     for (object, channels) in [(1, [2, 0, 1]), (2, [0, 1, 2]), (3, [1, 2, 0])] {
@@ -291,7 +291,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
     // the model-space variant. Duplicate capsules must not attenuate twice.
     let mut uniform = Vec::new();
     BakedLighting::uniform([[1.; 3]; 3])?.write(&mut uniform)?;
-    let ambient = sashiko_renderer::pbr::SurfaceLightmapIndex::new(
+    let ambient = sashiko_renderer_pbr::pbr::SurfaceLightmapIndex::new(
         3,
         index.pages().to_vec(),
         Sha256::digest(&uniform).into(),
@@ -302,10 +302,10 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
         let mut camera = view.camera;
         let scene = SceneInput::new(&meshes, &materials, std::slice::from_ref(object))
             .with_baked_lighting(&ambient, 0.);
-        camera.indirect_shadows = sashiko_renderer::pbr::IndirectShadowMode::Off;
+        camera.indirect_shadows = sashiko_renderer_pbr::pbr::IndirectShadowMode::Off;
         renderer.set_camera(camera);
         let base = center_pixel(&mut renderer, scene)?;
-        camera.indirect_shadows = sashiko_renderer::pbr::IndirectShadowMode::Full;
+        camera.indirect_shadows = sashiko_renderer_pbr::pbr::IndirectShadowMode::Full;
         renderer.set_camera(camera);
         let covered = center_pixel(&mut renderer, scene)?;
         assert!(
@@ -313,14 +313,14 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
                 && covered.iter().zip(base).all(|(a, b)| *a <= b),
             "{covered:?} vs {base:?}"
         );
-        camera.indirect_shadows = sashiko_renderer::pbr::IndirectShadowMode::Half;
+        camera.indirect_shadows = sashiko_renderer_pbr::pbr::IndirectShadowMode::Half;
         renderer.set_camera(camera);
         let half = center_pixel(&mut renderer, scene)?;
         assert!(
             half.iter().zip(covered).all(|(a, b)| a.abs_diff(b) <= 4),
             "{half:?} vs {covered:?}"
         );
-        camera.indirect_shadows = sashiko_renderer::pbr::IndirectShadowMode::Off;
+        camera.indirect_shadows = sashiko_renderer_pbr::pbr::IndirectShadowMode::Off;
         renderer.set_camera(camera);
         assert_eq!(base, center_pixel(&mut renderer, scene)?);
     }

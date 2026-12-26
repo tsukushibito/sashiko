@@ -1,7 +1,7 @@
 use super::*;
 use crate::environment::sky::{Atlas, PreparedSky, Sky};
 use geometry::*;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         graph::{ImageDesc, ImageRegion},
         runtime::{FrameId, ManagedImage},
@@ -757,7 +757,7 @@ pub(super) fn transfer(
         &mut WindowRenderer,
     ) -> std::result::Result<
         (FrameId, ManagedImage),
-        sashiko_renderer::AssetPrepareError,
+        sashiko_renderer_pbr::AssetPrepareError,
     >,
 ) -> Result<ManagedImage> {
     let start = Instant::now();
@@ -769,7 +769,7 @@ pub(super) fn transfer(
             Err(e)
                 if start.elapsed() < WAIT
                     && e.capacity().is_some_and(|c| {
-                        c.recovery() == sashiko_renderer::CapacityRecovery::Poll
+                        c.recovery() == sashiko_renderer_pbr::CapacityRecovery::Poll
                     }) =>
             {
                 std::thread::yield_now()
@@ -1454,8 +1454,8 @@ impl Maps {
             ((w as u16 * 100 + 127) / 255) as u8
         })
     }
-    pub fn bank(&self) -> sashiko_renderer::passes::water::WaterBank<'_> {
-        sashiko_renderer::passes::water::WaterBank {
+    pub fn bank(&self) -> sashiko_renderer_pbr::passes::water::WaterBank<'_> {
+        sashiko_renderer_pbr::passes::water::WaterBank {
             chart: self.surface.chart.snapshot(),
             relief: self.fixed[4].snapshot(),
             uv_scale: [1.25, -1.25],

@@ -1,5 +1,5 @@
 use crate::{BakeScene, Vec3, cross, dot, unit};
-use sashiko_renderer::pbr::{ReflectionProbeDesc, ReflectionProbes};
+use sashiko_renderer_pbr::pbr::{ReflectionProbeDesc, ReflectionProbes};
 use std::f32::consts::{PI, TAU};
 
 const W: usize = ReflectionProbes::WIDTH;
@@ -191,7 +191,7 @@ impl BakeScene {
         Ok(ReflectionProbes::new(
             probes.to_vec(),
             N,
-            sashiko_renderer::core::ImageFormat::Rgba32Float,
+            sashiko_renderer_pbr::core::ImageFormat::Rgba32Float,
             bytes,
         )?)
     }

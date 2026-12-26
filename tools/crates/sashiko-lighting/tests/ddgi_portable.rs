@@ -4,7 +4,7 @@
     all(feature = "webgpu", target_arch = "wasm32", target_os = "unknown")
 ))]
 use sashiko_lighting::sdf::cook_ddgi_sdf;
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         capacity::ResourceClass,
         graph::{
@@ -32,7 +32,7 @@ struct Fixture {
     materials: Vec<u8>,
     triangles: Vec<Triangle>,
     camera: [f32; 3],
-    sun: Option<sashiko_renderer::pbr::Sun>,
+    sun: Option<sashiko_renderer_pbr::pbr::Sun>,
     capacity: usize,
 }
 impl Fixture {
@@ -60,7 +60,7 @@ impl Fixture {
         })
     }
     fn sponza(bytes: Vec<u8>, materials: Vec<u8>) -> Result<Self> {
-        let field = sashiko_renderer::ddgi_sdf::SdfGrid::decode(bytes)?;
+        let field = sashiko_renderer_pbr::ddgi_sdf::SdfGrid::decode(bytes)?;
         let triangles: Vec<_> = field.triangles().collect();
         let world = SdfWorld::new(&[&field], &materials)?;
         let grid = DdgiVolume::new([-6., -4., -5.], [6., 4., 5.], [13, 9, 11])?
@@ -76,7 +76,7 @@ impl Fixture {
             materials,
             triangles,
             camera: [-8.5, 2.1, -4.],
-            sun: Some(sashiko_renderer::pbr::Sun::from_lux(
+            sun: Some(sashiko_renderer_pbr::pbr::Sun::from_lux(
                 [0.2, 1., 0.3],
                 [1.; 3],
                 10.,
@@ -306,7 +306,7 @@ fn report_timing(label: &str, samples: &[[f64; 2]; PAIRS]) {
 #[cfg(windows)]
 mod native {
     use super::*;
-    use sashiko_renderer::core::{
+    use sashiko_renderer_pbr::core::{
         d3d12::*,
         vulkan::{FrameCapacity, ValidationMode, VulkanRuntime},
     };
@@ -326,7 +326,7 @@ mod native {
     fn benchmark(
         vk: [&Run; 2],
         dx: [&Run; 2],
-        mut submit: impl FnMut(bool, &Run) -> Result<sashiko_renderer::core::GpuTiming>,
+        mut submit: impl FnMut(bool, &Run) -> Result<sashiko_renderer_pbr::core::GpuTiming>,
     ) -> Result<()> {
         let mut gpu = [[[0.; 2]; PAIRS]; 2];
         let mut wall = gpu;
@@ -342,7 +342,7 @@ mod native {
                     let start = std::time::Instant::now();
                     let timing = submit(api == 0, run)?;
                     wall[api][i][index] = start.elapsed().as_secs_f64() * 1000.;
-                    let sashiko_renderer::core::GpuTiming::Available { elapsed, .. } = timing
+                    let sashiko_renderer_pbr::core::GpuTiming::Available { elapsed, .. } = timing
                     else {
                         return Err("native GPU timestamp unavailable".into());
                     };
@@ -368,7 +368,7 @@ mod native {
             Fixture::new()?
         };
         let cap = fixture.capacity as u64;
-        let config = sashiko_renderer::core::vulkan::RuntimeConfig {
+        let config = sashiko_renderer_pbr::core::vulkan::RuntimeConfig {
             execution_slots: 1,
             staging_bytes: cap,
             ..Default::default()
@@ -516,7 +516,7 @@ mod native {
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::*;
-    use sashiko_renderer::core::{
+    use sashiko_renderer_pbr::core::{
         capacity::WorkingSet,
         runtime::{Runtime, RuntimeLimits, WebGpuConfig},
         webgpu::CanvasTarget,

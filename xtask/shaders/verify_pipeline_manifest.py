@@ -7,7 +7,7 @@ from pathlib import Path
 from build_material_programs import object_pairs
 from sample_assets import FIXTURES, REFLECTION, REVIEWS, SAMPLES, owners_for
 
-STANDARD = Path("crates/sashiko-renderer/shaders")
+STANDARD = Path("crates/sashiko-renderer-pbr/shaders")
 MATERIAL_TABLES = Path("../../sashiko-material/tables")
 BAKE = Path("tools/crates/sashiko-lighting/shaders")
 TOOLS = Path("xtask/shaders")

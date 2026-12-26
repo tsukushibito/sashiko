@@ -1,6 +1,6 @@
 #![cfg(feature = "vulkan")]
 
-use sashiko_renderer::{
+use sashiko_renderer_pbr::{
     core::{
         graph::{BufferDesc, GraphCapacity, GraphPool},
         vulkan::{FrameCapacity, ValidationMode},
@@ -41,11 +41,11 @@ fn local_wake_needs_consistent_light_to_accelerate_history() -> Result<(), Box<d
 #[test]
 #[ignore = "requires Vulkan ray queries and synchronization validation"]
 fn rough_publication_initializes_inactive_tiles_and_padding() -> Result<(), Box<dyn Error>> {
-    use sashiko_renderer::core::{
+    use sashiko_renderer_pbr::core::{
         graph::{Binding, BindingResource, ImageDesc},
         vulkan::ResourceClass,
     };
-    use sashiko_renderer::ddgi::{FRAME_BYTES, PROBE_TEXELS};
+    use sashiko_renderer_pbr::ddgi::{FRAME_BYTES, PROBE_TEXELS};
 
     let triangles = [[[-4., -1., -4.], [-4., -1., 4.], [4., -1., 4.]]];
     let scene = sashiko_lighting::prepare_opaque_ray_query_scene(
@@ -155,7 +155,7 @@ fn rough_publication_initializes_inactive_tiles_and_padding() -> Result<(), Box<
 }
 
 fn replay_wake(reflections: bool) -> Result<(), Box<dyn Error>> {
-    use sashiko_renderer::{
+    use sashiko_renderer_pbr::{
         core::graph::{Binding, BindingResource},
         ddgi::{FRAME_BYTES, RAYS_PER_PROBE},
     };
@@ -561,7 +561,7 @@ fn check_cascades(
         [8.; 3],
     )?];
     // Separate channels make a missing light type visible in the published atlas.
-    use sashiko_renderer::pbr::{LocalLight, PointLight, SpotLight, Sun};
+    use sashiko_renderer_pbr::pbr::{LocalLight, PointLight, SpotLight, Sun};
     let sun = Sun::from_rgb_lux([0., 1., 0.], [8., 0., 0.])?;
     let point = PointLight::from_candela([0.; 3], 10., [0., 1., 0.], 8.)?;
     let spot = SpotLight::new(
@@ -874,7 +874,7 @@ fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
                 current: [0.; 3],
             },
             DdgiLighting {
-                sun: sashiko_renderer::pbr::Sun::OFF,
+                sun: sashiko_renderer_pbr::pbr::Sun::OFF,
                 lights: &[],
                 frame,
                 seed: 73,

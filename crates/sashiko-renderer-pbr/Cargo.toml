@@ -1,0 +1,65 @@
+[package]
+name = "sashiko-renderer-pbr"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Standard physically based scene rendering and lighting"
+
+[features]
+frame-profiling = ["scheduler-metrics", "sashiko-renderer/frame-profiling"]
+vfx = ["dep:sashiko-vfx"]
+default = []
+profile-serde = ["dep:serde"]
+shader-inventory = ["profile-serde"]
+window-capture = []
+quality-capture = ["sashiko-renderer/quality-capture", "window-capture", "presentation"]
+webgpu = ["sashiko-renderer/webgpu", "dep:web-time"]
+vulkan = ["sashiko-renderer/vulkan"]
+d3d12 = ["sashiko-renderer/d3d12"]
+development-validation = ["sashiko-renderer/development-validation"]
+vulkan-diagnostics = ["sashiko-renderer/vulkan-diagnostics"]
+d3d12-diagnostics = ["sashiko-renderer/d3d12-diagnostics"]
+presentation = ["sashiko-renderer/presentation", "dep:raw-window-handle"]
+tracy = ["sashiko-renderer/tracy", "dep:tracy-client"]
+graph-diagnostics = ["sashiko-renderer/graph-diagnostics"]
+memory-profiling = ["sashiko-renderer/memory-profiling"]
+scheduler-metrics = ["sashiko-renderer/scheduler-metrics"]
+
+[dependencies]
+sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer", default-features = false }
+sashiko-environment.workspace = true
+sashiko-material.workspace = true
+sashiko-vfx = { path = "../sashiko-vfx", version = "0.1.0", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+half = "2.7.1"
+sha2 = "0.10.9"
+tracy-client = { workspace = true, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = { version = "1.1.0", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = { version = "0.6", optional = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+sashiko-verification-support = { version = "0.1.0", path = "../../verification/fixtures/verification-support" }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+
+[build-dependencies]
+serde_json = "1.0"
+
+[dev-dependencies]
+sashiko-renderer-core = { version = "0.1.0", path = "../sashiko-renderer-core", default-features = false }
+sashiko-material-cook = { version = "0.1.0", path = "../../tools/crates/sashiko-material-cook" }
+sashiko-jobs = { version = "0.1.0", path = "../sashiko-jobs" }
+serde_json = "1.0"
+
+[lints]
+workspace = true

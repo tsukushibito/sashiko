@@ -123,7 +123,7 @@ class SelectionTests(unittest.TestCase):
             ("crates/sashiko-renderer-core/src/webgpu.rs", ("rust", "webgpu")),
             ("crates/sashiko-renderer-core/src/backends/vulkan.rs", ("linux_release", "backend")),
             ("crates/sashiko-renderer-core/src/presentation/window.rs", ("backend", "check")),
-            ("crates/sashiko-renderer/shaders/material/map.hlsli", ("asset", "webgpu", "backend")),
+            ("crates/sashiko-renderer-pbr/shaders/material/map.hlsli", ("asset", "webgpu", "backend")),
             ("crates/sashiko-physics/examples/check_replay.mjs", ("rust", "webgpu", "workers")),
             ("crates/sashiko-physics/fixtures/replay.rs", ("rust", "webgpu", "workers")),
             ("crates/sashiko-animation/src/lib.rs", ("rust", "workers")),

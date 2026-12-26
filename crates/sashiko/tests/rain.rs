@@ -12,7 +12,7 @@ use sashiko::{
     },
 };
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
-use sashiko_renderer::material::Materials;
+use sashiko_renderer_pbr::material::Materials;
 
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
@@ -313,7 +313,7 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
 #[test]
 fn footfalls_follow_stride_and_world_impulses_ignore_camera_cuts() {
     use sashiko::rain::Footsteps;
-    use sashiko_renderer::passes::water::WaterImpulses;
+    use sashiko_renderer_pbr::passes::water::WaterImpulses;
     let mut steps = Footsteps::default();
     let mut field = RippleField::new(PATCH, [128; 2], 4).unwrap();
     let mut upload = WaterImpulses::default();

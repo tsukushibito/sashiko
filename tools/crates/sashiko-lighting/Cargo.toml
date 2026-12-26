@@ -7,12 +7,12 @@ publish = false
 description = "Shared offline light transport, probes, SDF and scene queries for Sashiko"
 
 [features]
-memory-profiling = ["sashiko-renderer/memory-profiling"]
+memory-profiling = ["sashiko-renderer-pbr/memory-profiling"]
 film = ["vulkan", "dep:sashiko-asset", "dep:sashiko-asset-renderer", "dep:half"]
-vulkan = ["sashiko-renderer/vulkan", "dep:ash","dep:vk-mem"]
-d3d12 = ["sashiko-renderer/d3d12"]
-webgpu = ["sashiko-renderer/webgpu"]
-development-validation = ["sashiko-renderer/development-validation"]
+vulkan = ["sashiko-renderer-pbr/vulkan", "dep:ash","dep:vk-mem"]
+d3d12 = ["sashiko-renderer-pbr/d3d12"]
+webgpu = ["sashiko-renderer-pbr/webgpu"]
+development-validation = ["sashiko-renderer-pbr/development-validation"]
 
 [dependencies]
 sashiko-material-cook = { version = "0.1.0", path = "../sashiko-material-cook" }
@@ -24,7 +24,7 @@ sashiko-material.workspace = true
 sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset", optional = true, features = ["material"] }
 ash = {workspace=true,optional=true}
 vk-mem = {workspace=true,optional=true}
-sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer" }
+sashiko-renderer-pbr = { version = "0.1.0", path = "../../../crates/sashiko-renderer-pbr" }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 wasm-bindgen = "0.2"
@@ -33,6 +33,7 @@ wasm-bindgen-test = "0.3"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 
 [dev-dependencies]
+sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer" }
 half = "2.7.1"
 sha2 = "0.10.9"
 

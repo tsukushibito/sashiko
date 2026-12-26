@@ -2,7 +2,7 @@
 //! publication are separate so even a consumer observing the intermediate
 //! revision can only address a fully uploaded page or a valid parent.
 use super::*;
-use sashiko_renderer::core::{
+use sashiko_renderer_pbr::core::{
     capacity::CapacityRecovery,
     graph::{Graph, GraphCapacityKind, ImageHandle, ImageRegion},
     runtime::{FrameCompletion, FrameSubmission},

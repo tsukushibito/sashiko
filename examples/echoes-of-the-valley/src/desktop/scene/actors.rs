@@ -105,14 +105,14 @@ impl Cast {
             let light = wrist + (socket(self.fingertip) - wrist) * (0.28 + 0.72 * flash);
             let size = Vec3::ONE * (0.036 + 0.042 * flash);
             v.push(self.cyan.object(pose(light, size, 0.)).with_motion(
-                sashiko_renderer::scene::MotionId {
+                sashiko_renderer_pbr::scene::MotionId {
                     instance: 1 << 32,
                     generation: 0,
                 },
             ));
             let mut player = self.suit.object(world);
             player.pose = Some(self.joints);
-            player.motion = Some(sashiko_renderer::scene::MotionId {
+            player.motion = Some(sashiko_renderer_pbr::scene::MotionId {
                 instance: 0,
                 generation: 0,
             });
@@ -124,13 +124,12 @@ impl Cast {
         let mut put = |group: usize, part: Piece, p: Vec3, scale: Vec3, a: f32| {
             let instance = ((group as u64) << 32) | u64::from(counts[group]);
             counts[group] += 1;
-            v.push(
-                part.object(pose(p, scale, a))
-                    .with_motion(sashiko_renderer::scene::MotionId {
-                        instance,
-                        generation: 0,
-                    }),
-            );
+            v.push(part.object(pose(p, scale, a)).with_motion(
+                sashiko_renderer_pbr::scene::MotionId {
+                    instance,
+                    generation: 0,
+                },
+            ));
         };
         let hover = (t * 2.4).sin() * 0.13;
         for (k, p) in BLOOMS.into_iter().enumerate() {

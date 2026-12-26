@@ -1,6 +1,6 @@
 //! Native Windows event host shared by standalone games and embedded previews.
 #[cfg(feature = "frame-profiling")]
-use sashiko_renderer::core::profiling::trace;
+use sashiko_renderer_pbr::core::profiling::trace;
 use std::{
     num::NonZeroU16,
     sync::Arc,

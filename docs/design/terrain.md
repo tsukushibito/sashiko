@@ -550,7 +550,7 @@ Windows の Vulkan と D3D12 では、共通の `TerrainSettings::ground_texels_
    各ページは 128² で、有効範囲は 120²、外周 4 テクセルには隣のページと同じ座標の試料を入れる。
    UV1 は地形メッシュの頂点から復元する。細分化したセルでは元の三角形を 9×9 点で評価する。
    接続部で三角形が扇状のときは格子点間の補間が元とわずかに異なる。
-2. [計算シェーダー](../../crates/sashiko-renderer/shaders/material/ground_page.comp.hlsl) が
+2. [計算シェーダー](../../crates/sashiko-renderer-pbr/shaders/material/ground_page.comp.hlsl) が
    各 mip の勾配で素材を読み、回転した模様と高さによる混合を済ませる。
    1 枚の物理スロットに線形 RGBA8 の 4 面を縦に並べ、まとめてコピーして公開する。
 
@@ -712,22 +712,22 @@ LOD 0 の毛は実際の分割線上に付け、1〜2 では枝の形を残す�
   GPU へは毎フレーム 163,920 バイトを転送する。80 バイトの原点・濡れ・反応設定に、8 m 四方の 128² と 51.2 m 四方の 64² を続ける。
   1 点につき草種ごとに水平変位、強さ、倒伏量の 4 バイトを使う。根元を固定して軸を曲げ、離れると踏圧だけに絞り 24 m までに消す。
 - [原本](../../tools/crates/sashiko-vegetation-cook/src/grass/growth.rs)の直立する葉鞘とそこから伸びる葉は、同じ節を支点にする。
-  [GPU での変形](../../crates/sashiko-renderer/shaders/visibility/meadow.comp.hlsl)では地表から節までの高さにも草丈の倍率を掛ける。
+  [GPU での変形](../../crates/sashiko-renderer-pbr/shaders/visibility/meadow.comp.hlsl)では地表から節までの高さにも草丈の倍率を掛ける。
   各軸の末尾の 1 バイトに葉鞘の断面番号 × 6 と周方向の位置（0〜5）の和を持つ。葉以外は 0。
   葉は親の直後に上から順に並べ、読み込み時に草種、本数、支点、株と反応が一致する親を復元する。
   ノシバは 5 枚、チガヤとススキは 11 枚の葉の高さに断面を置き、最上段で筒を終える。
-  [原本](../../crates/sashiko-vegetation/src/grass/blade.rs)と[GPU の断面](../../crates/sashiko-renderer/shaders/meadow_collar.hlsli)は、
+  [原本](../../crates/sashiko-vegetation/src/grass/blade.rs)と[GPU の断面](../../crates/sashiko-renderer-pbr/shaders/meadow_collar.hlsli)は、
   曲げた親の軸に沿って同じ基底を運ぶ。単株は断面の 24 辺中 8 辺、群落の LOD 0 は 6 辺中 2 辺に葉の根元を重ねる。
   表裏と UV の向きが異なるため頂点は複製し、次の列を同じ接線に沿わせる。葉の独立した揺れや雨によるたわみはその先で表現する。
   同じ茎の分類でも原本で両端が等高のものはノシバの地面を這う茎で、両端の節をそれぞれの地形の高さに合わせる。
-- 雨量、湿度、日射と風から群落・草種別に濡れを積分する。[葉面](../../crates/sashiko-renderer/shaders/forward/meadow_water.hlsli)では葉脈の法線を保ち、濡れに応じて基調色、粗さ、透過を変える。
+- 雨量、湿度、日射と風から群落・草種別に濡れを積分する。[葉面](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_water.hlsli)では葉脈の法線を保ち、濡れに応じて基調色、粗さ、透過を変える。
   視点の 3 m 以内では[葉の上面と先端の近似](../../crates/sashiko/src/landscape/render/meadow/canopy.rs)を 1 m あたり 32 点で参照する。
   静止時の曲線を使うため風で揺れた葉の位置とはずれることがある。葉への最初の着弾を地面と重複させず、葉先から落ちるしずくは毎ステップ最大 1 粒とし、地面や水面と再び衝突させる。地表の水収支は別に解く。
 - [草擦れ音](../../crates/sashiko/src/audio/ambience.rs)は草種別に乾いた音と濡れた音を合成しておき、接触の強さ、移動速度、距離と向きで調整する。
 
 [地形描画](../../crates/sashiko/src/landscape/render/meadow.rs)と植生スタジオは
 [配置と群落の表](../../crates/sashiko-vegetation/src/grass/render/atlas.rs)を用意し、
-[同じ描画経路](../../crates/sashiko-renderer/src/meadow.rs)を使う。
+[同じ描画経路](../../crates/sashiko-renderer-pbr/src/meadow.rs)を使う。
 配置には 1 m ごとの向きと 16 地点の草種、密度、高さ、接地用の詳細三角形を入れる。
 接地用の [配置表](../../crates/sashiko-vegetation/src/grass/render/atlas.rs) では、各セルの先頭 1 テクセルに
 四隅の高さ、または面の格納位置・面数・頂点列の幅・0 を記録する。四隅の高さだけにできるのは
@@ -740,7 +740,7 @@ XZ 座標を格子からビット単位で復元でき、最後の高さが正�
 配置だけを上書きしても地表の反射率は変わらない。
 定常フレームではこれらの表を更新しない。
 
-1. [選択処理](../../crates/sashiko-renderer/shaders/visibility/meadow.comp.hlsl)が視野と画面上の大きさを 1 m ごとに判定する。
+1. [選択処理](../../crates/sashiko-renderer-pbr/shaders/visibility/meadow.comp.hlsl)が視野と画面上の大きさを 1 m ごとに判定する。
    512 × 512 の履歴に格納した移行率には 0.005 の不感帯を設け、静止時の揺れを抑える。
    投入成功時だけ結果を引き継ぎ、カメラのカット、表の交換、固定段の変更で再選択する。
    同時に展開する格子は隣り合う 2 段まで。各段の距離と移行幅は植生エディタで設定でき、
@@ -760,7 +760,7 @@ XZ 座標を格子からビット単位で復元でき、最後の高さが正�
    1 区画を 32 グループに分け、残りの区画は 4,096 グループで分担する。必要量の集計は分割前に一度だけ行う。
    規則格子の並びから根元の候補面を求め、三角形の内部と確認できたときだけその高さを使う。辺上や不一致時は格納順に面を探す。
 4. LOD 0〜2 は風と姿勢を反映し、幅・折れを含む制御点の範囲で視錐台判定する。
-   材質と形状ごとの最大分割数を読み込み時に求め、[頂点処理](../../crates/sashiko-renderer/shaders/meadow.hlsli)で曲線、ねじり、葉の折れと中肋、穂の形状を復元する。
+   材質と形状ごとの最大分割数を読み込み時に求め、[頂点処理](../../crates/sashiko-renderer-pbr/shaders/meadow.hlsli)で曲線、ねじり、葉の折れと中肋、穂の形状を復元する。
    読み込み時に骨格の軸番号で隣接段を照合する。花茎と穂が共有する種値は識別に使わない。
    既存の分割数の成分に自段の分割数 5 ビット、次段の分割数 4 ビット（不在は 0）、
    前段の有無 1 ビット、次段の正の幅を bfloat16 に丸めた 14 ビットを収める。
@@ -803,13 +803,13 @@ XZ 座標を格子からビット単位で復元でき、最後の高さが正�
    LOD 2 は補間量を 0〜60 に量子化しフラグのビット 17〜22 に格納する。
    遠景の共通ヘッダーのビット 25〜30 は 0〜30 が法線、30〜60 が法線の平均化を終えた後の
    3 区間から 2 区間への移行を示す。俯瞰で間引いた画素の割合と独立して中央の 2 列を重ねる。
-   [共通の材質処理](../../crates/sashiko-renderer/shaders/forward/meadow_water.hlsli)で両描画経路に適用し、影の参照には三角形の法線を残す。
+   [共通の材質処理](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_water.hlsli)で両描画経路に適用し、影の参照には三角形の法線を残す。
    [検証結果](../verification/vegetation.md#blade-width)には距離による葉幅、見かけの面積と負荷を記録する。
    深度と本描画は同じ間接引数と被覆を使う。
 5. 反射用の出力を持つ 1 サンプルの PBR で、深度の確定後に
-   [草の材質](../../crates/sashiko-renderer/shaders/forward/meadow_surface.frag.hlsl)と
-   [可視画素の照明](../../crates/sashiko-renderer/shaders/forward/meadow_light.frag.hlsl)を分ける。
-   [材質用の頂点処理](../../crates/sashiko-renderer/shaders/forward/meadow_surface.vert.hlsl)は格子の座標だけを読み、
+   [草の材質](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_surface.frag.hlsl)と
+   [可視画素の照明](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_light.frag.hlsl)を分ける。
+   [材質用の頂点処理](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_surface.vert.hlsl)は格子の座標だけを読み、
    深度描画と同じ関数で葉を復元する。葉の形状から求める微分とテクスチャの参照は材質側に残す。
    影の参照位置は FP32 のまま保ち、
    幾何法線と材質法線はそれぞれ八面体符号化する。材質の遮蔽 8、群落の遮蔽 6、器官の分類 2、
@@ -830,7 +830,7 @@ XZ 座標を格子からビット単位で復元でき、最後の高さが正�
    地際から求めた遮蔽の寄与を連続的に 100% から 16% へ減らす。
    葉の刈り込みや踏み倒しによる遮蔽の再計算は行わない。
 
-   [直射と間接光](../../crates/sashiko-renderer/shaders/lighting/pbr_lighting.hlsli)は両経路で共通。
+   [直射と間接光](../../crates/sashiko-renderer-pbr/shaders/lighting/pbr_lighting.hlsli)は両経路で共通。
    株元では拡散光と空の反射を弱める。直射光は手前の影との重複を抑え、個々の葉の影を
    群落の影へ移す 2.5〜6 m で葉の遮蔽の寄与を増やす。葉は裏からの入射と太陽を見る角度で透過光を変える。
    天空光と間接光は、両面からの寄与を 1 回の照度参照で近似する。透過分を差し引くのは直射光の拡散反射だけに限る。
@@ -849,13 +849,13 @@ XZ 座標を格子からビット単位で復元でき、最後の高さが正�
    葉面積の大きい曲線を残し、面積比の平方根で幅を最大 1.55 倍まで補う。制御点をつなぐ長さが
    45 cm を超える葉は 4 区間、それ以外は 2 区間。地上 12 cm 未満に制御点と先端がある葉は近景の影で終える。
    各区画の高い花茎と同じ株の穂を一緒に残す。
-   [VSM の描画](../../crates/sashiko-renderer/shaders/shadow/virtual/caster.frag.hlsl)では
+   [VSM の描画](../../crates/sashiko-renderer-pbr/shaders/shadow/virtual/caster.frag.hlsl)では
    128 テクセル周期の光源座標で投影の担当を分ける。ページの縁や物理スロットの再割り当てで判定が変わらない。
    割合は変換の既存の未使用範囲に入れ、風がなくても変更時は該当ページを更新する。
    この指定は標準 PBR の VSM に限り、通常のカメラ、グラフ材質、CSM の投影には適用しない。
    地形と草の代理形状は登録時に [XZ 平面上のヒルベルト曲線順](../../crates/sashiko-renderer/src/mesh/meshlets.rs)で
    影用の三角形をまとめる。カメラの面順は維持する。
-   [更新ページの選択](../../crates/sashiko-renderer/shaders/shadow/virtual/cull_casters.comp.hlsl)では、
+   [更新ページの選択](../../crates/sashiko-renderer-pbr/shaders/shadow/virtual/cull_casters.comp.hlsl)では、
    隣り合うスレッドが連続したページを調べる。
    影と接写の個々の葉は一致しない。近景の土には[上面の被覆に応じた遮蔽](../../tools/sashiko-asset-cook/src/shader/material/ground_site.hlsli)
    を与える。地表の直接描画と VT で同じ処理を使い、水膜の反射と被覆ゼロの場所を維持する。
