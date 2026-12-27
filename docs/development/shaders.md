@@ -106,6 +106,12 @@ WebGPU 用のコピーだけで深度画像型、有限値判定、書き込み�
 WGSL を再解析して SPIR-V に戻し、元のステージ、バインディング座標、ワークグループ寸法と照合する。
 共通ステージは[クック先](../../tools/sashiko-asset-cook/shaders/sample-layout.json)の `webgpu/` に置く。
 `--validate-packaged` では変換入力と出力の[承認ハッシュ](../../crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json)も検証する。
+
+[水彩の7段](../guides/watercolor.md#watercolor-cook)は `cargo xtask shaders watercolor --backend webgpu --with-output`
+で個別にクックする。水彩の承認済み SPIR-V に共通の変換器を適用し、入力と出力を
+[水彩の承認一覧](../../crates/sashiko-renderer-watercolor/shaders.sha256)で照合する。
+共通の SDR 出力だけは共通の承認一覧を使う。同じコマンドに `--verify` を付ければ
+SDK や WGSL 変換器を呼ばずに配布ファイルを確認できる。
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
 深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
 

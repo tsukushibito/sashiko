@@ -182,11 +182,7 @@ const TASKS: &[Task] = &[
     task(
         "shaders watercolor",
         "Cook or verify the independent watercolor stages",
-        &[&[
-            "python",
-            "-B",
-            "tools/sashiko-asset-cook/shaders/watercolor.py",
-        ]],
+        &[&["python", "-B", "xtask/shaders/cook_watercolor.py"]],
     ),
     task(
         "shaders standard",

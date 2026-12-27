@@ -20,7 +20,9 @@ cargo run --locked --release -p watercolor-lab --no-default-features --features 
 
 水彩の 7 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
 縮小用の `reduce.frag` と合成時の入力が加わったため、旧版の出力がある場合も再クックする。
-`--backend vulkan` または `--backend d3d12` で片方だけを生成できる。
+既定の `--backend native` は Vulkan と D3D12 を生成する。`vulkan`、`d3d12`、`webgpu` で
+一つ、`all` で全形式を選べる。`webgpu` 単独では [WGSL 変換](../development/shaders.md#webgpu-用-wgsl-の生成と検証)
+に必要な SPIR-V を一時領域で補える。
 別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
 水彩クレートだけを使って表示を自前で行う場合は `--with-output` を省ける。
 `cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
@@ -143,8 +145,9 @@ cargo xtask test --release -p watercolor-lab --no-default-features --features vu
 ## シェーダーの変更と照合
 
 `cargo xtask shaders watercolor --sources-only` は HLSL、インクルード、クック処理とツールチェーンのピンを調べる。
-変更時は `cargo xtask shaders watercolor --candidate "$taskRun/review"` で両形式とリフレクションを課題用領域に生成する。
-`spirv-val` と両形式の入力・出力、定数、リソースの照合を通した後、
+変更時は `cargo xtask shaders watercolor --candidate "$taskRun/review"` で全形式とネイティブの
+リフレクションを課題用領域に生成する。`spirv-val`、SPIR-V と DXIL の入力・出力、定数、リソースの照合、
+Naga による WGSL の再読込とバインドの照合を通した後、
 [各シェーダー](../../crates/sashiko-renderer-watercolor/shaders/)と
 [プログラムの契約](../../crates/sashiko-renderer-watercolor/src/programs.rs)を見比べる。
 読み取り範囲、全サンプラーの組み合わせ、定数の静的参照、出力と副作用を確認してから

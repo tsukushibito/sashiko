@@ -1,4 +1,4 @@
-"""Compile the native watercolor stages. Never approve new binaries during cook."""
+"""Compile the watercolor stages. Never approve new binaries during cook."""
 
 import argparse
 import json
@@ -8,11 +8,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from cook import LOCK, ROOT, STAGES, checked_tool, cook, digest, reviewed_programs
+from cook import LOCK, ROOT, STAGES, browser_programs, checked_tool, cook, digest, reviewed_programs
 
 CRATE = ROOT / "crates/sashiko-renderer-watercolor"
 REVIEW = CRATE / "shaders.sha256"
-EXT = {"vulkan": "spv", "d3d12": "dxil"}
+NATIVE = ("vulkan", "d3d12")
+EXT = {"vulkan": "spv", "d3d12": "dxil", "webgpu": "wgsl"}
 SPIRV = ["-spirv", "-fspv-target-env=vulkan1.1", "-fvk-stage-io-order=decl"]
 OUTPUT = ("output/sdr.frag", "output/sdr_linear.frag", "output/sdr_fxaa.frag", "output/sdr_fxaa_linear.frag")
 # Native registers match set zero. Inline data uses b7 in DXIL and
@@ -140,14 +141,30 @@ def check_layout(name, backend, text):
         raise ValueError(f"{name}: unexpected {backend} bindings: {registers}")
 
 
-def main():
+def browser_stage(sdk, name, work, output, review, bridge):
+    # Never rewrite the Vulkan artifact. A WebGPU-only cook can start from
+    # source and discard its private SPIR-V after validating both interfaces.
+    artifact = name + ".spv"
+    native = output / "vulkan" / artifact
+    if not native.is_file() or digest(native.read_bytes()) != review[artifact]:
+        native = compile_stage(sdk, name, "vulkan", work, None)
+        if digest(native.read_bytes()) != review[artifact]:
+            raise ValueError(f"unreviewed WGSL input: {artifact}")
+    lock = json.loads(LOCK.read_bytes())
+    validator = checked_tool(sdk / "Bin/spirv-val.exe", lock["files"]["spirv-val.exe"])
+    result = work / (name + ".wgsl")
+    bridge(native, result, work, validator)
+    return result
+
+
+def main(bridge):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=(*EXT, "native"), default="native")
+    parser.add_argument("--backend", choices=(*EXT, "native", "all"), default="native")
     parser.add_argument("--output", type=Path, default=CRATE / "cooked")
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
     parser.add_argument("--with-output", action="store_true", help="include the shared SDR encoders with and without FXAA")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--candidate", type=Path, help="build both formats and reflection in a scratch directory")
+    mode.add_argument("--candidate", type=Path, help="build all formats and reflection in a scratch directory")
     mode.add_argument("--verify", action="store_true", help="check reviewed files without the SDK")
     mode.add_argument("--sources-only", action="store_true", help="check source hashes without local assets")
     args = parser.parse_args()
@@ -161,8 +178,9 @@ def main():
                 cwd=ROOT, text=True,
             )
             checkout = Path(common.strip()).parent
-        if args.backend != "native" or not args.candidate.resolve().is_relative_to(checkout / "task-runs"):
-            parser.error("use --candidate task-runs/<issue>/... with both backends")
+        if args.backend not in ("native", "all") or not args.candidate.resolve().is_relative_to(checkout / "task-runs"):
+            parser.error("use --candidate task-runs/<issue>/... for all backends")
+        args.backend = "all"
         review = manifest(inputs)
     else:
         review = validate_sources(inputs)
@@ -172,7 +190,8 @@ def main():
     if not args.sdk and not args.verify:
         parser.error("set VULKAN_SDK or pass --sdk")
     output = args.candidate or args.output
-    for backend in (EXT if args.backend == "native" else [args.backend]):
+    backends = {"native": NATIVE, "all": tuple(EXT)}.get(args.backend, (args.backend,))
+    for backend in backends:
         for name in ABI:
             artifact = f"{name}.{EXT[backend]}"
             dst = output / backend / artifact
@@ -185,7 +204,10 @@ def main():
                 work = Path(temp)
                 for path, data in inputs.items():
                     (work / path).write_bytes(data)
-                binary = compile_stage(args.sdk.resolve(), name, backend, work, args.candidate)
+                if backend == "webgpu":
+                    binary = browser_stage(args.sdk.resolve(), name, work, output, review, bridge)
+                else:
+                    binary = compile_stage(args.sdk.resolve(), name, backend, work, args.candidate)
                 sha = digest(binary.read_bytes())
                 if args.candidate:
                     review[artifact] = sha
@@ -196,18 +218,15 @@ def main():
             for module in OUTPUT:
                 if args.verify:
                     ext = EXT[backend]
-                    expected = reviewed_programs()[1]["modules"][module][ext]
+                    expected = (browser_programs()[module] if backend == "webgpu"
+                                else reviewed_programs()[1]["modules"][module][ext])
                     if digest((output / backend / f"{module}.{ext}").read_bytes()) != expected:
                         raise ValueError(f"unreviewed output file: {module}")
                 else:
-                    cook(module, backend, output, args.sdk)
+                    cook(module, backend, output, args.sdk, bridge)
         print(f"{backend}: {len(ABI)} watercolor stages checked")
     if args.candidate:
         (output / REVIEW.name).write_text(
             "".join(f"{sha}  {name}\n" for name, sha in sorted(review.items())),
             encoding="utf-8", newline="\n",
         )
-
-
-if __name__ == "__main__":
-    main()
