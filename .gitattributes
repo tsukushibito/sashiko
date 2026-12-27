@@ -5,6 +5,11 @@
 # Browser shader text is byte-compared with reproducible regeneration.
 *.wgsl text eol=lf
 
+# The Lab embeds the reviews in Wasm and the stylesheet in the offline HTML.
+/crates/sashiko-renderer-watercolor/shaders.sha256 text eol=lf
+/verification/scenes/watercolor/web/materials-webgpu.review text eol=lf
+/verification/scenes/watercolor/web/lab.css text eol=lf
+
 # DXIL regeneration hashes configs and byte-compares canonical generated text.
 /xtask/shaders/**/*.json text eol=lf
 /tools/sashiko-asset-cook/shaders/*.json text eol=lf
