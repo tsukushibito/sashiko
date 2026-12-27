@@ -583,6 +583,7 @@ impl Woodland {
         let strip = sun.map(|dir| p.shadows.strip(camera.eye, dir));
         let mut budget = detail::Budget::default();
         let mut available = BRANCH_SHADOWS;
+        let mut requests = BRANCH_SHADOWS;
         let forward = lens.axes()[2];
         p.ridge.update(region, camera.eye, forward, extent);
         for (i, s) in p.sites.iter_mut().enumerate() {
@@ -689,16 +690,13 @@ impl Woodland {
                 } else {
                     rest
                 };
-                // In close foliage a projected crown can print large square
-                // texels onto individual leaves. Keep the shadow spatial
-                // slightly longer on exit, independently of colour LOD.
-                let enter = (3. + 0.36 * site.height).min(9.);
-                let limit = if site.light.branches() {
-                    1.12 * enter
-                } else {
-                    enter
-                };
-                let nearby = rank < BRANCH_SHADOWS && site.detail > 0. && depth < limit;
+                // A wide crown can fill the view well before the eye
+                // reaches the trunk. Switch independently of colour LOD.
+                let nearby = detailed
+                    && site.detail > 0.
+                    && site
+                        .light
+                        .request_branches(depth, site.height, site.width, &mut requests);
                 let layers = site
                     .light
                     .update(local(direction), detailed, nearby, &mut available);

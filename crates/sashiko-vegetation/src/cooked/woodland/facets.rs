@@ -266,17 +266,51 @@ pub enum Shadow {
     Branches,
 }
 
+const BRANCH_STEPS: u8 = 32;
+const TURN_STEPS: u8 = 8;
+
 #[derive(Clone, Copy, Default)]
 pub struct Aspect {
     active: Option<Shadow>,
     outgoing: Option<Shadow>,
-    remaining: u8,
+    steps_left: u8,
 }
 
 impl Aspect {
     /// Charge the tree for its slot until the *last* branch draw is gone.
     pub fn branches(&self) -> bool {
         self.active == Some(Shadow::Branches) || self.outgoing == Some(Shadow::Branches)
+    }
+
+    /// Start replacing the light-space image while a broad crown still
+    /// fits in view. On retreat, only the *target* gets the exit margin:
+    /// a fading branch layer still owns its slot, but can't latch itself.
+    fn branch_reach(&self, height: f32, width: f32) -> f32 {
+        let close = (3. + 0.36 * height).min(9.);
+        let enter = close.max(width.min(16.));
+        if self.active == Some(Shadow::Branches) {
+            1.12 * enter
+        } else {
+            enter
+        }
+    }
+
+    /// Called in distance order. A bush below the eye must not prevent
+    /// a wide tree behind it from receiving detailed shadows when the
+    /// bush itself is outside its shadow range. Desired layers and slots
+    /// still occupied by a previous owner are accounted for separately.
+    pub fn request_branches(
+        &self,
+        depth: f32,
+        height: f32,
+        width: f32,
+        requests: &mut usize,
+    ) -> bool {
+        if *requests == 0 || depth >= self.branch_reach(height, width) {
+            return false;
+        }
+        *requests -= 1;
+        true
     }
 
     /// Keep one complementary pair, even if the sun turns while the
@@ -300,8 +334,15 @@ impl Aspect {
         if self.active.is_none() || !detailed {
             self.active = Some(required);
             self.outgoing = None;
-            self.remaining = 0;
-        } else if self.outgoing.is_none() && active != required {
+            self.steps_left = 0;
+        } else if self.outgoing.is_some() {
+            // Retrace the exact same pair on a U-turn. A new azimuth
+            // waits until this pair has released the second draw.
+            if held && (active == Shadow::Branches) != nearby {
+                std::mem::swap(&mut self.active, &mut self.outgoing);
+                self.steps_left = BRANCH_STEPS - self.steps_left;
+            }
+        } else if active != required {
             let change = match (active, required) {
                 // About three degrees of hysteresis on octant boundaries.
                 (Shadow::Projection(a), Shadow::Projection(b)) => {
@@ -313,21 +354,39 @@ impl Aspect {
             if change {
                 self.active = Some(required);
                 self.outgoing = Some(active);
-                self.remaining = 255;
+                self.steps_left = if held || required == Shadow::Branches {
+                    BRANCH_STEPS
+                } else {
+                    TURN_STEPS
+                };
             }
         }
         let chosen = self.active.unwrap_or(required);
         if chosen == Shadow::Branches && !held {
             *available -= 1;
         }
-        self.remaining = self.remaining.saturating_sub(32);
-        if self.remaining == 0 {
+        let Some(other) = self.outgoing else {
+            return [(chosen, 255), (chosen, 0)];
+        };
+        self.steps_left -= 1;
+        if self.steps_left == 0 {
             self.outgoing = None;
+            return [(chosen, 255), (chosen, 0)];
         }
-        [
-            (chosen, 255 - self.remaining),
-            (self.outgoing.unwrap_or(chosen), self.remaining),
-        ]
+        // Always give branches the lower ranks of the stable VSM mask,
+        // regardless of direction. Ease both ends of the visible change
+        // in self-shadowing. Rotations between two projections stay short.
+        let (projection, step) = match (chosen, other) {
+            (Shadow::Branches, p) => (p, BRANCH_STEPS - self.steps_left),
+            (p, Shadow::Branches) => (p, self.steps_left),
+            _ => {
+                let w = (TURN_STEPS - self.steps_left) * 32;
+                return [(chosen, w), (other, 255 - w)];
+            }
+        };
+        let t = f32::from(step) / f32::from(BRANCH_STEPS);
+        let w = (255. * t * t * (3. - 2. * t)).round() as u8;
+        [(Shadow::Branches, w), (projection, 255 - w)]
     }
 }
 #[cfg(test)]
@@ -444,12 +503,16 @@ mod tests {
             tree.update(Vec3::Z, true, false, &mut available)[0],
             (Projection(0), 255)
         );
-        // A moving light and a retreating eye cannot create a third layer.
-        for step in 1..=8 {
-            let weight = (step * 32).min(255) as u8;
-            let pair = tree.update(Vec3::X, true, step == 1, &mut available);
-            assert_eq!(pair[0], (Branches, weight));
-            if step < 8 {
+        // A moving light cannot create a third layer. Coverage changes
+        // by at most 5% of the mask on any one frame.
+        let mut previous = 0;
+        for step in 1..=BRANCH_STEPS {
+            let pair = tree.update(Vec3::X, true, true, &mut available);
+            assert_eq!(pair[0].0, Branches);
+            let weight = pair[0].1;
+            assert!(weight > previous && weight - previous <= 12);
+            previous = weight;
+            if step < BRANCH_STEPS {
                 assert_eq!(pair[1], (Projection(0), 255 - weight));
             }
             assert!(tree.branches());
@@ -459,18 +522,26 @@ mod tests {
                 (Projection(8), 255)
             );
         }
-        for step in 1..=8 {
-            let weight = (step * 32).min(255) as u8;
+        assert_eq!(previous, 255);
+        for step in 1..=BRANCH_STEPS {
             let pair = tree.update(Vec3::X, true, false, &mut available);
-            assert_eq!(pair[0], (Projection(2), weight));
-            assert_eq!(pair[0].1 + pair[1].1, 255);
-            assert_eq!(tree.branches(), step < 8);
+            if step < BRANCH_STEPS {
+                assert_eq!(pair[0].0, Branches);
+                assert_eq!(pair[1].0, Projection(2));
+                assert!(pair[0].1 < previous && previous - pair[0].1 <= 12);
+                assert_eq!(pair[0].1 + pair[1].1, 255);
+                previous = pair[0].1;
+            } else {
+                assert_eq!(pair[0], (Projection(2), 255));
+                assert_eq!(previous, 1);
+            }
+            assert_eq!(tree.branches(), step < BRANCH_STEPS);
             assert_eq!(available, 0);
         }
         available = 1;
         assert_eq!(
             next.update(Vec3::Y, true, true, &mut available)[0],
-            (Branches, 32)
+            (Branches, 1)
         );
         assert_eq!(available, 0);
         // The outer ring must immediately fit its single draw.
@@ -479,6 +550,40 @@ mod tests {
             [(Projection(0), 255), (Projection(0), 0)]
         );
         assert!(!next.branches());
+    }
+
+    #[test]
+    fn only_eligible_crowns_compete_for_the_near_shadow_budget() {
+        let tree = Aspect::default();
+        let mut requests = 2;
+        assert!(!tree.request_branches(5., 1.7, 3., &mut requests));
+        assert!(!tree.request_branches(6., 2., 4., &mut requests));
+        assert!(tree.request_branches(7., 18., 6., &mut requests));
+        assert!(tree.request_branches(13., 12., 17., &mut requests));
+        assert!(!tree.request_branches(14., 12., 17., &mut requests));
+        assert_eq!(requests, 0);
+    }
+
+    #[test]
+    fn approaching_and_retreating_use_the_same_shadow_texels() {
+        let mut tree = Aspect::default();
+        let mut free = 1;
+        let reach = tree.branch_reach(12., 11.);
+        assert!(reach > tree.branch_reach(12., 4.));
+        assert_eq!(tree.branch_reach(30., 20.), 16.);
+        let far = tree.update(Vec3::Z, true, false, &mut free);
+        let mut steps = vec![far];
+        for _ in 0..BRANCH_STEPS / 2 {
+            steps.push(tree.update(Vec3::Z, true, true, &mut free));
+        }
+        assert_eq!(tree.branch_reach(12., 11.), reach * 1.12);
+        assert_eq!(free, 0);
+        steps.pop();
+        for &pair in steps.iter().rev() {
+            assert_eq!(tree.update(Vec3::X, true, false, &mut free), pair);
+            assert_eq!(tree.branch_reach(12., 11.), reach);
+        }
+        assert!(!tree.branches());
     }
 
     #[test]
