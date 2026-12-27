@@ -23,6 +23,36 @@ pub struct CanvasTarget {
     display: present::DisplayPass,
 }
 
+/// One drawable acquired for a combined Graph and Canvas submission. Submit
+/// before returning control to the browser, which can expire the drawable
+/// at the end of the rendering opportunity. The borrow prevents concurrent
+/// reconfiguration through the target.
+pub struct CanvasFrame<'a> {
+    target: &'a mut CanvasTarget,
+    surface: wgpu::SurfaceTexture,
+}
+
+impl CanvasFrame<'_> {
+    fn record(
+        self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::Texture,
+    ) -> Result<wgpu::SurfaceTexture, crate::runtime::ExecutionError> {
+        if device != &self.target.device || queue != &self.target.queue {
+            return Err(crate::runtime::ExecutionError::webgpu(
+                crate::runtime::ExecutionErrorKind::WrongOwner,
+                "the Canvas and Graph require the same WebGPU device and queue",
+            ));
+        }
+        self.target
+            .record_display(encoder, source, &self.surface)
+            .map_err(crate::runtime::ExecutionError::invalid)?;
+        Ok(self.surface)
+    }
+}
+
 impl CanvasTarget {
     /// Require the scene's baseline features and enable its optional features
     /// when supported by this adapter. The host can inspect the resulting device.
@@ -131,6 +161,16 @@ impl CanvasTarget {
         self.device.destroy();
     }
 
+    /// Acquire before building a Graph for [`crate::runtime::Runtime::submit_to_canvas`].
+    /// A minimized or temporarily unavailable Canvas returns `None`; retry on
+    /// another browser turn. Dropping this token does not submit any work.
+    pub fn begin_frame(&mut self) -> Result<Option<CanvasFrame<'_>>, String> {
+        Ok(self.acquire()?.map(|surface| CanvasFrame {
+            target: self,
+            surface,
+        }))
+    }
+
     /// Present the current scheduled contents of an exported SDR image. The host can
     /// release the image owner once the presentation commands have been accepted.
     pub fn present(
@@ -155,22 +195,32 @@ impl CanvasTarget {
         let Some(frame) = self.acquire()? else {
             return Ok(false);
         };
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.record_display(&mut encoder, image, &frame)?;
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
+        Ok(true)
+    }
+
+    fn record_display(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        image: &wgpu::Texture,
+        frame: &wgpu::SurfaceTexture,
+    ) -> Result<(), &'static str> {
         if image.format() != TextureFormat::Rgba8Unorm
             || image.width() != self.config.width
             || image.height() != self.config.height
             || image.sample_count() != 1
+            || image.depth_or_array_layers() != 1
         {
             return Err(
-                "canvas presentation needs a matching single-sampled RGBA8 SDR image".into(),
+                "canvas presentation needs a matching single-layer, single-sampled RGBA8 SDR image",
             );
         }
         let target = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.display
-            .record(&self.device, &mut encoder, image, &target);
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
-        Ok(true)
+        self.display.record(&self.device, encoder, image, &target);
+        Ok(())
     }
 
     /// A minimized canvas has no drawable extent. A subsequent frame retries acquisition.

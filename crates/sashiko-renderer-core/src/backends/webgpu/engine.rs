@@ -1,9 +1,10 @@
-use super::{compute::ComputePrograms, raster::Raster};
+use super::{CanvasFrame, compute::ComputePrograms, raster::Raster};
 use crate::capacity::{
     CapacityRecovery as Recovery, RuntimeCapacityError, RuntimeCapacityKind as Capacity, WorkingSet,
 };
 use crate::graph::{
-    BufferDesc, CompiledGraph, ImageDesc, ImportBuffer, ImportImage, Operation, ResourceKey,
+    BufferDesc, CompiledGraph, ImageDesc, ImageHandle, ImportBuffer, ImportImage, Operation,
+    ResourceKey,
 };
 use crate::program::SamplerDescriptor;
 use crate::runtime::{ExecutionError as Error, ExecutionErrorKind as Kind, FrameId, RuntimeLimits};
@@ -220,8 +221,12 @@ impl Engine {
         self.frames.pending.len()
     }
 
-    pub(crate) fn submit(&mut self, graph: &CompiledGraph) -> Result<Submission, Error> {
-        let result = self.record_and_submit(graph);
+    pub(crate) fn submit(
+        &mut self,
+        graph: &CompiledGraph,
+        canvas: Option<(CanvasFrame<'_>, ImageHandle)>,
+    ) -> Result<Submission, Error> {
+        let result = self.record_and_submit(graph, canvas);
         if result.is_err() {
             self.indices.cancel(&mut self.registry.proofs);
             self.updates.clear();
@@ -229,7 +234,11 @@ impl Engine {
         result
     }
 
-    fn record_and_submit(&mut self, graph: &CompiledGraph) -> Result<Submission, Error> {
+    fn record_and_submit(
+        &mut self,
+        graph: &CompiledGraph,
+        canvas: Option<(CanvasFrame<'_>, ImageHandle)>,
+    ) -> Result<Submission, Error> {
         let storage = graph.data();
         self.health.check()?;
         if self.frames.pending.len() == self.limits.frames {
@@ -327,11 +336,22 @@ impl Engine {
                 )?,
             }
         }
+        // A selected frame image is a full export. Its producers are retained
+        // and the same submission serial protects the final Canvas read.
+        let surface = if let Some((frame, image)) = canvas {
+            let source = resources.texture(image.index)?;
+            Some(frame.record(&self.device, &self.queue, &mut encoder, source)?)
+        } else {
+            None
+        };
         // All fallible binding, staging and snapshot work precedes any queue mutation.
         let commands = encoder.finish();
         self.upload.flush(&self.queue);
         self.raster.flush_constants(&self.queue);
         self.queue.submit([commands]);
+        if let Some(surface) = surface {
+            self.queue.present(surface);
+        }
         self.registry.commit(serial, &self.updates);
         self.indices.commit(graph, &mut self.registry.proofs);
         self.updates.clear();

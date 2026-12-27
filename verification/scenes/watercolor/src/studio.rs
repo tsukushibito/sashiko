@@ -12,8 +12,8 @@ use sashiko_renderer::{
     PipelineResult,
     core::{
         capacity::Preparation,
-        graph::GraphPool,
-        runtime::{FrameSubmission, Runtime, RuntimeConfig, RuntimeLimits},
+        graph::{CompiledGraph, GraphPool},
+        runtime::{ExecutionError, FrameSubmission, Runtime, RuntimeConfig, RuntimeLimits},
     },
     passes::output::SdrOutput,
 };
@@ -213,7 +213,10 @@ impl Studio {
     ) -> PipelineResult<(FrameSubmission, Sample)> {
         let start = Instant::now();
         let mut build = Duration::ZERO;
-        let (sent, read) = self.queue(state, pixels.is_some(), || build = start.elapsed())?;
+        let (sent, read) = self.queue(state, pixels.is_some(), |rt, graph| {
+            build = start.elapsed();
+            rt.submit(graph)
+        })?;
         let before_wait = Instant::now();
         let mut result = self
             .runtime
@@ -240,7 +243,7 @@ impl Studio {
         &mut self,
         state: State,
         readback: bool,
-        compiled: impl FnOnce(),
+        send: impl FnOnce(&mut Runtime, &CompiledGraph) -> Result<FrameSubmission, ExecutionError>,
     ) -> PipelineResult<(FrameSubmission, Option<PassHandle>)> {
         self.scene.animate(state.time)?;
         let camera = still::camera(self.size, state.orbit)?;
@@ -251,7 +254,7 @@ impl Studio {
                 let reference = self.reference.as_mut().ok_or("PBR was not prepared")?;
                 let (g, mut update, color) =
                     reference.record(graph, &self.scene, camera, readback)?;
-                let (sent, read) = submit(&mut self.runtime, g, color, readback, compiled)?;
+                let (sent, read) = submit(&mut self.runtime, g, color, readback, send)?;
                 update.publish(&sent)?;
                 Ok((sent, read))
             }
@@ -261,7 +264,7 @@ impl Studio {
             let artist = self.artist.as_mut().ok_or("watercolor was not prepared")?;
             let (g, mut update, color) =
                 artist.record(graph, &self.scene, camera, state.settings, readback)?;
-            let (sent, read) = submit(&mut self.runtime, g, color, readback, compiled)?;
+            let (sent, read) = submit(&mut self.runtime, g, color, readback, send)?;
             update.publish(&sent)?;
             Ok((sent, read))
         }
@@ -296,7 +299,7 @@ fn submit(
     mut graph: Graph,
     color: ImageHandle,
     read: bool,
-    compiled: impl FnOnce(),
+    send: impl FnOnce(&mut Runtime, &CompiledGraph) -> Result<FrameSubmission, ExecutionError>,
 ) -> PipelineResult<(FrameSubmission, Option<PassHandle>)> {
     let read = if read {
         Some(graph.readback_image(CAPTURE, color)?)
@@ -305,8 +308,7 @@ fn submit(
         None
     };
     let plan = graph.compile()?;
-    compiled();
-    Ok((rt.submit(&plan)?, read))
+    Ok((send(rt, &plan)?, read))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

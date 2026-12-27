@@ -247,6 +247,43 @@ impl Runtime {
         graph: &CompiledGraph,
         outputs: [ImageHandle; N],
     ) -> Result<(FrameSubmission, [ManagedImage; N]), ExecutionError> {
+        self.submit_images_using(graph, outputs, Self::submit_native)
+    }
+
+    /// Submit the Graph and display its selected frame image in a single
+    /// WebGPU command buffer. The frame must belong to this device and queue.
+    /// The selected image must be an SDR RGBA8 image matching the Canvas.
+    /// The receipt owns the frame image as with [`Runtime::submit`]. Its
+    /// completion covers the Canvas copy, not the browser's screen refresh.
+    #[cfg(sashiko_webgpu)]
+    pub fn submit_to_canvas(
+        &mut self,
+        graph: &CompiledGraph,
+        frame: crate::webgpu::CanvasFrame<'_>,
+    ) -> Result<FrameSubmission, ExecutionError> {
+        let image = graph.data().frame_image.ok_or_else(|| {
+            ExecutionError::invalid("Canvas submission requires an exported frame image")
+        })?;
+        let (mut receipt, [owner]) =
+            self.submit_images_using(graph, [image], |rt, plan| match &mut rt.inner {
+                super::RuntimeInner::WebGpu(engine) => engine
+                    .submit(plan, Some((frame, image)))
+                    .map(FrameSubmission::from),
+                #[cfg(feature = "vulkan")]
+                super::RuntimeInner::Vulkan(_) => Err(ExecutionError::invalid(
+                    "Canvas submission requires a WebGPU runtime",
+                )),
+            })?;
+        receipt.frame_image = Some(owner);
+        Ok(receipt)
+    }
+
+    fn submit_images_using<const N: usize>(
+        &mut self,
+        graph: &CompiledGraph,
+        outputs: [ImageHandle; N],
+        submit: impl FnOnce(&mut Self, &CompiledGraph) -> Result<FrameSubmission, ExecutionError>,
+    ) -> Result<(FrameSubmission, [ManagedImage; N]), ExecutionError> {
         let storage = graph.data();
         if storage
             .frame_image
@@ -272,7 +309,7 @@ impl Runtime {
                 tickets[index] = Some(self.image_releases.reserve()?);
             }
         }
-        let receipt = self.submit_native(graph)?;
+        let receipt = submit(self, graph)?;
         // Native acceptance publishes all prevalidated exports together. Each
         // reserved ticket is returned automatically if any earlier step fails.
         let images = std::array::from_fn(|index| {

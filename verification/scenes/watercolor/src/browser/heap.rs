@@ -12,7 +12,7 @@ pub(super) struct Counters {
     start: Snapshot,
     pub graph: Snapshot,
     pub submit: Snapshot,
-    pub present: Snapshot,
+    pub acquire: Snapshot,
     pub retire: Snapshot,
 }
 
@@ -38,7 +38,7 @@ impl WatercolorLab {
             .heap;
         let total = Snapshot::now().since(heap.start);
         let row = |s: Snapshot| s.rust.map(|e| e.calls);
-        if [total, heap.graph, heap.submit, heap.present, heap.retire]
+        if [total, heap.graph, heap.submit, heap.acquire, heap.retire]
             .iter()
             .any(|s| s.overflowed)
         {
@@ -49,7 +49,7 @@ impl WatercolorLab {
             "bytes": total.rust.map(|e| e.bytes),
             "graph": row(heap.graph),
             "submit": row(heap.submit),
-            "present": row(heap.present),
+            "acquire": row(heap.acquire),
             "retire": row(heap.retire),
         })
         .to_string())

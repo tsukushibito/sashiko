@@ -171,7 +171,7 @@ impl Runtime {
         match self.inner {
             #[cfg(sashiko_webgpu)]
             RuntimeInner::WebGpu(ref mut runtime) => {
-                runtime.submit(graph).map(FrameSubmission::from)
+                runtime.submit(graph, None).map(FrameSubmission::from)
             }
             #[cfg(feature = "vulkan")]
             RuntimeInner::Vulkan(ref mut runtime) => {

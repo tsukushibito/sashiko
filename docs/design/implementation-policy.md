@@ -35,11 +35,23 @@ Vulkan、D3D12 と同じく、[公開モジュール](../../crates/sashiko-rende
 [実装](../../crates/sashiko-renderer-core/src/backends/webgpu.rs)は `backends/webgpu` に置き、Runtime は内部の Engine を使う。
 WebGPU を組み込むのは `wasm32-unknown-unknown` で `webgpu` を有効にしたときだけである。
 
-Bistro と Sponza のForward+ 描画では、ホストが所有する HTML Canvas を表示先とする。ホストは入力、画面サイズ、フレームの開始を管理する。Renderer は WebGPU の Device・Queue、Graph の実行と結果の所有、Canvas への提示を担当する。対応するシェーダー、機能、画像形式、容量を初期化時に照合する。実機の受け入れ対象は Windows の Chrome と Edge とする。
+Bistro と Sponza の Forward+ 描画や [Watercolor Lab](../guides/watercolor.md#watercolor-webgpu) では、ホストが所有する HTML Canvas を表示先とする。ホストは入力、画面サイズ、フレームの開始を管理する。Renderer は WebGPU の Device・Queue、Graph の実行と結果の所有、Canvas への提示を担当する。対応するシェーダー、機能、画像形式、容量を初期化時に照合する。実機の受け入れ対象は Windows の Chrome と Edge とする。
 
 WebAssembly の `webgpu` 構成には `wgpu` のブラウザバックエンドを選ぶ。これにより Rust の Graph と資源所有型をブラウザのコマンド記録にも使える。JavaScript でシーンを描き直す方法には、材質、影、GI の実装と画像検証を二系統で維持する負担がある。Vulkan・D3D12 のネイティブ実装には各 API の資源管理を使う。[wgpu](https://wgpu.rs/)・[WebGPU の仕様](https://www.w3.org/TR/webgpu/)
 
 Device の初期化と GPU 完了の待機はブラウザのイベントループへ制御を返す。Canvas の寸法が 0 の間は提示を休止し、有効な寸法に戻ったときに表示先を再構成する。最終 SDR の画素は表示用に符号化済みなので、Canvas への転送は同じ座標の色をそのまま読み、アルファを 1 にする。Device を喪失した場合はホストへ原因を通知し、新しい Device でシーンを開き直す。
+
+同じフレームで提示するホストは、Graph の構築前に `CanvasTarget::begin_frame` で
+`CanvasFrame` を取得する。取得できないときは次の描画まで待つ。
+取得後はブラウザーが表示先を更新する前に、イベントループへ制御を返さずに提出まで進める。
+`Runtime::submit_to_canvas` は、同じ Device・Queue で描いた Graph の
+`export_frame_image` を最後に読み、描画と提示の命令を一度に提出する。
+出力は表示先と同じ寸法の単層・単一サンプルの RGBA8 Unorm に限る。
+不一致はキューへの書き込み前に返す。受理票の画像をすぐ手放しても、
+最後の読み取りが GPU で完了するまではその領域を再利用しない。
+画面の更新時刻はこの完了通知からは分からない。
+後から提示する場合は画像の所有権を保持し、`CanvasTarget::present` で個別に提出する。
+この経路では提示側の読み取り完了も別に追跡する。
 
 WebGPU の契約検査はブラウザが管理する。Renderer 自身の追加診断、再利用する GPU 資源、フレームごとに必要な Canvas テクスチャの取得・コマンドエンコーダー作成は測定を分ける。正常フレームの割当や表示時間は、実機で確認した範囲を[検証結果](../verification/current.md)に記録する。
 

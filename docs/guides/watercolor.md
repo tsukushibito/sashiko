@@ -34,6 +34,14 @@ cargo run --locked --release -p watercolor-lab --no-default-features --features 
 
 上記のクック環境に `wasm32-unknown-unknown` ターゲットを追加し、
 `Cargo.lock` に一致する `wasm-bindgen` コマンド（検証時は 0.2.130）を PATH に通す。
+例えば Windows x64 用のツールを `.tools/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/`
+に展開した場合は、次のように実行中の PowerShell でだけ PATH に加える。
+
+```powershell
+$env:PATH = "$PWD\.tools\wasm-bindgen-0.2.130-x86_64-pc-windows-msvc;$env:PATH"
+wasm-bindgen --version
+```
+
 次の例は水彩だけをビルドする。
 
 ```powershell
@@ -68,10 +76,12 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compar
 ```
 
 [ブラウザーホスト](../../verification/scenes/watercolor/src/browser.rs) は Canvas と同じデバイスで
-Graph を実行する。表示は `SdrOutput::capture` の符号化済み RGBA8 を直接 `CanvasTarget` に渡し、
-PNG を要求したときだけ CPU に読み戻す。描画と提示の完了は別々なので、同時に 1 件の描画を
-処理し、提示中の画像を 1 枚分余分に予約する。解像度、FXAA、マップの変更時には前の描画を
-回収してシーンを再準備する。デバイスを喪失した場合はページを再読み込みする。
+Graph を実行する。`CanvasTarget::begin_frame` で表示先を取得し、
+`SdrOutput::capture` の符号化済み RGBA8 画像を Graph の出力に指定する。
+`Runtime::submit_to_canvas` で描画と表示をまとめて提出し、次の描画前に完了を確認する。
+これで提示用の予備画像を省ける。CPU への読み戻しは PNG を要求したときだけ行う。
+解像度、FXAA、マップの変更時には前の描画を回収してシーンを再準備する。
+デバイスを喪失した場合はページを再読み込みする。
 
 ### ブラウザーでの検証と計測
 
@@ -97,6 +107,7 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge
 `--no-build` は同じ課題で生成済みの `site/` を使う。ビルド時の機能を変える場合は作り直す。
 `--frames` を省くと [操作と固定姿勢の試験](../../verification/scenes/watercolor/web_check.py)を行い、
 指定した出力先の `chrome/` または `msedge/` に PNG と `report.json` を保存する。
+固定姿勢では、提示直後の Canvas と PNG に保存した画像の全画素を照合する。
 `--development-validation` では同時に描いた 2 台のカメラ、平行投影、折り目、
 乾いた境界と細線を表示変換前の RGBA16F でも検査する。
 
@@ -106,6 +117,9 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge
 時間は提出まで、完了通知と回収まで、連続する描画の開始間隔に分ける。
 初期設定、801×451 への変更、元の寸法への復帰も別に測る。
 メモリ計測時は Rust のヒープ操作と、ブラウザーに対する資源作成などの呼び出しを数える。
+表示先の取得、Graph の構築、回収時のヒープ操作、Wasm メモリの拡張、再利用する資源の
+作り直しや重複した提出を検出するとエラーになる。提出と非同期コールバックを含む
+全区間でヒープ操作が残る場合は `rust_heap_free` が `false` になり、件数を表示する。
 
 ## 視点と時刻をそろえて比べる
 

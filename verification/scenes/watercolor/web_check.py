@@ -123,7 +123,25 @@ def fixed_views(page, url, output):
         data = lab.evaluate("""async (lab, [view, pbr]) => {
             lab.view(view, pbr);
             if (!lab.draw()) throw Error("previous frame not retired");
+            // Snapshot before yielding to the compositor. capture() subsequently
+            // re-renders via readback, independently of the Canvas display pass.
+            const canvas = document.querySelector("canvas");
+            const {width, height} = canvas;
+            const ctx = new OffscreenCanvas(width, height).getContext("2d", {willReadFrequently: true});
+            const pixels = image => {
+                ctx.globalCompositeOperation = "copy";
+                ctx.drawImage(image, 0, 0);
+                return ctx.getImageData(0, 0, width, height).data;
+            };
+            const shown = pixels(canvas);
             const png = await lab.capture();
+            const bitmap = await createImageBitmap(new Blob([png], {type: "image/png"}));
+            const expected = pixels(bitmap);
+            bitmap.close();
+            for (let i = 0; i < shown.length; ++i) {
+                if (shown[i] !== expected[i])
+                    throw Error("Canvas differs from capture at byte " + i + " in view " + view);
+            }
             return await new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(reader.result.split(",")[1]);
@@ -174,6 +192,22 @@ def fixed_views(page, url, output):
         lab.dispose()
 
 
+def check_memory(report):
+    n = report["frames"]
+    expected = {"GPUCanvasContext.getCurrentTexture": n, "canvasView": n,
+                "GPUDevice.createCommandEncoder": n, "GPUQueue.submit": n}
+    if report["resources"] != expected:
+        raise RuntimeError(f"unexpected WebGPU calls in steady state: {report['resources']}")
+    heap = report["heap"]
+    for part in ("acquire", "graph", "retire"):
+        if any(heap[part]):
+            raise RuntimeError(f"Rust heap operations during {part}: {heap[part]}")
+    if report["wasm_bytes"][0] != report["wasm_bytes"][1]:
+        raise RuntimeError("WebAssembly memory grew during measurement")
+    if not report["rust_heap_free"]:
+        print(f"Rust zero-heap target unmet (includes wgpu and callbacks): {heap['total']}", flush=True)
+
+
 def verify(url: str, channel: str, output: Path, frames=None, warmup=120):
     output.mkdir(parents=True, exist_ok=True)
     failures = []
@@ -193,6 +227,8 @@ def verify(url: str, channel: str, output: Path, frames=None, warmup=120):
                 script = Path(__file__).with_name("web") / "measure.js"
                 report.update(page.evaluate(script.read_text(encoding="utf-8"), [frames, warmup]))
                 report["adapter"] = hardware(page)
+                if report["heap"] is not None:
+                    report["rust_heap_free"] = not any(report["heap"]["total"])
                 print(json.dumps(report), flush=True)
                 name = "measurement.json"
             else:
@@ -203,6 +239,11 @@ def verify(url: str, channel: str, output: Path, frames=None, warmup=120):
             if failures:
                 raise RuntimeError("\n".join(failures))
             (output / name).write_text(json.dumps(report, indent=2), encoding="utf-8")
-            print(f"Watercolor Lab passed on {channel}", flush=True)
+            if frames:
+                if report["heap"] is not None:
+                    check_memory(report)
+                print(f"Watercolor Lab measurement recorded on {channel}", flush=True)
+            else:
+                print(f"Watercolor Lab passed on {channel}", flush=True)
         finally:
             browser.close()

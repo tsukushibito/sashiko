@@ -25,6 +25,8 @@ use web_sys::HtmlCanvasElement;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+#[path = "webgpu_runtime/canvas.rs"]
+mod canvas;
 #[path = "webgpu_runtime/registry.rs"]
 mod registry;
 
@@ -432,16 +434,15 @@ async fn textured_triangles_preserve_the_nearest_layer_and_read_back_packed_rows
     result.readback_into(color_read, &mut colors).unwrap();
     result.readback_into(depth_read, &mut depths).unwrap();
     for (i, (rgba, z)) in colors
-        .chunks_exact(4)
-        .zip(depths.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(depths.as_chunks::<4>().0)
         .enumerate()
     {
         let left = i % 5 < 2;
         assert_eq!(rgba, if left { &blue } else { &red });
-        assert_eq!(
-            f32::from_le_bytes(z.try_into().unwrap()),
-            if left { 0.25 } else { 0.75 }
-        );
+        assert_eq!(f32::from_le_bytes(*z), if left { 0.25 } else { 0.75 });
     }
     drop(result);
     assert!(pool.begin().is_ok());

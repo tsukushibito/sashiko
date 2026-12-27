@@ -11,7 +11,6 @@ use crate::{
 use sashiko_renderer::{
     PipelineResult,
     core::{
-        graph::ImageDesc,
         runtime::{FrameId, Runtime, RuntimeConfig},
         webgpu::CanvasTarget,
     },
@@ -61,7 +60,7 @@ impl Session {
         state: State,
         map: Option<&Map>,
     ) -> PipelineResult<Self> {
-        let mut setup = Setup::plan(
+        let setup = Setup::plan(
             Still::new()?,
             Plan {
                 api: RuntimeConfig::WebGpu(Default::default()),
@@ -76,19 +75,12 @@ impl Session {
                 stages,
             },
         )?;
-        // Canvas submission follows the Graph. Its SDR source can still be
-        // leased when the Graph retires. One more image suffices because we
-        // retire each Graph before submitting another on this same queue.
-        setup
-            .prep
-            .reserve_image(ImageDesc::rgba8(size[0], size[1]), 1)?;
-        let limits = setup.prep.runtime_limits(setup.limits)?;
         let RuntimeConfig::WebGpu(config) = setup.api;
         let runtime = Runtime::from_webgpu_device(
             target.device(),
             target.queue(),
             config,
-            limits,
+            setup.limits,
             setup.prep.working_set(),
         )
         .await?;
@@ -132,35 +124,34 @@ impl Session {
         }
         #[cfg(feature = "memory-profiling")]
         let before = Snapshot::now();
+        let Some(canvas) = target.begin_frame()? else {
+            return Ok(false);
+        };
         #[cfg(feature = "memory-profiling")]
-        let mut compiled = before;
-        let (mut sent, _) = self.studio.queue(state, false, || {
+        let acquired = Snapshot::now();
+        #[cfg(feature = "memory-profiling")]
+        let mut compiled = acquired;
+        let (sent, _) = self.studio.queue(state, false, |rt, plan| {
             #[cfg(feature = "memory-profiling")]
             {
                 compiled = Snapshot::now();
             }
+            rt.submit_to_canvas(plan, canvas)
         })?;
-        #[cfg(feature = "memory-profiling")]
-        let submitted = Snapshot::now();
         self.pending = Some(sent.id());
-        let image = sent.take_frame_image().ok_or("missing SDR frame")?;
-        let presented = target.present(&self.studio.runtime, image.snapshot())?;
-        drop(image);
         drop(sent);
         #[cfg(feature = "memory-profiling")]
         {
-            self.heap.graph.accumulate(compiled.since(before));
-            self.heap.submit.accumulate(submitted.since(compiled));
-            self.heap
-                .present
-                .accumulate(Snapshot::now().since(submitted));
+            self.heap.acquire.accumulate(acquired.since(before));
+            self.heap.graph.accumulate(compiled.since(acquired));
+            self.heap.submit.accumulate(Snapshot::now().since(compiled));
         }
-        Ok(presented)
+        Ok(true)
     }
 
     async fn capture(&mut self, state: State) -> PipelineResult<Vec<u8>> {
         self.drain().await?;
-        let (sent, read) = self.studio.queue(state, true, || {})?;
+        let (sent, read) = self.studio.queue(state, true, Runtime::submit)?;
         let mut frame = self.studio.runtime.wait_for_webgpu_frame(sent.id()).await?;
         let [w, h] = self.size;
         let mut pixels = vec![0; w as usize * h as usize * 4];
