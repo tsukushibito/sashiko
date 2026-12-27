@@ -37,6 +37,11 @@ try {
         ./branchlets.exe "$name.bin" "$name.rgba" > "$name.csv"
     }
     python -B report.py @names
+
+    python -B prepare.py "$models/sugi-ravine-42" "tip.bin" --needle-patch
+    ./branchlets.exe tip.bin tip-check.rgba validate > tip-check.csv
+    ./branchlets.exe tip.bin tip.rgba > tip.csv
+    python -B report.py tip tip-check
 } finally {
     Pop-Location
 }
@@ -47,6 +52,11 @@ try {
 4 方式を同時に持つ比較プログラムの常駐量、圧縮した配布ファイルやアラインメントを含む GPU 確保量は別です。
 
 D3D12 の高性能アダプターで 1920×1080、視点距離は樹高の 1.50 倍と 0.61 倍です。
+スギの接写用の `--needle-patch` では、樹高を H として (0, 0.73 H, 0.20 H) に重心が近い小枝を
+最大 96 本選びます。原木の針葉一枚に 6 頂点と 5 三角形を使い、基準の頂点と索引は
+`master.gltf` の形状と照合します。小枝間の相対位置を保ち、軸に沿った外接箱の最長辺を距離の基準にします。
+この試験では画面外の枝の除外や LOD 切替を行いません。ゲームではカメラ位置と視野から枝を選び直します。
+
 32 回の準備後、同じ角度での描画順を交替させて 240 回ずつ測ります。
 `validate` はデバッグレイヤーを使い、各距離を 4 回確認します。
 CSV は描画を挟むタイムスタンプの差を ms で記録します。

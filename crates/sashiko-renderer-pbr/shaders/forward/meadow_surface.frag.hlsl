@@ -14,10 +14,10 @@ struct Input {
     BISTRO_LOCATION(2) float4 tangent : TEXCOORD2;
     BISTRO_LOCATION(3) float2 uv : TEXCOORD3;
     BISTRO_LOCATION(4) nointerpolation uint flags : TEXCOORD4;
-    // Match the full transformed vertex signature, including the DXIL
-    // register assigned to SV_Position. Only unbaked crowns use this pass.
-    BISTRO_LOCATION(5) float2 lightmap_uv : TEXCOORD5;
-    BISTRO_LOCATION(6) nointerpolation uint lightmap_slot : TEXCOORD6;
+    // Unbaked pbr_transformed crowns supply zero in the chart slots.
+    // A grass instance supplies its projected bend and two motion bytes.
+    BISTRO_LOCATION(5) float2 bend_uv : TEXCOORD5;
+    BISTRO_LOCATION(6) nointerpolation uint bend_bits : TEXCOORD6;
     float4 pixel : SV_Position;
     bool front : SV_IsFrontFace;
 };
@@ -65,8 +65,8 @@ Sample main(Input i) {
     // beside transmission at the source maps' precision, leaving the
     // original FP32 receiver position and both normals untouched.
     float tail = s.roughness;
-    if (s.woodland == 0u && any(i.lightmap_uv != 0.)) {
-        float2 shift = i.lightmap_uv;
+    if (s.woodland == 0u && i.bend_bits != 0u) {
+        float2 shift = i.bend_uv;
         int2 q = int2(round(sign(shift) * min(63., sqrt(abs(shift)) * 512.)));
         if (any(q != 0)) {
             uint2 code = uint2(q + 63);

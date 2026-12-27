@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn each_reduced_blade_starts_on_a_distinct_original_node() {
+    for species in [Species::Konara, Species::Arakashi, Species::Yamatsutsuji] {
+        for id in 0..flush::FORMS {
+            let d = species.design();
+            let form = flush::form(&d, id);
+            for (lod, stride) in [(0, 7), (1, 4)] {
+                let mesh = mesh::reduced(&form, false, lod, &mut Vec::new());
+                let mut vertices = mesh.vertices.chunks_exact(stride);
+                let mut original = Vec::new();
+                for twig in &form.twigs {
+                    let n = twig.leaves.len();
+                    let mut kept = Vec::new();
+                    let count = if lod == 0 { n } else { n.div_ceil(2) };
+                    for _ in 0..count {
+                        let row = vertices.next().unwrap();
+                        let u = ((4. * row[0].uv[0]).floor() + 0.5) * 0.25;
+                        let t = (u - row[0].uv[0]) / (row[1].uv[0] - row[0].uv[0]);
+                        let mid = row[0].position + (row[1].position - row[0].position) * t;
+                        let index = twig
+                            .leaves
+                            .iter()
+                            .position(|b| (b.base - mid).length() < 1e-6)
+                            .unwrap();
+                        kept.push(index);
+                        original.push(&twig.leaves[index]);
+                    }
+                    assert_eq!(kept[0], 0, "missing terminal bud");
+                    assert!(kept.windows(2).all(|w| w[0] < w[1]));
+                    // Phyllotaxis alternates sides after the terminal blade.
+                    assert!(kept[1..].windows(2).all(|w| w[0] % 2 != w[1] % 2));
+                }
+                assert!(vertices.next().is_none() && vertices.remainder().is_empty());
+                if lod == 1 {
+                    // Counts of retained leaves on a twig are three or four.
+                    for start in 0..12 {
+                        let group = mesh::small_leaves(&form, id, start);
+                        for (j, blade) in group.iter().copied().enumerate() {
+                            assert!(original.iter().any(|&b| std::ptr::eq(b, blade)));
+                            assert!(group[..j].iter().all(|&b| !std::ptr::eq(b, blade)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shadow_leader_spans_the_reduced_tree_without_the_crown() {
     use sashiko_vegetation::{cooked::woodland::facets, model::validate};
     for species in Species::ALL {
@@ -35,7 +83,13 @@ fn crowns_share_a_skeleton_across_all_lods() {
         let levels = tree.asset.lods.each_ref().map(Level::triangles);
         eprintln!("{species:?} {levels:?} h={}", tree.asset.height);
         assert!(levels[0] > levels[1] && levels[1] > levels[2]);
-        assert!(levels[0] < 1_400_000 && levels[1] < 300_000 && levels[2] < 26_000);
+        assert!(levels[0] < 1_400_000 && levels[1] < 300_000);
+        let limit = match species {
+            Species::Konara | Species::Arakashi => 45_000,
+            Species::Sugi => 26_000,
+            Species::Yamatsutsuji => 13_000,
+        };
+        assert!(levels[2] < limit);
         let top = tree.asset.lods[0]
             .foliage
             .vertices

@@ -4,8 +4,10 @@ use super::*;
 mod blade;
 mod foot;
 mod sweep;
+mod twig;
 use crate::geometry::{radial, tangent_frame};
 use std::f32::consts::TAU;
+use twig::Twig;
 
 fn facing(v: Vec3, fallback: Vec3) -> Vec3 {
     let n = v.normalize_or_zero();
@@ -93,72 +95,6 @@ impl Spray {
     }
 }
 
-/// A thin woody connection, down to the actual attachment point in the
-/// reduced skeleton. No dependence on a particular opaque pixel of a leaf.
-fn twig(wood: &mut Mesh, a: Vec3, b: Vec3, r: f32, h: f32, compact: bool) {
-    let v = b - a;
-    if v.dot(v) < 1e-9 {
-        return;
-    }
-    let length = v.length();
-    let f = v / length;
-    let side = radial(f, 0.);
-    let down = side.cross(f);
-    let i = wood.vertices.len() as u32;
-    // Parameterize along the wood, including horizontal stems.
-    let origin = 0.17 * a.x() + 0.38 * a.z();
-    let offset = 0.72 - a.y() * 0.53;
-    let mut point = |p: Vec3, n: Vec3, tangent: Vec3, u: f32, t: f32| {
-        wood.vertices.push(Vertex {
-            position: p,
-            normal: n,
-            uv: [origin + u, offset - t * 1.83],
-            tangent: tangent_frame(n, tangent, -1.),
-            wind: [(p.y() / h).clamp(0., 1.).powi(2), 0.],
-        });
-    };
-    if compact {
-        point(a - side * r, down, side, 0., 0.);
-        point(a + side * r, down, side, r * 4., 0.);
-        point(b, down, side, r * 2., length);
-        wood.indices.extend([i, i + 1, i + 2]);
-        return;
-    }
-    // One pointed end, embedded base. No exposed tube mouth where the
-    // terminal leader takes over from the thicker axis beneath it.
-    let sides = if r >= 0.006 {
-        6
-    } else if r >= 0.0028 {
-        4
-    } else {
-        3
-    };
-    let base = a - f * (r * 0.74);
-    let extent = r * TAU / 0.62;
-    let slope = (r / length).min(1.);
-    let mut prev = i;
-    for k in 0..=sides {
-        let t = k as f32 / sides as f32;
-        let ray = radial(f, t * TAU);
-        let n = facing(ray + f * slope, ray);
-        let across = f.cross(ray);
-        point(base + ray * r, n, across, t * extent, 0.);
-        if k > 0 {
-            let mid = radial(f, (t - 0.5 / sides as f32) * TAU);
-            point(
-                b,
-                facing(mid + f * slope, mid),
-                f.cross(mid),
-                (t - 0.5 / sides as f32) * extent,
-                length,
-            );
-            let j = i + 2 * k;
-            wood.indices.extend([prev, j - 1, j]);
-            prev = j - 1;
-        }
-    }
-}
-
 // Enclose the axes of the actual finer needles. The first reduction
 // also retains a regular subsequence of the exposed spiral.
 fn scaly_tip(mesh: &mut Mesh, twig: &flush::Twig, lod: usize) {
@@ -207,6 +143,28 @@ fn scaly_tip(mesh: &mut Mesh, twig: &flush::Twig, lod: usize) {
         }
     }
 }
+
+// Keep the bud, then alternate between the near and far member
+// of each adjacent pair. A stride of two would keep only one side.
+fn retained(twig: usize, slot: usize) -> usize {
+    if slot == 0 {
+        return 0;
+    }
+    slot * 2 - (slot + twig) % 2
+}
+
+// Each pass around the shoot picks the next leaf kept at LOD 1.
+// The two groups of four also seed the LOD 3 volume reduction.
+pub(super) fn small_leaves(shape: &flush::Form, form: usize, start: usize) -> [&flush::Blade; 8] {
+    let count = shape.twigs.len();
+    std::array::from_fn(|j| {
+        let twig = (j + form) % count;
+        let leaves = &shape.twigs[twig].leaves;
+        let index = start + j % count + j / count;
+        &leaves[retained(twig, index % leaves.len().div_ceil(2))]
+    })
+}
+
 pub(super) fn reduced(
     form: &flush::Form,
     cedar: bool,
@@ -224,33 +182,30 @@ pub(super) fn reduced(
                 continue;
             }
         }
-        let step = if cedar {
-            10
-        } else if lod == 0 {
-            1
-        } else {
-            3
-        };
-        for blade in twig.leaves.iter().step_by(step) {
-            if lod == 0 {
-                let [x, y, z] = blade.base.to_array();
-                let [a, b, c] = blade.span.to_array();
-                let [u, v, w] = blade.right.to_array();
-                controls.push([
-                    x,
-                    y,
-                    z,
-                    blade.roll,
-                    a,
-                    b,
-                    c,
-                    blade.arch,
-                    u,
-                    v,
-                    w,
-                    blade.cell as f32,
-                ]);
+        if lod == 1 {
+            for slot in 0..twig.leaves.len().div_ceil(2) {
+                twig.leaves[retained(j, slot)].emit(&mut mesh, 1., false, lod);
             }
+            continue;
+        }
+        for blade in twig.leaves.iter().step_by(if cedar { 10 } else { 1 }) {
+            let [x, y, z] = blade.base.to_array();
+            let [a, b, c] = blade.span.to_array();
+            let [u, v, w] = blade.right.to_array();
+            controls.push([
+                x,
+                y,
+                z,
+                blade.roll,
+                a,
+                b,
+                c,
+                blade.arch,
+                u,
+                v,
+                w,
+                blade.cell as f32,
+            ]);
             blade.emit(&mut mesh, 1., cedar, lod);
         }
     }
@@ -268,43 +223,31 @@ impl Crown<'_> {
         let lod = self.lod;
         let f = cluster.fan;
         let cedar = d.species == Species::Sugi;
+        let twig = Twig::at(lod, cedar);
         // If the parent was shortened or skipped, bridge only the gap
         // to the original bud. No lateral or leaf has to be stretched.
         if lod > 0 {
-            twig(
-                wood,
-                anchor,
-                f.base,
-                d.shoot_span() * 0.029,
-                d.height_m,
-                true,
-            );
+            twig.emit(wood, anchor, f.base, d.shoot_span() * 0.029, d.height_m);
         }
-        twig(
+        twig.emit(
             wood,
             f.base,
             f.tip,
             d.shoot_span() * [0.0125, 0.016, 0.025][lod],
             d.height_m,
-            lod > 0,
         );
         for (i, s) in cluster.shoots.iter().enumerate() {
             let node = f.base + (f.tip - f.base) * s.node;
             if lod == 2 && !cedar {
-                // Four independent leaves, chosen from the first thinning.
-                // One cluster per shoot means a continuous density field as
-                // opposed to stretching a branch image over several shoots.
                 let shape = &self.forms[s.form];
                 let size = if d.species == Species::Yamatsutsuji {
-                    1.89
+                    1.335
                 } else {
-                    2.247
+                    1.585
                 };
-                twig(wood, node, s.tip, d.shoot_span() * 0.016, d.height_m, true);
-                for j in 0..4 {
-                    let branch = &shape.twigs[(j + s.form) % shape.twigs.len()];
-                    let k = 3 * ((i + j + s.tone) % branch.leaves.len().div_ceil(3));
-                    branch.leaves[k].small(mesh, s, d.height_m, size);
+                twig.emit(wood, node, s.tip, d.shoot_span() * 0.016, d.height_m);
+                for blade in small_leaves(shape, s.form, i + s.tone) {
+                    blade.small(mesh, s, d.height_m, size);
                 }
                 continue;
             }
@@ -324,7 +267,7 @@ impl Crown<'_> {
                 let size = f.span * 1.41;
                 let base = node + (s.base - node) * 0.22;
                 if (base - node).length() > 0.018 {
-                    twig(wood, node, base, 0.006, d.height_m, true);
+                    twig.emit(wood, node, base, 0.006, d.height_m);
                 }
                 Spray {
                     base,
@@ -339,16 +282,15 @@ impl Crown<'_> {
                 continue;
             }
             let r = d.shoot_span();
-            twig(wood, node, s.tip, r * 0.0089, d.height_m, lod > 0);
+            twig.emit(wood, node, s.tip, r * 0.0089, d.height_m);
             if !cedar {
                 for branch in self.forms[s.form].twigs.iter().skip(1) {
-                    twig(
+                    twig.emit(
                         wood,
                         s.pose.point(branch.base),
                         s.pose.point(branch.tip),
                         r * 0.0036,
                         d.height_m,
-                        lod > 0,
                     );
                 }
             }

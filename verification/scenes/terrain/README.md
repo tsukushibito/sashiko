@@ -423,7 +423,7 @@ python -B "$project/satoyama.py" --assets $assets --bin $bin --out $meadow --pub
 $opts = @('--scene','terrain-rain-gi','--assets',"$meadow/assets",
           '--width','1920','--ground-vt','960','--source',"$meadow/Satoyama.json",
           '--landscape-sectors',"$meadow/Sectors",'--frame-thread','high-qos',
-          '--max-fps','60','--present-mode','fifo','--rain-mm-h','0')
+          '--present-mode','fifo','--rain-mm-h','0')
 & $lab @opts --satoyama meadow
 ```
 
@@ -478,7 +478,8 @@ cargo sashiko --project examples/terrain-walk package --assets "$meadow/player" 
 区画の入替を伴う `gallery`、`flight`、`oak-travel` は、全体の確保件数を記録しつつ
 定常時のゼロ件を要求する `--memory-start` を外して測ります。
 
-上限なしでは `$opts` の `'--max-fps','60','--present-mode','fifo'` を
+この測定の FIFO は 60 Hz の画面に同期します。更新頻度の違う画面では上限も変わります。
+アプリ側でも制限するには `--max-fps 60` を加えます。同期を外して測るには `$opts` の `'--present-mode','fifo'` を
 `'--present-mode','immediate'` に置き換えます。測定中は画面を最前面に保ちます。
 `ms.combined_gpu` は描画グラフ、地表ページ、区画転送、提示の GPU 時間をフレームごとに足した値です。
 平均 fps は 1,000 を `ms.interval.mean` で割ります。

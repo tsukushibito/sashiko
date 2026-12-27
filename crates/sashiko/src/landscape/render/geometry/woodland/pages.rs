@@ -141,6 +141,22 @@ impl Pages {
         Self(pages)
     }
 
+    /// A camera can be next to a bough, far from its supporting trunk.
+    /// Use the centres of visible leaf groups so a gap in a fork counts
+    /// as empty space. Work only from the prepared LOD 1 partition.
+    pub(super) fn nearest(&self, lens: Lens, extent: [u32; 2], pose: Transform) -> f32 {
+        let frustum = Frustum::new(lens, extent, pose);
+        let mut d2 = f32::INFINITY;
+        for page in &self.0 {
+            if frustum.visible(page) {
+                let point = Vec3::from(pose.transform_point(page.center.to_array()));
+                let v = point - lens.eye;
+                d2 = d2.min(v.dot(v));
+            }
+        }
+        d2.max(0.01).sqrt()
+    }
+
     pub(super) fn ranges(&self, frustum: &Frustum) -> Ranges {
         let mut ranges = Ranges::default();
         let mut start = 0;

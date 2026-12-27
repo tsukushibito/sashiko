@@ -298,34 +298,29 @@ pub struct Woodland {
     pub counts: WoodlandCounts,
 }
 
-fn surface(mesh: &Mesh, bark: bool, casts: bool) -> Result<MeshData> {
+/// Bark uses its original UV chart for both texture channels. Only the
+/// LOD 2 branches are large enough to benefit from partitioning for VSM.
+/// Cull the small stem and light-facing crown as whole instances.
+enum Surface {
+    Bark,
+    BranchShadow,
+}
+fn surface(mesh: &Mesh, kind: Surface) -> Result<MeshData> {
     use sashiko_renderer_pbr::mesh::ShadowPartition::Spatial;
-    if !bark && !casts {
-        return mesh.render_mesh();
-    }
     let vertices = mesh
         .vertices
         .iter()
         .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    if !bark {
-        return Ok(MeshData::surface_with_shadow_meshlets(
-            &vertices,
-            &mesh.indices,
-            Spatial,
-        )?);
-    }
-    let chart: Vec<_> = mesh.vertices.iter().map(|v| v.uv).collect();
-    if casts {
-        Ok(MeshData::surface_uv1_with_shadow_meshlets(
-            &vertices,
-            &chart,
-            &mesh.indices,
-            Spatial,
-        )?)
-    } else {
-        Ok(MeshData::surface_uv1(&vertices, &chart, &mesh.indices)?)
-    }
+    Ok(match kind {
+        Surface::Bark => {
+            let chart: Vec<_> = mesh.vertices.iter().map(|v| v.uv).collect();
+            MeshData::surface_uv1(&vertices, &chart, &mesh.indices)?
+        }
+        Surface::BranchShadow => {
+            MeshData::surface_with_shadow_meshlets(&vertices, &mesh.indices, Spatial)?
+        }
+    })
 }
 
 impl Woodland {
@@ -444,7 +439,11 @@ impl Woodland {
             for lod in 0..3 {
                 for (i, part) in m.parts.iter().enumerate() {
                     let mesh = &part.levels[lod];
-                    let vertex = surface(mesh, i == 0, lod == 2 && i == 1)?;
+                    let vertex = match (i, lod) {
+                        (0, _) => surface(mesh, Surface::Bark)?,
+                        (1, 2) => surface(mesh, Surface::BranchShadow)?,
+                        _ => mesh.render_mesh()?,
+                    };
                     group.push(Piece {
                         mesh: meshes.create(vertex)?,
                         triangles: mesh.indices.len() / 3,
@@ -476,21 +475,21 @@ impl Woodland {
             crowns.push(ridge::Crown::new(&volumes[1], m.canopy.height()));
             for shape in &volumes {
                 group.push(Piece {
-                    mesh: meshes.create(surface(shape, false, false)?)?,
+                    mesh: meshes.create(shape.render_mesh()?)?,
                     triangles: shape.indices.len() / 3,
                     materials: atlas[key][1],
                 });
             }
             let stem = facets::stem(&m.parts[0].levels[2]);
             group.push(Piece {
-                mesh: meshes.create(surface(&stem, true, true)?)?,
+                mesh: meshes.create(surface(&stem, Surface::Bark)?)?,
                 triangles: stem.indices.len() / 3,
                 materials: atlas[key][0],
             });
             for (view, shape) in surfaces.into_iter().enumerate() {
                 let crown = facets::crown(shape, view, &m.parts[1].levels[0]);
                 group.push(Piece {
-                    mesh: meshes.create(surface(&crown, false, true)?)?,
+                    mesh: meshes.create(crown.render_mesh()?)?,
                     triangles: crown.indices.len() / 3,
                     materials: distant,
                 });
@@ -614,14 +613,35 @@ impl Woodland {
                     // also covers an eye inside a tall tree's crown.
                     let weight = (v.dot(forward) / linear + 0.12).clamp(0.45, 1.);
                     s.importance = weight + (1. - weight) * (1. - depth / 4.).clamp(0., 1.);
-                    let error = s.errors[0] * s.detail * s.importance;
-                    budget.observe(error * focal / depth);
+                    let scale = s.detail * s.importance * focal / depth;
+                    budget.observe(s.errors[0] * scale);
+                    let tree = &p.models[s.key];
+                    budget.count(s.errors[2] * scale, tree[2 * PARTS + 1].triangles);
                 }
                 p.order.push((d2, i, visible, casts));
             }
         }
         p.order
             .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let reach = budget.reach();
+        let mut tips = detail::Tips::default();
+        for (rank, &(d2, i, visible, _)) in p.order.iter().take(pages::LIMIT).enumerate() {
+            let s = &p.sites[i];
+            if !visible || p.sprigs[s.key].is_some() || s.detail <= 0. {
+                continue;
+            }
+            // The stem can be far off axis while its nearest leaves
+            // cover the screen. At twice the usual projected error the
+            // two most exposed broadleaf crowns can hold on to LOD 1.
+            let range = s.errors[1] * focal * s.detail / 2.;
+            if d2 < (range * 1.25 + s.radius).powi(2) {
+                let pose = s
+                    .pose
+                    .with_translation((s.root + Vec3::Y * s.lift).to_array())?;
+                let near = p.foliage[s.key][1].nearest(lens, extent, pose);
+                tips.offer(rank, range / near);
+            }
+        }
         for (rank, &(d2, i, visible, casts)) in p.order.iter().enumerate() {
             let site = &mut p.sites[i];
             let detailed = rank < DETAILED;
@@ -715,20 +735,23 @@ impl Woodland {
             // Graph bark stages consume the entire LOD word. Keep the
             // neighbouring-canopy payload on the typed leaf passes only.
             let canopy = pose.with_foliage_occlusion(sky, direct);
-            let errors = if detailed {
-                budget.balance(
-                    site.errors.map(|x| x * site.detail * site.importance),
-                    group[PARTS + 1].triangles,
-                )
-            } else {
-                site.history = Default::default();
-                [0.; 4]
-            };
             let distance = facets::distance(
                 depth,
                 site.center.y() + site.lift - camera.eye.y(),
                 site.height,
             );
+            let errors = if detailed {
+                let mut errors = budget.balance(
+                    site.errors.map(|x| x * site.detail * site.importance),
+                    group[PARTS + 1].triangles,
+                    reach,
+                );
+                tips.keep(rank, distance / focal, &mut errors);
+                errors
+            } else {
+                site.history = Default::default();
+                [0.; 4]
+            };
             let selection = site.history.select(errors, focal, distance, 1.);
             for layer in selection.layers(255) {
                 let level = layer.level;

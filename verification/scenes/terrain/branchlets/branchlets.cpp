@@ -45,9 +45,12 @@ constexpr auto VERTEX = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
 constexpr auto INDEX = D3D12_RESOURCE_STATE_INDEX_BUFFER;
 constexpr auto STORAGE = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
+enum Geometry : UINT { Broadleaf, Cedar, CedarTip };
 struct Header {
-    UINT cedar, forms, shoots, local, leaves, indices;
+    UINT kind, forms, shoots, local, leaves, indices;
     float height;
+    UINT vertices() const { return kind == CedarTip ? 6u : kind == Cedar ? 3u : 7u; }
+    UINT indexCount() const { return kind == CedarTip ? 15u : kind == Cedar ? 3u : 18u; }
 };
 struct Form {
     UINT start, count, first, size;
@@ -160,7 +163,7 @@ struct Study {
                     throw std::runtime_error("invalid shoot address");
             }
         } else if (kind == Check::Indices) {
-            const UINT n = h.cedar ? 3 : 7;
+            const UINT n = h.vertices();
             for (UINT i = 0; i < h.leaves * h.indices; ++i) {
                 UINT vertex;
                 std::memcpy(&vertex, static_cast<const char *>(data) + i * sizeof(vertex), sizeof(vertex));
@@ -219,9 +222,9 @@ struct Study {
         h = read<Header>(in);
         if (!h.forms || !h.local || !h.leaves || !h.shoots || !std::isfinite(h.height) ||
             h.height <= 0 || h.forms > 96 || h.local > 100000 || h.leaves > 2000000 ||
-            h.shoots > 65536 || h.cedar > 1 || h.indices != (h.cedar ? 3u : 18u))
+            h.shoots > 65536 || h.kind > CedarTip || h.indices != h.indexCount())
             throw std::runtime_error("invalid header");
-        stride = (h.cedar ? 3 : 7) * 48;
+        stride = h.vertices() * 48;
         UINT64 total = 0;
         for (UINT i = 0; i < h.forms; ++i) {
             auto form = read<Form>(in);
@@ -316,7 +319,8 @@ struct Study {
         auto compile = [&](UINT mode, const char *entry, const char *target) {
             std::string key = std::to_string(mode);
             D3D_SHADER_MACRO defines[] = {
-                {"MODE", key.c_str()}, {"CEDAR", h.cedar ? "1" : "0"}, {nullptr, nullptr}};
+                {"MODE", key.c_str()}, {"CEDAR", h.kind == Broadleaf ? "0" : "1"},
+                {"TIP", h.kind == CedarTip ? "1" : "0"}, {nullptr, nullptr}};
             Blob shader, log;
             auto hr = D3DCompileFromFile(L"branchlets.hlsl", defines, nullptr, entry, target,
                                          D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_ENABLE_STRICTNESS,

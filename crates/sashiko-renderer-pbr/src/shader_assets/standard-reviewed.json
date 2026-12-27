@@ -11,8 +11,8 @@
     "forward/character_vertex.hlsli": "2c00fb5545272515328d5cf7729c072c36ca6c2de0c112dfaea48fe266f5579f",
     "forward/forward_plus.comp.hlsl": "2e459b11c3f1811799b38dd43076371b615d79e8a4c173a127b7ff06e58d8794",
     "forward/meadow_light.frag.hlsl": "35da22a6f4718e54678db0891b0bb509b565455cf552034e0f42cab0ab90ef02",
-    "forward/meadow_surface.frag.hlsl": "c7e3befae86d49377efad8d7b2ce1d30d9b6312a9db1e57017b4914c6381bcc2",
-    "forward/meadow_surface.vert.hlsl": "39fce26851865786c3e4ba6ca096a62d44c59b30c4108959958b2aecb400badd",
+    "forward/meadow_surface.frag.hlsl": "a5ba5c5474f78358e49a9a0359c945a1c3d77687b3905956d75b9b906c031d78",
+    "forward/meadow_surface.vert.hlsl": "55ae07efef18d3d38018f7b319039fa21ce1c5cc7353912147c65ff595a687d5",
     "forward/meadow_water.hlsli": "d1be00a00a211f15f008e2cdf7e450552f3512c5ac4788d862019b4f8e88d987",
     "forward/pbr.frag.hlsl": "63772d54382aea9ddf5cf9ff73bda4a09effabd15fa95d20df508ace73bcc871",
     "forward/pbr.vert.hlsl": "168eeeca78537e6a26d96591596489a38bee43126a5b66d9eae46d46ef4836dc",
@@ -1705,16 +1705,16 @@
       "spirv-reflection.json": "639c206935974f15bddf748ddbbdf2a5cdb2e11d185e183f69952e31f00d402e"
     },
     "meadow_surface.vert": {
-      "spv": "867cb9dcc7bcc435ed0d7a0ddbd8e904b9939022245f8d3f3380fda6e02976cc",
-      "dxil": "b380c164ce1a853b5cec01e4a06e7b6ad3a2842af5ba5e60a3c2331d4e4eb1cf",
-      "reflection.txt": "a655fe9a937b7f0301b338146fe020ff942ffaa1337421ee21514fac33b57622",
+      "spv": "108a39673492982dfe96eeac83408d0aa95a11cd2f9a9c9f227c8e97853db907",
+      "dxil": "6e44cbf2dd8cbf31b1d7735181083e956f3633c07419b836568d2cac29b91111",
+      "reflection.txt": "7418d358d16d372f69e3736825b195e9f3f4d381c4b4efdfb8d6f9b43270fa27",
       "spirv-reflection.json": "c516daef21d9397c651ab5b82cec2cbfb8f2e8bb69a614bdd85204f140b8796e"
     },
     "meadow_surface.frag": {
-      "spv": "4ebf9e2da3753e456fd2b1d1fc2c9f15c72daf961cb8d76df8c6478b1e812e44",
-      "dxil": "daf5718ec47ff4e50d377cd756e62084d1e50703e5ccc85d6ff7c1e3080984ed",
-      "reflection.txt": "33b165bd2b03f6a5b5ad1f066210687d655b07ad22baace3b5272ce752cf4548",
-      "spirv-reflection.json": "476f02cfd39eb5207e3998217240c91caa1fc1d05efcf14ee9e066a45baff290"
+      "spv": "167b7956fbff696f4544e86def94c74357acc06c052eaa18d0cc9f9114941856",
+      "dxil": "5f266e767627101a5102fd76806c616d77cca8a68a7efee49ab149bc64119b3d",
+      "reflection.txt": "fd508eeef3c5ec9f8d31f22d7b902e59206032c45fe477fd111ed86d4ab09313",
+      "spirv-reflection.json": "946539ce47eb35b0c1f4f544dc0cb0434c473e2fc0282ee86885547a403811f0"
     },
     "meadow_light.frag": {
       "spv": "03d62752ab5b53c237e4125aa68cc0de77573ea833488bba8910dcdff20f1120",

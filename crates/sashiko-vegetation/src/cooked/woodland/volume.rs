@@ -21,8 +21,8 @@ fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     let a = v.normalize_or_zero();
     if a.dot(a) > 0.99 { a } else { fallback }
 }
-// Each reduced broadleaf shoot has four triangular leaves. Its final
-// size, orientation and pigmentation follow these same surviving blades.
+// Each reduced broadleaf shoot provides two groups of four triangular
+// leaves. Each group contributes one bud with its own position and frame.
 fn rosettes(leaves: &Mesh) -> Result<Vec<Bud>, Error> {
     let (chunks, tail) = leaves.vertices.as_chunks::<12>();
     if !tail.is_empty() || chunks.is_empty() {

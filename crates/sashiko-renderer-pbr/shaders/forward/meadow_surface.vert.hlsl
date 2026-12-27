@@ -13,10 +13,10 @@ struct Output {
     BISTRO_LOCATION(2) float4 tangent : TEXCOORD2;
     BISTRO_LOCATION(3) float2 uv : TEXCOORD3;
     BISTRO_LOCATION(4) nointerpolation uint flags : TEXCOORD4;
-    // Match the full transformed vertex signature, including the DXIL
-    // register assigned to SV_Position. Only unbaked crowns use this pass.
-    BISTRO_LOCATION(5) float2 lightmap_uv : TEXCOORD5;
-    BISTRO_LOCATION(6) nointerpolation uint lightmap_slot : TEXCOORD6;
+    // Unbaked pbr_transformed crowns supply zero in the chart slots.
+    // A grass instance supplies its projected bend and two motion bytes.
+    BISTRO_LOCATION(5) float2 bend_uv : TEXCOORD5;
+    BISTRO_LOCATION(6) nointerpolation uint bend_bits : TEXCOORD6;
     float4 pixel : SV_Position;
 };
 
@@ -31,9 +31,11 @@ Output main(BISTRO_LOCATION(0) float3 grid : TEXCOORD0, uint index : SV_Instance
     o.flags = v.mask << 1;
     // The unbaked wind stream can use the otherwise empty chart varying.
     // Project only the change of bend. Camera motion comes from depth.
-    o.lightmap_uv = 0.;
+    o.bend_uv = 0.;
+    o.bend_bits = 0u;
     [branch] if (grid.z >= 0. && grid.z < 16.) {
         uint packed = uint(asfloat(transform_table.Load(address + 68u)));
+        o.bend_bits = (packed >> 8u) & 0xffffu;
         float2 delta = float2(int(packed << 16u) >> 24, int(packed << 8u) >> 24) / 3072.;
         float3 radial = v.position - asfloat(transform_table.Load4(address)).xyz;
         float3 shift = float3(delta.x, 0., delta.y) * max(0., radial.y);
@@ -42,9 +44,8 @@ Output main(BISTRO_LOCATION(0) float3 grid : TEXCOORD0, uint index : SV_Instance
         float4 clip = project_scene(camera.view_projection, v.position);
         float4 old = clip + camera.view_projection[0] * shift.x
                          + camera.view_projection[1] * shift.y + camera.view_projection[2] * shift.z;
-        o.lightmap_uv = (old.xy / max(old.w, 0.02) - clip.xy / max(clip.w, 0.02)) * 0.5;
+        o.bend_uv = (old.xy / max(old.w, 0.02) - clip.xy / max(clip.w, 0.02)) * 0.5;
     }
-    o.lightmap_slot = 0;
     o.pixel = project_vertex(camera.view_projection, v.position);
     return o;
 }

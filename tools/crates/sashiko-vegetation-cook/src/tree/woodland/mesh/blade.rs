@@ -12,14 +12,16 @@ impl Blade {
         let across = self.right.normalize_or_zero();
         let direction = self.span.normalize_or_zero();
         let first = mesh.vertices.len() as u32;
-        let scale = if lod == 0 { 1. } else { 1.324 };
+        let scale = if lod == 0 { 1. } else { 1.119 };
         let mut vertex = |s: f32, t: f32| {
             let lean = (t - 0.5) * self.roll;
             let axis = direction + normal * (self.arch * 4. * (1. - 2. * t));
             let side = across + normal * lean;
-            let offset = if cedar { 0. } else { 0.17 * s.abs() };
+            // The basal row has no midrib vertex. A fold there would
+            // lift both corners (including their midpoint) off the twig.
+            let offset = if cedar || t == 0. { 0. } else { 0.17 * s.abs() };
             let center = self.span * t + normal * (length * 4. * self.arch * t * (1. - t));
-            let span = self.right.length() * if lod == 0 { 1. } else { 1.464 };
+            let span = self.right.length() * if lod == 0 { 1. } else { 1.232 };
             let p = self.base + center * scale + (side * s + normal * offset) * span;
             let tangent = side + normal * (0.17 * s.signum());
             let n = facing(tangent.cross(axis), normal);

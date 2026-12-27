@@ -1,5 +1,5 @@
 // An isolated D3D12 vertex throughput comparison. Geometry and placement
-// match the Studio L0 export. Use one common cutout/lighting pixel shader.
+// match the Studio L0 or the original close-up. All paths share one PS.
 // 0 = expanded mesh, 1 = instance local geometry, 2 = build from local
 // controls, 3 = one generated stream of every control + frame index.
 struct Frame { float4 m[3]; };
@@ -46,7 +46,14 @@ Input place(Input v, uint frame) {
 }
 
 Input generate(uint id, uint frame) {
-#if CEDAR
+#if TIP
+    static const float2 grid[6] = {
+        float2(-.38,0.),float2(.38,0.),float2(-.49,.41),
+        float2(0.,.46),float2(.49,.41),float2(0.,1.)
+    };
+    float2 st=grid[id%6];
+    Blade b=blades[controlOffset+id/6];
+#elif CEDAR
     static const float2 grid[3] = {float2(-.5,0.),float2(.5,0.),float2(0.,1.)};
     float2 st=grid[id%3];
     Blade b=blades[controlOffset+id/3];
@@ -64,19 +71,28 @@ Input generate(uint id, uint frame) {
     tile&=15;
 #endif
     float s=st.x, t=st.y;
+#if TIP
+    // The original awl has two facets and a curved central ridge.
+    float3 n=cross(normalize(b.right.xyz),normalize(b.span.xyz));
+#else
     float3 n=normalize(cross(b.right.xyz,b.span.xyz));
+#endif
     float3 side=normalize(b.right.xyz)+n*((t-.5)*b.base.w);
     float3 along=normalize(b.span.xyz)+n*(b.span.w*4.*(1.-2.*t));
     float3 center=b.span.xyz*t+n*(length(b.span.xyz)*4.*b.span.w*t*(1.-t));
+#if TIP
+    float3 tan=side+n*(s*.76);
+    float offset=.38*abs(s);
+#else
     float3 tan=side+n*(.17*(s<0.?-1.:1.));
+    float offset=CEDAR || t==0. ? 0. : .17*abs(s);
+#endif
     Input v;
     v.normal=normalize(cross(tan, along));
     v.tangent=float4(normalize(tan),-1.);
 #if CEDAR
-    float offset=0.;
     float2 tex=float2(.5+s*.046875,.625-t*.25);
 #else
-    float offset=.17*abs(s);
     float2 tex=float2(.5+s,.976-.94*t);
 #endif
     v.position=b.base.xyz+center+(side*s+n*offset)*length(b.right.xyz);
@@ -95,7 +111,7 @@ Interpolants vs(
 #else
     Input v=generate(index,frameOffset+instance);
 #endif
-    float3 center=float3(0.,height*(distanceRatio<1.?.73:.5),0.);
+    float3 center=float3(0.,height*(!TIP && distanceRatio<1.?.73:.5),0.);
     float3 eye=float3(sin(orbit)*.989,.147,cos(orbit)*.989);
     float3 right=float3(cos(orbit),0.,-sin(orbit));
     float3 up=cross(eye,right);

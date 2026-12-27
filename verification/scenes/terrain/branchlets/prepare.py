@@ -1,10 +1,12 @@
 """Extract the individual game leaves from a Studio batch, before measurement."""
+import argparse
 import json
 import struct
-import sys
 from pathlib import Path
 
 import numpy as np
+
+import tip
 
 
 class Stream:
@@ -34,9 +36,13 @@ def leaves(vertices, cedar):
     return vertices[:, :12].copy()
 
 
-def prepare(src, dest):
+def prepare(src, dest, patch=False):
     model = json.loads((src / "tree.json").read_bytes())
     cedar = json.loads((src / "preset.json").read_bytes())["species"] == "sugi"
+    if patch and not cedar:
+        raise ValueError("--needle-patch requires a cedar specimen")
+    if patch:
+        master = json.loads((src / model["woodland"]["original"]).read_bytes())
     tree = Stream(src / "model.tree", b"STW1")
     keys = Stream(src / model["woodland"]["leaf_controls"], b"SBL1")
     assert tree.read() == (2,)
@@ -47,6 +53,52 @@ def prepare(src, dest):
     height, scale = tree.read(2, "f")
     forms, = tree.read()
     assert keys.read() == (forms,)
+    groups = []
+    for form in range(forms):
+        v, _ = tree.mesh()
+        tree.mesh()
+        spurs, = tree.read()
+        assert (spurs > 0) == cedar
+        if patch:
+            axes = tip.needles(tree, spurs)
+        else:
+            for _ in range(spurs):
+                tree.read(6, "f")
+                blades, = tree.read()
+                tree.file.seek(48 * blades, 1)
+        count, = tree.read()
+        trs = np.fromfile(tree.file, "<f4", count * 12).reshape(count, 4, 3)
+        trs[:, :, 1] *= scale
+        frames = trs.transpose(0, 2, 1).copy()
+        nc, = keys.read()
+        params = np.fromfile(keys.file, "<f4", nc * 12).reshape(nc, 12)
+        if patch:
+            params = np.vstack(axes)
+            shape = tip.specimen(src, master, form, axes)
+        else:
+            shape = leaves(v, cedar)
+        groups.append((frames, params, shape))
+    tree.file.close()
+    keys.file.close()
+
+    if patch:
+        triangle = tip.INDICES
+        groups, reference, height = tip.cluster(groups, height)
+    else:
+        triangle = [0, 1, 2] if cedar else [
+            j for i in range(6) for j in (i, (i + 1) % 6, 6)
+        ]
+        # The Studio export has already applied the inverse-transpose,
+        # tangent orthogonalisation and primitive ordering.
+        doc = json.loads((src / "tree-0.gltf").read_bytes())
+        prim = doc["meshes"][0]["primitives"][1]
+        accessor = doc["accessors"][prim["attributes"]["POSITION"]]
+        v = doc["bufferViews"][accessor["bufferView"]]
+        assert v["byteStride"] == 48
+        reference = np.fromfile(src / "tree-0.bin", "<f4", accessor["count"] * 12,
+                                offset=v["byteOffset"]).reshape(-1, 12)
+        reference = leaves(reference, cedar)
+
     header = []
     frames = []
     controls = []
@@ -54,53 +106,27 @@ def prepare(src, dest):
     table = []
     pose = 0
     leaf = 0
-    triangle = [0, 1, 2] if cedar else [
-        j for i in range(6) for j in (i, (i + 1) % 6, 6)
-    ]
     n = max(triangle) + 1
-    for _ in range(forms):
-        v, _ = tree.mesh()
-        tree.mesh()
-        spurs, = tree.read()
-        assert (spurs > 0) == cedar
-        for _ in range(spurs):
-            tree.read(6, "f")
-            blades, = tree.read()
-            tree.file.seek(48 * blades, 1)
-        count, = tree.read()
-        trs = np.fromfile(tree.file, "<f4", count * 12).reshape(count, 4, 3)
-        trs[:, :, 1] *= scale
-        frames.append(trs.transpose(0, 2, 1).copy())
-        nc, = keys.read()
-        params = np.fromfile(keys.file, "<f4", nc * 12).reshape(nc, 12)
-        controls.append(params)
-        shape = leaves(v, cedar)
+    forms = len(groups)
+    for trs, params, shape in groups:
+        count = len(trs)
+        nc = len(params)
         assert len(shape) == n * nc
+        frames.append(trs)
+        controls.append(params)
         local.append(shape)
         header.append([pose, count, leaf, nc])
         table.append(np.repeat(np.arange(pose, pose + count, dtype=np.uint32), nc))
         pose += count
         leaf += nc
-    tree.file.close()
-    keys.file.close()
     tags = np.concatenate(table)
     size = len(tags)
-    # Reference vertices have already travelled through the game's exact
-    # inverse-transpose, tangent orthogonalisation and primitive ordering.
-    doc = json.loads((src / "tree-0.gltf").read_bytes())
-    prim = doc["meshes"][0]["primitives"][1]
-    accessor = doc["accessors"][prim["attributes"]["POSITION"]]
-    v = doc["bufferViews"][accessor["bufferView"]]
-    assert v["byteStride"] == 48
-    reference = np.fromfile(src / "tree-0.bin", "<f4", accessor["count"] * 12,
-                            offset=v["byteOffset"]).reshape(-1, 12)
-    reference = leaves(reference, cedar)
     assert len(reference) == n * size
     repeated = np.vstack([np.tile(x, (h[1], 1)) for x, h in zip(controls, header)])
     repeated[:, 11] += tags * 16
     indices = np.arange(size, dtype=np.uint32)[:, None] * n + np.array(triangle, np.uint32)
     with dest.open("wb") as out:
-        out.write(struct.pack("<6If", int(cedar), forms, pose, leaf, size, len(triangle), height))
+        out.write(struct.pack("<6If", 2 if patch else int(cedar), forms, pose, leaf, size, len(triangle), height))
         np.array(header, "<u4").tofile(out)
         np.vstack(frames).tofile(out)
         np.vstack(controls).tofile(out)
@@ -125,4 +151,10 @@ def prepare(src, dest):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]), Path(sys.argv[2]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("src", type=Path)
+    parser.add_argument("dest", type=Path)
+    parser.add_argument("--needle-patch", action="store_true",
+                        help="compare the original needles on up to 96 adjacent cedar shoots")
+    args = parser.parse_args()
+    prepare(args.src, args.dest, args.needle_patch)
