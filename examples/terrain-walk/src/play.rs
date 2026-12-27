@@ -162,17 +162,10 @@ pub fn run(
     let start = ground.scene.cameras.first().filter(|_| sky.0.is_some());
     let height = start.map_or(1.62, |c| (c.eye[1] - feet.y()).clamp(1.50, 1.74));
     let eye = feet + Vec3::Y * height;
-    let lens = start.map_or(
-        Lens {
-            eye,
-            yaw: 0.15,
-            pitch: -0.28,
-        },
-        |c| Lens {
-            eye,
-            ..Lens::look(c.eye, c.target)
-        },
-    );
+    let lens = start.map_or(Lens::new(eye, 0.15, -0.28), |c| Lens {
+        eye,
+        ..Lens::look(c.eye, c.target)
+    });
     let scene = TerrainScene {
         ground,
         water,

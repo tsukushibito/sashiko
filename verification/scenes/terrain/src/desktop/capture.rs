@@ -15,6 +15,8 @@ impl Stage {
                     format!("tile-{i:02}")
                 } else if i == geometry::OUTCROP {
                     "bedrock".to_owned()
+                } else if i == geometry::STRUCTURES {
+                    "structures".to_owned()
                 } else if i >= geometry::OBJECTS - 2 {
                     ["cedar-trunks", "cedar-crowns"][i + 2 - geometry::OBJECTS].to_string()
                 } else if i >= geometry::OBJECTS - 4 {
@@ -119,9 +121,9 @@ pub(super) fn shots(
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
-    let gallery = options.satoyama == Some(satoyama::View::Gallery);
-    let frames = if gallery {
-        satoyama::HOLD * satoyama::STATIONS.len() as u32
+    let gallery = options.satoyama.and_then(satoyama::View::gallery_len);
+    let frames = if let Some(count) = gallery {
+        satoyama::HOLD * count as u32
     } else if stage.grass_demo {
         720
     } else if options.still {
@@ -200,7 +202,7 @@ pub(super) fn shots(
                 stage.rt.tick += 1;
             }
         }
-        let save = if gallery {
+        let save = if gallery.is_some() {
             options.all_frames || n.is_multiple_of(satoyama::HOLD)
         } else if options.still {
             n == frames

@@ -222,7 +222,7 @@ impl Grass {
             set.release(m, a)?;
             return Err(e);
         }
-        set.visible.reserve(LIMIT + geometry::OBJECTS + 1);
+        set.visible.reserve(LIMIT + geometry::STATIC_DRAWS);
         Ok(set)
     }
     fn add(

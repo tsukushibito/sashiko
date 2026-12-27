@@ -255,7 +255,11 @@ pub(super) fn run(
     args.options.initial = source;
     if let Some(view) = args.options.satoyama {
         if args.options.initial.is_none() {
-            args.options.initial = Some(lab::satoyama::document()?);
+            args.options.initial = Some(if view.valley() {
+                lab::satoyama::valley::document()?
+            } else {
+                lab::satoyama::document()?
+            });
         }
         let doc = args
             .options
@@ -264,6 +268,9 @@ pub(super) fn run(
             .ok_or("missing woodland source")?;
         if doc.scene.woodland.is_empty() {
             return Err("--satoyama requires a woodland document".into());
+        }
+        if view.valley() && lab::satoyama::valley::views(&doc.scene).is_none() {
+            return Err("use satoyama-source --valley for valley cameras".into());
         }
         args.options.pine = Some(pine::View::Woodland(view));
         args.options
@@ -726,11 +733,7 @@ fn capture_lens(
     let h = ground
         .bed_height([x, z])
         .ok_or("meadow route outside terrain")?;
-    Ok(Some(Lens {
-        eye: Vec3::new(x, h + height, z),
-        yaw,
-        pitch,
-    }))
+    Ok(Some(Lens::new(Vec3::new(x, h + height, z), yaw, pitch)))
 }
 impl Stage {
     fn replace(&mut self, renderer: &mut WindowRenderer, cook: TerrainCook) -> Result<()> {
@@ -831,7 +834,7 @@ impl Stage {
             || self.wide_route.is_some_and(|route| route.cut(tick))
             || matches!(
                 self.pine,
-                Some(pine::View::Woodland(satoyama::View::Gallery))
+                Some(pine::View::Woodland(view)) if view.gallery_len().is_some()
             ) && tick > 1
                 && (tick - 1).is_multiple_of(satoyama::HOLD)
             || matches!(self.pine, Some(pine::View::Woodland(satoyama::View::Path)))

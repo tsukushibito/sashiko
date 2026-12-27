@@ -2,6 +2,10 @@
 use crate::TerrainGrid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+mod block;
+pub use block::TerrainBlock;
+mod surround;
+pub use surround::{TerrainRing, TerrainSurround};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,6 +17,12 @@ pub struct TerrainLayout {
     pub daylight: Option<Daylight>,
     pub probes: Option<ProbeSite>,
     pub rocks: Vec<Boulder>,
+    /// Fixed world-space solids, e.g. bridge decks and simple buildings.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<TerrainBlock>,
+    /// Optional low-resolution terrain outside the simulation grid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surround: Option<TerrainSurround>,
     pub plants: Vec<Plant>,
     /// A tree instanced with its own materials and local bark.
     /// Other plants share the static terrain atlas.
@@ -188,6 +198,7 @@ impl TerrainLayout {
         {
             return Err("invalid rock placement");
         }
+        self.validate_scenery(g)?;
         let mut ids = BTreeSet::new();
         if self.plants.len() > Self::PLANT_CAPACITY
             || self
@@ -242,6 +253,16 @@ impl TerrainLayout {
             if !(1..=Self::GROVE_CAPACITY).contains(&count) {
                 return Err("missing grove instances or too many trees");
             }
+        }
+        Ok(())
+    }
+
+    pub fn validate_scenery(&self, g: TerrainGrid) -> Result<(), &'static str> {
+        if self.surround.as_ref().is_some_and(|s| !s.valid()) {
+            return Err("invalid outer terrain rings");
+        }
+        if self.blocks.len() > TerrainBlock::LIMIT || !self.blocks.iter().all(|b| b.valid(g)) {
+            return Err("invalid solid placement or capacity");
         }
         Ok(())
     }

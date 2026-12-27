@@ -470,6 +470,47 @@ cargo sashiko --project examples/terrain-walk package --assets "$meadow/player" 
 いずれも 600 刻みです。`--shots` に `--all-frames` を加えると途中の画像も保存します。
 `path` の終点と始点の間にはカットが入るため、連続した一回の歩行の計測では 600 の倍数だけ準備します。
 
+<a id="satoyama-valley"></a>
+
+### 草原から谷全体を見る
+
+[谷の全景](../../../docs/design/satoyama.md#谷全体の配置)を基準にした、1,024 m 四方の別の原本です。
+主木と踏み跡は元の草原と同じ座標にあります。右ドラッグと WASD、Q/E で飛び回れます。
+Shift を押すと 60 fps で毎秒約 34 m 進みます。数字キーと T は上の草原と同じです。
+
+| キー | 視点 | 見る方向や目印 |
+| --- | --- | --- |
+| F1 | `valley` | 二つの岩峰の奥から橋、草原、下流の集落へ |
+| F2 | `ridge` | 岩峰の間から谷底へ |
+| F3 | `stream` | 上流側のアカマツの根元から渓流へ |
+| F4 | `bridge` | 水際から橋桁と対岸へ |
+| F5 | `forest-road` | 上流に続く林道 |
+| F6 | `fields` | 草原の先の段畑と家並み |
+| F7 | `village` | 集落の道から家屋へ |
+| F8 | `downstream` | 集落の上から草原と岩峰を振り返る |
+
+上のビルド手順の後で `--valley` を付け、新しい出力先を指定します。配布ゲームが不要なら
+`--publish` は省けます。谷の原本を作るコマンドは `& $lab satoyama-source --valley <出力先>` です。
+
+```powershell
+$valley = Join-Path $taskRun 'SatoyamaValley'
+python -B "$project/satoyama.py" --assets $assets --bin $bin --out $valley --valley --publish
+$opts = @('--scene','terrain-rain-gi','--assets',"$valley/assets",
+          '--width','1920','--ground-vt','960','--source',"$valley/Satoyama.json",
+          '--landscape-sectors',"$valley/Sectors",'--frame-thread','high-qos',
+          '--present-mode','fifo','--rain-mm-h','0')
+& $lab @opts --satoyama valley
+& $lab @opts --satoyama valley --satoyama-check --mute
+& $lab @opts --satoyama valley-gallery --shots "$valley/Views" --mute
+```
+
+`valley-gallery` は F1～F8 の順に `060.png`～`480.png`、最後に草原の `540.png` を保存します。
+`satoyama-inspect` は川の連続性と流向、道、木橋の往復、橋下の遮蔽と家屋の屋根も調べます。
+原本と区画を一緒に更新してください。家屋は外形と通行の確認用です。段畑には作物や田面水を置いていません。
+`walk` は草原の Z = 18.85 m から −11.15 m までを往復し、Z = 0 の区画境界を 2 回通ります。
+同じ区画内を移動したときのメモリ使用は `approach` で調べます。
+[実機での検査記録](../../../docs/verification/world.md#satoyama-valley)も参照してください。
+
 ### 同じルートの時間を比べる
 
 歩行は `path`、10 地点の切替は `gallery`、接写は `cedar-tip`、樹冠の連続した切替は `oak-travel` です。

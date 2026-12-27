@@ -50,19 +50,33 @@ pub struct Lens {
     pub eye: Vec3,
     pub yaw: f32,
     pub pitch: f32,
+    /// The ground and all of its instances share the same far plane.
+    pub far_m: f32,
 }
 pub const FOCAL: f32 = 1.84;
 const SHADOW_DISTANCE: f32 = 70.;
 
 impl Lens {
+    pub fn new(eye: Vec3, yaw: f32, pitch: f32) -> Self {
+        Self {
+            eye,
+            yaw,
+            pitch,
+            far_m: 550.,
+        }
+    }
+    pub fn with_surround(mut self, ground: &Ground) -> Self {
+        if let Some(hills) = &ground.scene.surround {
+            self.far_m = self
+                .far_m
+                .max(hills.view_distance(ground.detail.base().grid()));
+        }
+        self
+    }
     pub fn look(at: [f32; 3], target: [f32; 3]) -> Self {
         let eye = Vec3::from(at);
         let d = (Vec3::from(target) - eye).normalize_or_zero();
-        Self {
-            eye,
-            yaw: d.x().atan2(-d.z()),
-            pitch: d.y().asin(),
-        }
+        Self::new(eye, d.x().atan2(-d.z()), d.y().asin())
     }
     pub fn axes(self) -> [Vec3; 3] {
         let (s, c) = self.yaw.sin_cos();
@@ -74,7 +88,7 @@ impl Lens {
     pub fn view(self, [w, h]: [u32; 2]) -> Result<ViewInput> {
         let [r, u, f] = self.axes();
         let near = 0.075;
-        let far = 550.;
+        let far = self.far_m;
         let a = far / (far - near);
         let b = -near * a;
         let x = r * (FOCAL * h as f32 / w as f32);
@@ -219,6 +233,7 @@ impl TerrainRenderer {
             snapshot,
             mut models,
         } = scene;
+        let lens = lens.with_surround(&ground);
         let TerrainSettings {
             ground_texels_per_metre,
             ground_hybrid,
@@ -310,7 +325,7 @@ impl TerrainRenderer {
             .as_ref()
             .map_or(0, |a| geometry::Region::capacity(a.source()));
         let capacity =
-            (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
+            (geometry::STATIC_DRAWS + 1 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
             meshes: capacity,
@@ -429,6 +444,38 @@ impl TerrainRenderer {
                 object.transform = Transform::IDENTITY.with_capture_token(p.slot as u32 + 1)?;
             }
             objects.push(object);
+        }
+        let mut scenery = textures::Scenery::default();
+        if !terrain_only {
+            let mut add = |slot: usize, mesh, casts_shadow| -> Result<_> {
+                let graph = graphs.get("boulder").ok_or("missing rough surface")?;
+                let handle = materials.reserve_pbr(graph.clone())?;
+                let mut object =
+                    RenderObject::new(meshes.create(mesh)?, handle).with_motion(MotionId {
+                        instance: slot as u64,
+                        generation: 0,
+                    });
+                object.casts_shadow = casts_shadow;
+                if quality {
+                    object.transform = Transform::IDENTITY.with_capture_token(slot as u32 + 1)?;
+                }
+                objects.push(object);
+                Ok(Some(handle))
+            };
+            if !ground.scene.blocks.is_empty() {
+                scenery.structures = add(
+                    geometry::STRUCTURES,
+                    geometry::structures(&ground.scene.blocks)?,
+                    true,
+                )?;
+            }
+            if let Some(hills) = &ground.scene.surround {
+                scenery.surround = add(
+                    geometry::SURROUND,
+                    geometry::surround(&ground, hills)?,
+                    false,
+                )?;
+            }
         }
         if <[u32; 2]>::from(window.inner_size()) != extent {
             return Err("terrain window extent changed".into());
@@ -689,7 +736,7 @@ impl TerrainRenderer {
             source,
             &ground,
             &mut materials,
-            (&handles, outcrop),
+            (&handles, outcrop, scenery),
             (interactive, moonlit, pages),
             &grass,
         )?;

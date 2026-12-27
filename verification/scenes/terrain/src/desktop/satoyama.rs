@@ -1,4 +1,4 @@
-//! The ten stations are shared by the viewer, captures and GPU timing.
+//! The stations are shared by the viewer, captures and GPU timing.
 //! Camera cuts reset temporal history but never rebuild the scene.
 use super::*;
 
@@ -24,8 +24,27 @@ pub(super) enum View {
     Outlook,
     CedarTip,
     OakTravel,
+    Valley,
+    Ridge,
+    Stream,
+    Bridge,
+    ForestRoad,
+    Fields,
+    Village,
+    Downstream,
+    ValleyGallery,
 }
 
+pub(super) const VALLEY: [View; lab::satoyama::valley::VIEWS] = [
+    View::Valley,
+    View::Ridge,
+    View::Stream,
+    View::Bridge,
+    View::ForestRoad,
+    View::Fields,
+    View::Village,
+    View::Downstream,
+];
 pub(super) const STATIONS: [View; 10] = [
     View::Meadow,
     View::Oak,
@@ -40,6 +59,16 @@ pub(super) const STATIONS: [View; 10] = [
 ];
 pub(super) const HOLD: u32 = 60;
 impl View {
+    pub(super) fn valley(self) -> bool {
+        self == Self::ValleyGallery || VALLEY.contains(&self)
+    }
+    pub(super) fn gallery_len(self) -> Option<usize> {
+        match self {
+            Self::Gallery => Some(STATIONS.len()),
+            Self::ValleyGallery => Some(VALLEY.len() + 1),
+            _ => None,
+        }
+    }
     pub(super) fn lens(self, ground: &Ground, tick: u32) -> Result<Lens> {
         let [x, z] = lab::satoyama::EYE;
         let [a, b] = lab::satoyama::OAK;
@@ -125,7 +154,24 @@ impl View {
             Self::Gallery => {
                 return STATIONS[((tick - 1) / HOLD) as usize % STATIONS.len()].lens(ground, tick);
             }
+            Self::ValleyGallery => {
+                let i = ((tick - 1) / HOLD) as usize % (VALLEY.len() + 1);
+                return VALLEY
+                    .get(i)
+                    .copied()
+                    .unwrap_or(Self::Meadow)
+                    .lens(ground, tick);
+            }
+            view => {
+                let index = VALLEY
+                    .iter()
+                    .position(|&v| v == view)
+                    .ok_or("unknown valley camera")?;
+                let c = &lab::satoyama::valley::views(&ground.scene)
+                    .ok_or("missing valley camera")?[index];
+                (Vec3::from(c.eye), Vec3::from(c.target))
+            }
         };
-        Ok(Lens::look(p.to_array(), q.to_array()))
+        Ok(Lens::look(p.to_array(), q.to_array()).with_surround(ground))
     }
 }

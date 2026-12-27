@@ -13,7 +13,8 @@ mod hydrology;
 mod layout;
 mod meadow;
 pub use layout::{
-    Boulder, CameraSite, Daylight, Plant, ProbeSite, TerrainLayout, TreeGrove, valid_asset_id,
+    Boulder, CameraSite, Daylight, Plant, ProbeSite, TerrainBlock, TerrainLayout, TerrainRing,
+    TerrainSurround, TreeGrove, valid_asset_id,
 };
 pub use meadow::{GrassOverride, GrassPaint, GrassStroke, Meadow};
 mod lod;

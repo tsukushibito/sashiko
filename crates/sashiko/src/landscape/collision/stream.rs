@@ -282,13 +282,19 @@ impl TerrainRuntime {
         let key = Arc::new(());
         // Both query worlds share the prepared terrain and rock BVHs.
         // The static trunk mesh blocks walking, not rain or surface picks.
-        let prepare = |n| {
-            PhysicsWorld::prepare(PhysicsConfig {
+        let prepare = |n| -> Result<PhysicsWorld> {
+            let structures = &self.physics.structures;
+            let mut world = PhysicsWorld::prepare(PhysicsConfig {
                 gravity: Vec3::ZERO,
                 timestep: 1. / 60.,
-                capacity: PhysicsCapacity::queries(n),
+                capacity: PhysicsCapacity::queries(n + usize::from(structures.is_some())),
                 ..Default::default()
-            })
+            })?;
+            if let Some(s) = structures {
+                s.mesh.install(&mut world)?;
+                world.synchronize();
+            }
+            Ok(world)
         };
         let walking = if let Some(trunks) = &self.physics.trunks {
             let mut world = prepare(2 * COUNT + 1)?;

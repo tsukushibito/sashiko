@@ -6,8 +6,10 @@ use sashiko_renderer_pbr::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
 mod grove;
+mod structures;
 mod woodland;
 pub use grove::{Grove, GroveCounts};
+pub(super) use structures::{structures, surround};
 pub use woodland::{Woodland, WoodlandCounts};
 mod outcrops;
 pub(super) use outcrops::Camera;
@@ -74,6 +76,10 @@ pub const OBJECTS: usize = TILES.len() + 6;
 pub const OUTCROP: usize = OBJECTS;
 // Fixed IDs used by the water motion/depth captures, independent of prop counts.
 pub const WATER_TOKENS: [u32; 2] = [14, 15];
+/// One static batch, after the reserved river and pool capture IDs.
+pub const STRUCTURES: usize = WATER_TOKENS[1] as usize;
+pub const SURROUND: usize = STRUCTURES + 1;
+pub(super) const STATIC_DRAWS: usize = OBJECTS + 3;
 
 #[derive(Default)]
 pub struct Buffer {
@@ -286,7 +292,13 @@ impl Geometry {
     ) -> Result<Self> {
         if ground.atlas.is_some() {
             let cover = Cover::default();
-            let rays = gi.then(|| cover.surface_rays(ground.surface()));
+            // Regional probes take their occluders and materials from
+            // resident sectors. Only the receiver surface is shared.
+            let rays = gi.then(|| {
+                let mut data = Rays::default();
+                data.terrain(ground.surface());
+                data
+            });
             return Ok(Self {
                 pages: Vec::new(),
                 cover,

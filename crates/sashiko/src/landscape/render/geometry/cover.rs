@@ -347,6 +347,7 @@ impl Cover {
                 }
             }
         }
+        super::structures::occluders(&mut g, &surface.scene.blocks);
         g.group(ROCK, first);
         let first = g.len();
         for &Instance {

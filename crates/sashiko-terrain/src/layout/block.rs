@@ -1,0 +1,105 @@
+//! Solid massing primitives for authored crossings and settlements.
+//! A single set of corners and faces is shared by drawing and collision.
+use super::*;
+use sashiko_math::Vec3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainBlock {
+    /// Centre of the lower face in world metres. A deck can span a cut.
+    pub base: [f32; 3],
+    /// Full lower width, height, and lower depth in local metres.
+    pub size: [f32; 3],
+    /// Width and depth of the upper face in local metres.
+    pub top: [f32; 2],
+    /// Radians from +X towards +Z.
+    pub yaw: f32,
+    /// Dry diffuse tint in sRGB.
+    pub tint: [u8; 3],
+}
+
+impl TerrainBlock {
+    pub const LIMIT: usize = 512;
+    /// Counterclockwise, seen from outside. Split along the 0-2 diagonal.
+    pub const FACES: [[usize; 4]; 6] = [
+        [0, 1, 2, 3],
+        [4, 7, 6, 5],
+        [0, 4, 5, 1],
+        [1, 5, 6, 2],
+        [2, 6, 7, 3],
+        [3, 7, 4, 0],
+    ];
+
+    pub fn corners(&self) -> [Vec3; 8] {
+        let [w, h, d] = self.size;
+        let (s, c) = self.yaw.sin_cos();
+        std::array::from_fn(|i| {
+            let [width, depth] = if i < 4 { [w, d] } else { self.top };
+            let x = width * if matches!(i % 4, 0 | 3) { -0.5 } else { 0.5 };
+            let z = depth * if i % 4 < 2 { -0.5 } else { 0.5 };
+            Vec3::from(self.base)
+                + Vec3::new(c * x - s * z, if i < 4 { 0. } else { h }, s * x + c * z)
+        })
+    }
+
+    pub(super) fn valid(&self, grid: TerrainGrid) -> bool {
+        (-50_000.0..=50_000.).contains(&self.base[1])
+            && self.yaw.is_finite()
+            && self.size.iter().all(|s| (0.02..=64.).contains(s))
+            && (0.02..=self.size[0]).contains(&self.top[0])
+            && (0.02..=self.size[2]).contains(&self.top[1])
+            && self.corners().iter().all(|p| grid.contains([p.x(), p.z()]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roof() -> TerrainBlock {
+        TerrainBlock {
+            base: [14., 3., 15.],
+            size: [9., 3., 7.],
+            top: [5., 0.1],
+            yaw: -0.45,
+            tint: [68, 73, 82],
+        }
+    }
+    #[test]
+    fn tapered_faces_are_planar_and_outward() {
+        let block = roof();
+        let corners = block.corners();
+        let middle = Vec3::from(block.base) + Vec3::Y * 1.5;
+        for face in TerrainBlock::FACES {
+            let [a, b, c, d] = face.map(|i| corners[i]);
+            let n = (b - a).cross(c - a).normalize_or_zero();
+            assert!((a - middle).dot(n) > 0.);
+            assert!((d - a).dot(n).abs() < 1e-4);
+            assert!((c - a).cross(d - a).dot(n) > 0.);
+        }
+    }
+    #[test]
+    fn layout_rejects_missing_or_out_of_bounds_faces() {
+        let grid = TerrainGrid::try_from(crate::GridSpec {
+            origin: [0; 2],
+            spacing_mm: 1000,
+            tile_cells: 32,
+            tiles: [1; 2],
+        })
+        .unwrap();
+        let mut layout = TerrainLayout {
+            blocks: vec![roof()],
+            ..Default::default()
+        };
+        assert!(layout.validate(grid).is_ok());
+        layout.blocks[0].top[1] = 0.;
+        assert!(layout.validate(grid).is_err());
+        layout.blocks[0] = TerrainBlock {
+            base: [1., 0., 1.],
+            ..roof()
+        };
+        assert!(layout.validate(grid).is_err());
+        layout.blocks = vec![roof(); TerrainBlock::LIMIT + 1];
+        assert!(layout.validate(grid).is_err());
+    }
+}

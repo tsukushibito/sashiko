@@ -31,7 +31,12 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Generate the editable mixed woodland, ridge, exposed granite and trail.
-    SatoyamaSource { output: PathBuf },
+    SatoyamaSource {
+        /// Continue the meadow upstream and downstream to the farming hamlet.
+        #[arg(long)]
+        valley: bool,
+        output: PathBuf,
+    },
     /// Check model bindings, track, walking, camera and optional published seams.
     SatoyamaInspect { sectors: Option<PathBuf> },
     /// Sample the solved landscape on a seamless grid of 64 m mesh sectors.
@@ -48,8 +53,12 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    if let Some(Command::SatoyamaSource { output }) = &args.command {
-        let doc = lab::satoyama::document()?;
+    if let Some(Command::SatoyamaSource { output, valley }) = &args.command {
+        let doc = if *valley {
+            lab::satoyama::valley::document()?
+        } else {
+            lab::satoyama::document()?
+        };
         println!(
             "{} plants in {} m",
             doc.scene.plants.len(),

@@ -13,7 +13,14 @@ use std::{sync::Arc, time::Instant};
 
 mod compact;
 mod minerals;
+mod surround;
 pub use minerals::Minerals;
+
+#[derive(Default)]
+pub(super) struct Scenery {
+    pub structures: Option<MaterialHandle>,
+    pub surround: Option<MaterialHandle>,
+}
 
 pub const ROCK_SIZE: usize = 1024;
 pub(super) const COVER_RATE: usize = 4;
@@ -1032,7 +1039,7 @@ impl Maps {
         source: MaterialSource<'_>,
         ground: &Ground,
         materials: &mut Materials,
-        (handles, outcrop): (&[MaterialHandle; 5], Option<MaterialHandle>),
+        (handles, outcrop, scenery): (&[MaterialHandle; 5], Option<MaterialHandle>, Scenery),
         (interactive, moonlit, plan): (bool, bool, Option<super::ground_pages::Plan>),
         grass: &meadow::Grass,
     ) -> Result<Self> {
@@ -1102,6 +1109,20 @@ impl Maps {
             (plan, [color, relief])
         });
         let mut descs = vec![stars, drops, diffuse, reflection, lut];
+        let hills = scenery
+            .surround
+            .zip(ground.scene.surround.as_ref())
+            .map(|(h, r)| {
+                let desc = surround::desc();
+                descs.push(desc);
+                (h, desc, r.tint)
+            });
+        let swatches = scenery.structures.map(|h| {
+            let colour = ImageDesc::rgba8_srgb(ground.scene.blocks.len() as u32, 1);
+            let normal = ImageDesc::rgba8(1, 1);
+            descs.extend([colour, normal]);
+            (h, colour, normal)
+        });
         // Streamed masks have their own fixed pool. Do not also reserve the
         // full-world pair, or an edit replacement for an immutable terrain.
         let compact = paged
@@ -1279,6 +1300,27 @@ impl Maps {
                     ("relief", tex("relief")?),
                 ],
             )?;
+        }
+        if let Some((handle, desc, tint)) = hills {
+            let rgb = upload(renderer, desc, &surround::cover(tint))?;
+            materials.bind_pbr(
+                handle,
+                &[("rock", fixed(&rgb)?), ("rock_n", tex("stone_n")?)],
+            )?;
+            images.push(rgb);
+        }
+        if let Some((handle, colour, normal)) = swatches {
+            let texels: Vec<u8> = ground
+                .scene
+                .blocks
+                .iter()
+                .map(|b| b.tint)
+                .flat_map(|[r, g, b]| [r, g, b, 255])
+                .collect();
+            let rgb = upload(renderer, colour, &texels)?;
+            let flat = upload(renderer, normal, &[128, 128, 255, 255])?;
+            materials.bind_pbr(handle, &[("rock", fixed(&rgb)?), ("rock_n", fixed(&flat)?)])?;
+            images.extend([rgb, flat]);
         }
         let mut hdr = |name, desc| -> Result<_> {
             let tex = upload(renderer, desc, &source.read(&format!("{name}.hdr16"))?)?;

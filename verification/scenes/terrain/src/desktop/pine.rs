@@ -127,6 +127,10 @@ const WOODLAND_KEYS: [KeyCode; 11] = {
         Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, KeyT, Digit0,
     ]
 };
+const VALLEY_KEYS: [KeyCode; satoyama::VALLEY.len()] = {
+    use KeyCode::*;
+    [F1, F2, F3, F4, F5, F6, F7, F8]
+};
 const PINE_STATIONS: [View; 10] = [
     View::Meadow,
     View::Whole,
@@ -142,20 +146,21 @@ const PINE_STATIONS: [View; 10] = [
 
 /// Replay the same key actions as the viewer. Hold each position long
 /// enough to finish both five-frame fades before sampling draw counts.
-fn exercise(input: &mut Controls, frame: u32, woodland: bool) -> bool {
+fn exercise(input: &mut Controls, frame: u32, woodland: bool, valley: bool) -> bool {
     use KeyCode::*;
     let keys = [
         Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit8, KeyB, KeyB, Digit9,
         KeyN, KeyN, Digit0, Digit7,
     ];
     let keys: &[KeyCode] = if woodland { &WOODLAND_KEYS } else { &keys };
-    let step = (frame - 1) / 18;
-    if let Some(&k) = keys.get(step as usize) {
+    let step = ((frame - 1) / 18) as usize;
+    let extra = if valley { &VALLEY_KEYS[..] } else { &[] };
+    if let Some(&k) = keys.iter().chain(extra).nth(step) {
         if (frame - 1).is_multiple_of(18) {
             input.key(k, true);
             input.key(k, false);
         }
-    } else if step == keys.len() as u32 {
+    } else if step == keys.len() + extra.len() {
         input.key(KeyW, true);
         input.look = [2., 1.];
     } else {
@@ -184,6 +189,8 @@ pub(super) fn run(
         host.set_max_fps(std::num::NonZeroU16::new(60));
     }
     let checking = options.pine_check || options.satoyama_check;
+    let valley = options.satoyama.is_some()
+        && lab::satoyama::valley::views(&stage.rt.ground.scene).is_some();
     let mut visited = [false; 5];
     for frame in 1.. {
         host.pump_frame();
@@ -194,17 +201,23 @@ pub(super) fn run(
             break;
         }
         let input = host.input();
-        if checking && exercise(input, frame, options.satoyama_check) {
+        if checking && exercise(input, frame, options.satoyama_check, valley) {
             if options.satoyama_check {
-                let eye = View::Woodland(satoyama::View::Canopy)
-                    .lens(&stage.rt.ground, 1)?
-                    .eye;
+                let last = if valley {
+                    satoyama::View::Downstream
+                } else {
+                    satoyama::View::Canopy
+                };
+                let eye = View::Woodland(last).lens(&stage.rt.ground, 1)?.eye;
                 if (stage.rt.lens.eye - eye).length() < 0.5 || !visited.into_iter().all(|v| v) {
                     return Err(format!("missing camera motion or tree LODs {visited:?}").into());
                 }
                 println!(
                     "satoyama check: ten stations, cedar shoots, five crown levels, shadows and movement passed"
                 );
+                if valley {
+                    println!("satoyama valley: eight additional stations and free flight passed");
+                }
                 break;
             }
             if (stage.rt.lens.eye - View::Woods.lens(&stage.rt.ground, 1)?.eye).length() < 0.5 {
@@ -230,6 +243,11 @@ pub(super) fn run(
                     }
                     Escape => return stage.finish(renderer),
                     _ => {
+                        if valley && let Some(i) = VALLEY_KEYS.iter().position(|&key| key == k) {
+                            lens = satoyama::VALLEY[i].lens(&stage.rt.ground, 1)?;
+                            cut = true;
+                            continue;
+                        }
                         let Some(i) = DIGITS.iter().position(|&key| k == key) else {
                             continue;
                         };
@@ -250,7 +268,13 @@ pub(super) fn run(
         let [left, right, forward, back, down, up, fast] = input.moves;
         let [r, _, f] = lens.axes();
         let step = |a: bool, b: bool| (a as i32 - b as i32) as f32;
-        let speed = if fast { 0.18 } else { 0.037 };
+        let speed = if fast && valley {
+            0.57
+        } else if fast {
+            0.18
+        } else {
+            0.037
+        };
         let eye = lens.eye
             + (r * step(right, left) + Vec3::Y * step(up, down) + f * step(forward, back)) * speed;
         if let Some(y) = stage.rt.ground.detail.height([eye.x(), eye.z()]) {
@@ -270,6 +294,15 @@ pub(super) fn run(
                 *seen |= n > 0;
             }
             let key = WOODLAND_KEYS.get((frame / 18 - 1) as usize);
+            if valley
+                && let Some(i) = (frame as usize / 18 - 1).checked_sub(WOODLAND_KEYS.len())
+                && let Some(&view) = satoyama::VALLEY.get(i)
+            {
+                let expected = view.lens(&stage.rt.ground, 1)?;
+                if (expected.eye - stage.rt.lens.eye).length() > 0.01 {
+                    return Err(format!("missing valley camera {view:?}").into());
+                }
+            }
             if key == Some(&KeyCode::KeyT)
                 && (c.shoots == 0 || c.levels[0] == 0 || c.branch_shadows == 0)
             {
