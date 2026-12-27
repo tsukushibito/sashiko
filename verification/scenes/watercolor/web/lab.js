@@ -89,6 +89,7 @@ function selectView() {
 
 async function configure() {
   lock(true);
+  delete document.documentElement.dataset.painted;
   message("描画を準備しています…");
   const [width, height] = byId("size").value.split(" × ").map(Number);
   try {

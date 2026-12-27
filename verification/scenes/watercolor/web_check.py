@@ -25,13 +25,18 @@ def capture(page, path, expected):
     return data
 
 
-def ui(page, url, output):
-    page.goto(url)
-    painted(page)
+def hardware(page):
     adapter = page.evaluate("window.labAdapter")
     if not adapter or adapter["fallback"] or not adapter["vendor"]:
         raise RuntimeError(f"expected a hardware adapter, got {adapter}")
     print("WebGPU", adapter, flush=True)
+    return adapter
+
+
+def ui(page, url, output):
+    page.goto(url)
+    painted(page)
+    adapter = hardware(page)
     for width in (390, 866, 1440):
         page.set_viewport_size({"width": width, "height": 960})
         if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
@@ -62,8 +67,21 @@ def ui(page, url, output):
     page.locator("#play").click()
     page.wait_for_function("() => document.querySelector('#time').valueAsNumber !== 1.25")
     page.locator("#play").click()
+    page.locator("#map").select_option("custom")
+    picker = page.locator("#file")
+    empty = page.locator("#status[data-error]").text_content()
+    picker.set_input_files({"name": "bad.png", "mimeType": "image/png", "buffer": b"invalid"})
+    page.wait_for_function("""empty => document.querySelector('#status').hasAttribute('data-error')
+        && document.querySelector('#status').textContent !== empty""", arg=empty)
+    # Recover without reloading. The previously exported RGBA8 PNG is a valid map.
+    picker.set_input_files(output / "resized.png")
+    painted(page)
+    page.locator("#fxaa").uncheck()
+    painted(page)
     page.locator("#reset").click()
     painted(page)
+    if not page.locator("#fxaa").is_checked() or page.locator("#map").input_value() != "study":
+        raise RuntimeError("reset did not restore FXAA and the flower map")
     return adapter
 
 
@@ -85,11 +103,15 @@ def observe(page):
     """)
 
 
-def fixed_views(page, url, output):
-    """Use the distribution's public Wasm API at fixed poses, independent of RAF timing."""
+def canvas(page, url):
     page.route(url + "checks", lambda route: route.fulfill(
         content_type="text/html", body='<link rel="icon" href="data:,"><canvas></canvas>'))
     page.goto(url + "checks")
+
+
+def fixed_views(page, url, output):
+    """Use the distribution's public Wasm API at fixed poses, independent of RAF timing."""
+    canvas(page, url)
     lab = page.evaluate_handle("""async () => {
         const {default: init, WatercolorLab} = await import('./watercolor_lab.js');
         await init();
@@ -139,12 +161,20 @@ def fixed_views(page, url, output):
         lab.evaluate("lab => lab.configure(801, 451, false, new Uint8Array())")
         if frame("neutral") == still:
             raise RuntimeError("control maps had no effect")
+        for width, height in ((1, 1), (1, 127), (127, 1)):
+            lab.evaluate("async (lab, [w,h]) => lab.configure(w, h, false)", [width, height])
+            png = frame(f"thin-{width}x{height}")
+            if struct.unpack(">II", png[16:24]) != (width, height):
+                raise RuntimeError("single-pixel dimension was not preserved")
+        if lab.evaluate("lab => typeof lab.verify_pixels === 'function'"):
+            lab.evaluate("lab => lab.verify_pixels()")
+            print("WebGPU linear pixel checks passed", flush=True)
     finally:
         lab.evaluate("lab => lab.close()")
         lab.dispose()
 
 
-def verify(url: str, channel: str, output: Path):
+def verify(url: str, channel: str, output: Path, frames=None, warmup=120):
     output.mkdir(parents=True, exist_ok=True)
     failures = []
     with sync_playwright() as playwright:
@@ -155,13 +185,24 @@ def verify(url: str, channel: str, output: Path):
             page.set_default_timeout(45000)
             page.on("pageerror", lambda e: failures.append(str(e)))
             page.on("console", lambda m: failures.append(m.text) if m.type == "error" else None)
+            page.on("console", lambda m: print(m.text, flush=True) if m.text.startswith("WebGPU watercolor ") else None)
             observe(page)
-            adapter = ui(page, url, output)
-            fixed_views(page, url, output)
+            report = {"channel": channel, "version": browser.version}
+            if frames:
+                canvas(page, url)
+                script = Path(__file__).with_name("web") / "measure.js"
+                report.update(page.evaluate(script.read_text(encoding="utf-8"), [frames, warmup]))
+                report["adapter"] = hardware(page)
+                print(json.dumps(report), flush=True)
+                name = "measurement.json"
+            else:
+                report["adapter"] = ui(page, url, output)
+                fixed_views(page, url, output)
+                hardware(page)
+                name = "report.json"
             if failures:
                 raise RuntimeError("\n".join(failures))
-            report = {"channel": channel, "version": browser.version, "adapter": adapter}
-            (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+            (output / name).write_text(json.dumps(report, indent=2), encoding="utf-8")
             print(f"Watercolor Lab passed on {channel}", flush=True)
         finally:
             browser.close()

@@ -21,6 +21,11 @@ use std::{collections::BTreeMap, io::Cursor};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
+#[cfg(feature = "memory-profiling")]
+mod heap;
+#[cfg(feature = "memory-profiling")]
+use sashiko_renderer::core::measurement::Snapshot;
+
 #[derive(Clone)]
 pub struct Stages(std::sync::Arc<BTreeMap<String, String>>);
 
@@ -43,6 +48,8 @@ struct Session {
     studio: Studio,
     size: [u32; 2],
     pending: Option<FrameId>,
+    #[cfg(feature = "memory-profiling")]
+    heap: heap::Counters,
 }
 
 impl Session {
@@ -90,19 +97,24 @@ impl Session {
             studio,
             size,
             pending: None,
+            #[cfg(feature = "memory-profiling")]
+            heap: heap::Counters::default(),
         })
     }
 
     fn poll(&mut self) -> PipelineResult<bool> {
         if self.pending.is_some() {
-            let Some(done) = self.studio.runtime.poll_frame()? else {
-                return Ok(false);
-            };
-            drop(done);
-            self.pending = None;
-            self.studio.collect()?;
+            #[cfg(feature = "memory-profiling")]
+            let before = Snapshot::now();
+            if let Some(done) = self.studio.runtime.poll_frame()? {
+                drop(done);
+                self.pending = None;
+                self.studio.collect()?;
+            }
+            #[cfg(feature = "memory-profiling")]
+            self.heap.retire.accumulate(Snapshot::now().since(before));
         }
-        Ok(true)
+        Ok(self.pending.is_none())
     }
 
     async fn drain(&mut self) -> PipelineResult<()> {
@@ -118,10 +130,32 @@ impl Session {
         if !self.poll()? {
             return Ok(false);
         }
-        let (mut sent, _) = self.studio.queue(state, false, || {})?;
+        #[cfg(feature = "memory-profiling")]
+        let before = Snapshot::now();
+        #[cfg(feature = "memory-profiling")]
+        let mut compiled = before;
+        let (mut sent, _) = self.studio.queue(state, false, || {
+            #[cfg(feature = "memory-profiling")]
+            {
+                compiled = Snapshot::now();
+            }
+        })?;
+        #[cfg(feature = "memory-profiling")]
+        let submitted = Snapshot::now();
         self.pending = Some(sent.id());
         let image = sent.take_frame_image().ok_or("missing SDR frame")?;
-        Ok(target.present(&self.studio.runtime, image.snapshot())?)
+        let presented = target.present(&self.studio.runtime, image.snapshot())?;
+        drop(image);
+        drop(sent);
+        #[cfg(feature = "memory-profiling")]
+        {
+            self.heap.graph.accumulate(compiled.since(before));
+            self.heap.submit.accumulate(submitted.since(compiled));
+            self.heap
+                .present
+                .accumulate(Snapshot::now().since(submitted));
+        }
+        Ok(presented)
     }
 
     async fn capture(&mut self, state: State) -> PipelineResult<Vec<u8>> {
@@ -280,6 +314,15 @@ impl WatercolorLab {
             .capture(self.state)
             .await
             .map_err(error)
+    }
+
+    #[cfg(feature = "development-validation")]
+    pub async fn verify_pixels(&mut self) -> Result<(), JsError> {
+        self.release().await.map_err(error)?;
+        crate::studio::tests::views::verify(&self.target, &self.stages)
+            .await
+            .map_err(error)?;
+        self.target.check_device().map_err(error)
     }
 
     pub async fn close(mut self) -> Result<(), JsError> {

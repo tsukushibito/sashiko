@@ -26,7 +26,8 @@ push と PR のアセット検査では Linux でソース、ツールの固定�
 クック定義と承認データに一致するキャッシュがなければ、[固定版 SDK](https://vulkan.lunarg.com/sdk/home) の SHA-256 を確認し、[無人インストールのコピー専用モード](https://vulkan.lunarg.com/doc/view/1.4.341.1/windows/getting_started.html)でランナーの一時領域に展開します。キャッシュを再利用した場合も SHA-256、Naga による WGSL 検証、ABI と取り込みの試験を行います。
 
 push と PR では、全構成を選んだ場合も macOS のランナーを使いません。
-WebGPU ジョブは標準描画と、水彩単独・PBR 比較ありの Watercolor Lab を Wasm 向けに検査します。
+WebGPU ジョブは標準描画、水彩単独と PBR 比較ありの Watercolor Lab の配布構成、
+比較版の画素検査とメモリ計測用のコードを Wasm 向けに検査します。
 [Chrome・Edge の実機確認](../guides/watercolor.md#watercolor-webgpu)は別に実施します。
 macOS 26（Arm64）での Core Audio 出力のビルド、機器に依存しない音声試験と物理の再生試験は、手動実行の `macos-audio` ジョブで確認します。
 シェーダー生成物と macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。

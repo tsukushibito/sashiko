@@ -30,7 +30,7 @@ use crate::{
 };
 use sashiko_renderer::{
     PipelineResult,
-    core::runtime::{FrameId, Runtime},
+    core::runtime::{FrameCompletion, FrameId, Runtime},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, time::Duration};
@@ -38,14 +38,18 @@ use std::{path::Path, time::Duration};
 #[cfg(not(target_arch = "wasm32"))]
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-async fn wait(rt: &mut Runtime, id: FrameId) -> PipelineResult<()> {
+async fn completed(rt: &mut Runtime, id: FrameId) -> PipelineResult<FrameCompletion> {
     #[cfg(target_arch = "wasm32")]
-    drop(rt.wait_for_webgpu_frame(id).await?);
+    let completion = rt.wait_for_webgpu_frame(id).await?;
     #[cfg(not(target_arch = "wasm32"))]
-    drop(
-        rt.wait_for_frame(id, TIMEOUT)?
-            .ok_or("GPU upload timed out")?,
-    );
+    let completion = rt
+        .wait_for_frame(id, TIMEOUT)?
+        .ok_or("GPU frame timed out")?;
+    Ok(completion)
+}
+
+async fn wait(rt: &mut Runtime, id: FrameId) -> PipelineResult<()> {
+    drop(completed(rt, id).await?);
     Ok(())
 }
 

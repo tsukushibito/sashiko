@@ -205,6 +205,8 @@ WebDriver を使わずにインストール済みのブラウザで実行する�
 `$env:NO_HEADLESS = "1"` を設定し、端末に表示された localhost の URL を開く。
 Python の Playwright があれば、`cargo xtask verify webgpu --channel chrome`
 でビルドから実機テストの判定まで自動化できる。Edge は `--channel msedge` を指定する。
+水彩は [Watercolor Lab の手順](../guides/watercolor.md#watercolor-webgpu)で
+実機の Canvas、固定時刻の画像、表示変換前の画素、PBR との切り替えを確認する。
 Windows の CI は Playwright に固定した Chromium を使い、`--channel chromium --software --development-validation` で同じテストを実行する。GPU を持たないランナーでは ANGLE の画面合成に WARP、WebGPU の描画に SwiftShader を使う。
 
 <a id="as-test"></a>

@@ -349,5 +349,8 @@ fn validation(runtime: Runtime) -> PipelineResult<()> {
     unreachable!("a Runtime has a compiled backend");
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests;
+#[cfg(any(
+    all(test, not(target_arch = "wasm32")),
+    all(target_arch = "wasm32", feature = "development-validation")
+))]
+pub(crate) mod tests;

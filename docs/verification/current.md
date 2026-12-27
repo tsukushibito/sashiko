@@ -45,6 +45,8 @@
 
 現在の描画方式は Forward+ と Visibility Buffer です。各検証記録で Forward 単独と Deferred を挙げている箇所は、廃止前にそれらの方式で得た測定値です。
 
+- **水彩**　[Watercolor Lab の WebGPU 検証](renderer.md#watercolor-webgpu-results)では、Chrome と Edge で水彩単独の 20 枚、PBR 比較ありの 23 枚が一致しました。フル HD の水彩で Vulkan との差が 2/255 を超えたのは 246 画素、D3D12 とは 222 画素でした。
+
 - **合成材質**　[固定視点の色・深度と事前クック](renderer.md#合成材質の評価)を Vulkan、D3D12、Chrome の WebGPU で確認しました。ネイティブの両方式は移行前後で 128 ファイルが一致しました。ブラウザーは Forward+ で塗装材質の画像と値を差し替え、CPU 参照と照合しています。
 
 - **[昼夜と夜空](runtime.md#env-scene)**　軽量シーンの9経路を D3D12 と Vulkan で各585枚収録。欠落・FAIL はなく、各97件の REVIEW を記録。月なしの自動露出、二つの月、星の点像、天の川と DDGI を確認しました。谷の実機調整は別作業です。[操作](../guides/examples.md#env-scene)

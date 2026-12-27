@@ -12,24 +12,65 @@ use sashiko_renderer_watercolor::{
     WatercolorPrograms, WatercolorScene,
 };
 
-struct NativeViews {
+#[cfg(not(target_arch = "wasm32"))]
+type Backend<'a> = &'a str;
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+struct Backend<'a> {
+    canvas: &'a sashiko_renderer::core::webgpu::CanvasTarget,
+    stages: &'a crate::browser::Stages,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn verify(
+    canvas: &sashiko_renderer::core::webgpu::CanvasTarget,
+    stages: &crate::browser::Stages,
+) -> PipelineResult<()> {
+    let backend = Backend { canvas, stages };
+    two_views(backend).await?;
+    strokes::crease(backend).await?;
+    for size in [[256, 64], [257, 65]] {
+        strokes::diffusion(backend, size).await?;
+    }
+    Ok(())
+}
+
+fn trace(backend: Backend<'_>, message: String) {
+    #[cfg(not(target_arch = "wasm32"))]
+    println!("{backend} {message}");
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = backend;
+        web_sys::console::log_1(&format!("WebGPU watercolor {message}").into());
+    }
+}
+
+struct Views {
     renderer: ViewRenderer<WatercolorScene<Extras>>,
     group: PipelineId,
     pool: GraphPool,
     runtime: Runtime,
 }
 
-fn prepare(
-    backend: &str,
+async fn prepare(
+    backend: Backend<'_>,
     meshes: &mut Meshes,
     limit: usize,
     views: &[CameraView<WatercolorCamera>],
-) -> PipelineResult<NativeViews> {
+) -> PipelineResult<Views> {
+    #[cfg(not(target_arch = "wasm32"))]
     let mut api = Options::parse(
         backend,
         ["--window", "--neutral"].map(str::to_owned).into_iter(),
     )?
     .api;
+    #[cfg(target_arch = "wasm32")]
+    let mut api = RuntimeConfig::WebGpu(Default::default());
+    #[cfg(target_arch = "wasm32")]
+    let programs =
+        WatercolorPrograms::import(api.shader_format(), &|name: &str| backend.stages.read(name))?;
+    #[cfg(not(target_arch = "wasm32"))]
     let programs = WatercolorPrograms::load(api.shader_format(), &crate::artist::shader_root())?;
     let pipeline = WatercolorPipeline::<Extras>::new(programs, limit, 128)?;
     let mut renderer = ViewRenderer::new();
@@ -49,14 +90,27 @@ fn prepare(
     api.fit_preparation(&prep, 1 << 20, 1 << 20)?;
     let limits = prep.runtime_limits(Default::default())?;
     let mut pool = GraphPool::new(limits.graph, 1)?;
+    #[cfg(target_arch = "wasm32")]
+    let mut runtime = {
+        let RuntimeConfig::WebGpu(config) = api;
+        Runtime::from_webgpu_device(
+            backend.canvas.device(),
+            backend.canvas.queue(),
+            config,
+            limits,
+            prep.working_set(),
+        )
+        .await?
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     let mut runtime = Runtime::new(api, limits, prep.working_set())?;
     if let Some(id) = meshes.prepare_gpu(&mut runtime, &mut pool)? {
-        pollster::block_on(wait(&mut runtime, id))?;
+        wait(&mut runtime, id).await?;
     }
     if let Some(id) = renderer.initialize_pipeline(group, &mut runtime)? {
-        pollster::block_on(wait(&mut runtime, id))?;
+        wait(&mut runtime, id).await?;
     }
-    Ok(NativeViews {
+    Ok(Views {
         renderer,
         group,
         pool,
@@ -64,7 +118,7 @@ fn prepare(
     })
 }
 
-fn two_views(backend: &str) -> PipelineResult<()> {
+async fn two_views(backend: Backend<'_>) -> PipelineResult<()> {
     let mut scene = layers()?;
     let mut paints = WatercolorMaterials::default();
     for paint in &scene.paints {
@@ -82,12 +136,12 @@ fn two_views(backend: &str) -> PipelineResult<()> {
             camera,
         }
     });
-    let NativeViews {
+    let Views {
         mut renderer,
         group,
         mut pool,
         mut runtime,
-    } = prepare(backend, &mut scene.meshes, scene.objects.len(), &views)?;
+    } = prepare(backend, &mut scene.meshes, scene.objects.len(), &views).await?;
     renderer.prepare_all(Geometry::new(&scene.meshes, &paints, &scene.objects))?;
 
     let slot = scene.paints[1].slot;
@@ -131,7 +185,7 @@ fn two_views(backend: &str) -> PipelineResult<()> {
         // Also draw the empty wash, then a hidden shadow caster and a visible surface.
         scene.objects[0].camera_visible = i % 2 == 0;
         scene.objects[1].camera_visible = i % 3 != 0;
-        #[cfg(feature = "memory-profiling")]
+        #[cfg(all(feature = "memory-profiling", not(target_arch = "wasm32")))]
         let before = sashiko_renderer::core::measurement::Snapshot::now();
         let mut frame = renderer.begin_frame(&mut pool)?;
         let bound =
@@ -143,9 +197,7 @@ fn two_views(backend: &str) -> PipelineResult<()> {
         };
         let reads = [record(&views[0])?, record(&views[1])?];
         let sent = frame.submit(&mut runtime)?;
-        let mut result = runtime
-            .wait_for_frame(sent.id(), TIMEOUT)?
-            .ok_or("two views timed out")?;
+        let mut result = crate::completed(&mut runtime, sent.id()).await?;
         for (view, read) in reads.into_iter().enumerate() {
             let mut data = [0u8; 64 * 64 * 8];
             result.readback_into(read, &mut data)?;
@@ -165,7 +217,7 @@ fn two_views(backend: &str) -> PipelineResult<()> {
         drop((result, sent));
         scene.meshes.collect_gpu(&mut runtime)?;
         runtime.collect_released_images()?;
-        #[cfg(feature = "memory-profiling")]
+        #[cfg(all(feature = "memory-profiling", not(target_arch = "wasm32")))]
         if i >= 4 {
             let delta = sashiko_renderer::core::measurement::Snapshot::now().since(before);
             assert!(delta.is_allocation_free(), "{backend} frame {i}: {delta:?}");
@@ -174,15 +226,18 @@ fn two_views(backend: &str) -> PipelineResult<()> {
     renderer.clear(&mut runtime)?;
     scene.meshes.release_gpu(&mut runtime)?;
     runtime.collect_released_images()?;
-    validation(runtime)
+    #[cfg(not(target_arch = "wasm32"))]
+    validation(runtime)?;
+    Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires a native adapter and reviewed watercolor stages"]
 fn simultaneous_cameras_keep_their_own_paper_after_rebinding() -> PipelineResult<()> {
     #[cfg(feature = "vulkan")]
-    two_views("vulkan")?;
+    pollster::block_on(two_views("vulkan"))?;
     #[cfg(all(windows, feature = "d3d12"))]
-    two_views("d3d12")?;
+    pollster::block_on(two_views("d3d12"))?;
     Ok(())
 }

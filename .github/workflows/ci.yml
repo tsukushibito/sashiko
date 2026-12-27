@@ -255,12 +255,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check shipping browser targets with and without PBR
+      - name: Check shipping browser targets and Watercolor Lab probes
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cargo check --locked --release --lib -p sashiko-renderer-pbr --target wasm32-unknown-unknown --features webgpu
           cargo check --locked --release --lib -p watercolor-lab --target wasm32-unknown-unknown --no-default-features --features webgpu
           cargo check --locked --release --lib -p watercolor-lab --target wasm32-unknown-unknown --no-default-features --features webgpu,pbr-compare
+          cargo check --locked --release --lib -p watercolor-lab --target wasm32-unknown-unknown --no-default-features --features webgpu,pbr-compare,development-validation,memory-profiling
       - name: Compare native and WebAssembly physics at every tick
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

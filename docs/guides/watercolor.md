@@ -32,8 +32,9 @@ cargo run --locked --release -p watercolor-lab --no-default-features --features 
 
 ## ブラウザーで描く
 
-上記のクック環境に `wasm32-unknown-unknown` ターゲットと
-`Cargo.lock` に一致する `wasm-bindgen` コマンドを用意する。次の例は水彩だけをビルドする。
+上記のクック環境に `wasm32-unknown-unknown` ターゲットを追加し、
+`Cargo.lock` に一致する `wasm-bindgen` コマンド（検証時は 0.2.130）を PATH に通す。
+次の例は水彩だけをビルドする。
 
 ```powershell
 rustup target add wasm32-unknown-unknown
@@ -51,6 +52,12 @@ Windows の Chrome または Edge で [ローカルの Lab](http://127.0.0.1:808
 再度開くときは同じ出力先に `--no-build --serve 8080` を指定する。
 別のホストではこのディレクトリだけを HTTPS で配信し、Wasm の MIME 型を `application/wasm` にする。
 実行時には SDK とローカルファイルシステムを使わない。
+Lab の既定の Cargo 機能はネイティブ向けで Vulkan を含む。Wasm のライブラリだけを
+直接検査するときは、上のツールと同様に `--no-default-features` で機能を選ぶ。
+
+```powershell
+cargo check --locked --lib -p watercolor-lab --target wasm32-unknown-unknown --no-default-features --features webgpu
+```
 
 同じ構図で PBR と切り替える場合は `--pbr-compare` を付ける。
 比較用の [Forward+ プロファイル](../../verification/scenes/watercolor/web/materials.json) から
@@ -65,6 +72,40 @@ Graph を実行する。表示は `SdrOutput::capture` の符号化済み RGBA8 
 PNG を要求したときだけ CPU に読み戻す。描画と提示の完了は別々なので、同時に 1 件の描画を
 処理し、提示中の画像を 1 枚分余分に予約する。解像度、FXAA、マップの変更時には前の描画を
 回収してシーンを再準備する。デバイスを喪失した場合はページを再読み込みする。
+
+### ブラウザーでの検証と計測
+
+Python の Playwright とインストール済みの Chrome または Edge を使う。
+Edge 159 では Playwright 1.49.1 で起動直後に終了したため、CI と同じ 1.65.0 で確認した。
+次の例ではリポジトリの `.tools/` に分けて導入する。
+
+```powershell
+python -m pip install --target .tools/playwright-1.65.0 playwright==1.65.0
+$env:PYTHONPATH = (Resolve-Path .tools/playwright-1.65.0).Path
+```
+
+`--channel chrome` と `--channel msedge` はどちらも実機アダプターを要求する。
+次の例では開発検証、配布構成の時間、メモリ計測を別の出力先に分けている。
+
+```powershell
+cargo xtask verify watercolor-webgpu --output "$taskRun/checks" --channel chrome --development-validation --pbr-compare
+cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel chrome --warmup 120 --frames 3000
+cargo xtask verify watercolor-webgpu --output "$taskRun/memory" --channel chrome --warmup 120 --frames 600 --memory-profiling
+cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge --no-build --warmup 120 --frames 3000
+```
+
+`--no-build` は同じ課題で生成済みの `site/` を使う。ビルド時の機能を変える場合は作り直す。
+`--frames` を省くと [操作と固定姿勢の試験](../../verification/scenes/watercolor/web_check.py)を行い、
+指定した出力先の `chrome/` または `msedge/` に PNG と `report.json` を保存する。
+`--development-validation` では同時に描いた 2 台のカメラ、平行投影、折り目、
+乾いた境界と細線を表示変換前の RGBA16F でも検査する。
+
+`--frames` を指定すると、1920×1080、FXAA 有効で花の姿勢を毎回変え、
+[計測結果](../verification/renderer.md#watercolor-webgpu-results)を `measurement.json` に記録する。
+1 枚ずつ Canvas へ提出し、キューの完了通知を待って回収する。PNG の保存は行わない。
+時間は提出まで、完了通知と回収まで、連続する描画の開始間隔に分ける。
+初期設定、801×451 への変更、元の寸法への復帰も別に測る。
+メモリ計測時は Rust のヒープ操作と、ブラウザーに対する資源作成などの呼び出しを数える。
 
 ## 視点と時刻をそろえて比べる
 

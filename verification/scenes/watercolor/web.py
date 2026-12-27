@@ -101,10 +101,18 @@ def main():
     parser.add_argument("--development-validation", action="store_true")
     parser.add_argument("--memory-profiling", action="store_true")
     parser.add_argument("--no-build", action="store_true", help="reuse this output's existing site")
+    parser.add_argument("--frames", type=int, help="measure animated frames instead of running image checks")
+    parser.add_argument("--warmup", type=int, help="frames before measurement (default 120)")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--serve", type=int, metavar="PORT")
     action.add_argument("--channel", choices=("chrome", "msedge"), help="run real-adapter browser checks")
     args = parser.parse_args()
+    if args.frames is not None and (not args.channel or not 2 <= args.frames <= 10000):
+        parser.error("--frames requires --channel and 2..10000 frames")
+    if args.warmup is not None and (not args.frames or not 1 <= args.warmup <= 10000):
+        parser.error("--warmup requires --frames and 1..10000 frames")
+    if args.no_build and (args.pbr_compare or args.development_validation or args.memory_profiling):
+        parser.error("--no-build reuses the existing site and cannot change its build features")
     args.output = args.output.resolve()
     site = args.output / "site"
     if not args.no_build:
@@ -120,7 +128,7 @@ def main():
             from web_check import verify
             Thread(target=server.serve_forever, daemon=True).start()
             try:
-                verify(url, args.channel, args.output / args.channel)
+                verify(url, args.channel, args.output / args.channel, args.frames, args.warmup or 120)
             finally:
                 server.shutdown()
         else:

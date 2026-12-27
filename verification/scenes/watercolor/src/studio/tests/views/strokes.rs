@@ -8,8 +8,8 @@ use sashiko_renderer::{
 fn camera(extent: [u32; 2], base: Camera) -> CameraView<WatercolorCamera> {
     let mut camera = WatercolorCamera::new(base);
     camera.light.direction = [0., 0., -1.];
-    for i in 0..crate::config::EFFECTS.len() {
-        *crate::config::gain(&mut camera.settings, i) = 0.;
+    for i in 0..crate::settings::EFFECTS.len() {
+        *crate::settings::gain(&mut camera.settings, i) = 0.;
     }
     camera.settings.paper = [1.; 3];
     CameraView {
@@ -19,8 +19,8 @@ fn camera(extent: [u32; 2], base: Camera) -> CameraView<WatercolorCamera> {
     }
 }
 
-impl NativeViews {
-    fn red(
+impl Views {
+    async fn red(
         &mut self,
         view: &CameraView<WatercolorCamera>,
         meshes: &Meshes,
@@ -33,10 +33,7 @@ impl NativeViews {
         let images = frame.draw_scene(view, scene)?;
         let read = frame.graph().readback_image(CAPTURE, images.color)?;
         let sent = frame.submit(&mut self.runtime)?;
-        let mut result = self
-            .runtime
-            .wait_for_frame(sent.id(), TIMEOUT)?
-            .ok_or("stroke timed out")?;
+        let mut result = crate::completed(&mut self.runtime, sent.id()).await?;
         let [w, h] = view.extent;
         let mut pixels = vec![0; (w * h * 8) as usize];
         result.readback_into(read, &mut pixels)?;
@@ -56,11 +53,13 @@ impl NativeViews {
         self.renderer.clear(&mut self.runtime)?;
         meshes.release_gpu(&mut self.runtime)?;
         self.runtime.collect_released_images()?;
-        validation(self.runtime)
+        #[cfg(not(target_arch = "wasm32"))]
+        validation(self.runtime)?;
+        Ok(())
     }
 }
 
-fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
+pub(super) async fn diffusion(backend: Backend<'_>, size: [u32; 2]) -> PipelineResult<()> {
     let [w, h] = size.map(|i| i as f32);
     let ortho = |far: f32| {
         Camera::new(
@@ -86,12 +85,12 @@ fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
         SurfaceVertex::new([x, y, 0.], [0., 0., -1.], [1., 0., 0., -1.], [x, y]).unwrap()
     });
     let mesh = meshes.create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?)?;
-    let mut native = prepare(backend, &mut meshes, 3, &[view])?;
+    let mut driver = prepare(backend, &mut meshes, 3, &[view]).await?;
     let mut paints = WatercolorMaterials::default();
     let mut back = Instance::<Extras>::new(mesh, MaterialSlot::fresh());
     let mut front = Instance::<Extras>::new(mesh, MaterialSlot::fresh());
     let rect = |x, y, a, b, z| Transform::new([[a, 0., 0., x], [0., b, 0., y], [0., 0., 1., z]]);
-    let mut draw = |bounds: [f32; 4], wet: [f32; 2], z: [f32; 2]| -> PipelineResult<_> {
+    let mut draw = async |bounds: [f32; 4], wet: [f32; 2], z: [f32; 2]| -> PipelineResult<_> {
         view.camera.camera = ortho(if z[1] > 512. { 100_000. } else { 512. })?;
         let [x, y, a, b] = bounds;
         front.transform = rect(x, y, a, b, z[0])?;
@@ -102,18 +101,18 @@ fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
             m.wetness = amount;
             paints.bind(slot, m);
         }
-        native.red(&view, &meshes, &paints, &[back, front])
+        driver.red(&view, &meshes, &paints, &[back, front]).await
     };
     let index = |x: usize, y: usize| y * size[0] as usize + x;
     let edge = [0., 0., 128., h];
     let mut dry = Vec::new();
     for depths in [[7., 9.], [259.06, 259.10], [70_000., 70_002.]] {
-        let pixels = draw(edge, [0., 1.], depths)?;
+        let pixels = draw(edge, [0., 1.], depths).await?;
         dry.push((pixels[index(127, 32)], pixels[index(128, 32)]));
     }
     let mut ramp = Vec::new();
     for wet in [0., 1. / 255., 0.5, 1.] {
-        let pixels = draw(edge, [wet, 1.], [7., 9.])?;
+        let pixels = draw(edge, [wet, 1.], [7., 9.]).await?;
         ramp.push((pixels[index(127, 32)], pixels[index(129, 32)]));
     }
     let mut lines = Vec::new();
@@ -128,7 +127,7 @@ fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
                 } else {
                     [0., y as f32, w, 1.]
                 };
-                let pixels = draw(rect, [wet, 0.], [7., 9.])?;
+                let pixels = draw(rect, [wet, 0.], [7., 9.]).await?;
                 *sample = pixels[index(x, y)];
             }
             lines.push(samples);
@@ -155,7 +154,9 @@ fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
                 } else {
                     rect(0., p as f32, w, 1., 7.)?
                 };
-                let pixels = native.red(&warped, &meshes, &paints, &[back, front])?;
+                let pixels = driver
+                    .red(&warped, &meshes, &paints, &[back, front])
+                    .await?;
                 for q in 4..length as usize - 4 {
                     let i = if vertical { index(p, q) } else { index(q, p) };
                     faintest = faintest.max(pixels[i]);
@@ -169,12 +170,17 @@ fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
     for y in [32, 33] {
         front.transform = rect(0., 0., 128., y as f32, 7.)?;
         damp.transform = rect(0., y as f32, 128., h - y as f32, 7.)?;
-        let pixels = native.red(&view, &meshes, &paints, &[back, front, damp])?;
+        let pixels = driver
+            .red(&view, &meshes, &paints, &[back, front, damp])
+            .await?;
         split.push((pixels[index(127, y - 1)], pixels[index(127, y)]));
     }
-    native.finish(&mut meshes)?;
-    println!("{backend} {size:?} dry {dry:?}, ramp {ramp:?}, lines {lines:?}, split {split:?}");
-    println!("{backend} {size:?} faintest dry stroke {faintest}");
+    driver.finish(&mut meshes)?;
+    trace(
+        backend,
+        format!("{size:?} dry {dry:?}, ramp {ramp:?}, lines {lines:?}, split {split:?}"),
+    );
+    trace(backend, format!("{size:?} faintest dry stroke {faintest}"));
     assert!(faintest <= 0.51, "lost a thin stroke under distortion");
     for (dry, damp) in split {
         assert!(dry < 0.001 && damp > 0.1, "wetness boundary {dry} {damp}");
@@ -197,19 +203,20 @@ fn diffusion(backend: &str, size: [u32; 2]) -> PipelineResult<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires a native adapter and reviewed watercolor stages"]
 fn small_strokes_preserve_coverage_depth_and_wetness() -> PipelineResult<()> {
     for size in [[256, 64], [257, 65]] {
         #[cfg(feature = "vulkan")]
-        diffusion("vulkan", size)?;
+        pollster::block_on(diffusion("vulkan", size))?;
         #[cfg(all(windows, feature = "d3d12"))]
-        diffusion("d3d12", size)?;
+        pollster::block_on(diffusion("d3d12", size))?;
     }
     Ok(())
 }
 
-fn crease(backend: &str) -> PipelineResult<()> {
+pub(super) async fn crease(backend: Backend<'_>) -> PipelineResult<()> {
     // Two panels sharing an edge, with separate normals and tangents.
     let mut vertices = Vec::new();
     for sign in [-1_f32, 1.] {
@@ -252,19 +259,19 @@ fn crease(backend: &str) -> PipelineResult<()> {
         )?,
     );
     view.camera.light.direction = [0.8, 0., -0.6];
-    let mut native = prepare(backend, &mut meshes, 1, &[view])?;
+    let mut driver = prepare(backend, &mut meshes, 1, &[view]).await?;
     let mut missing = Vec::new();
     let mut paintings = Vec::new();
     for tremor in [0., 1., 2.] {
         view.camera.settings.tremor = tremor;
         view.camera.settings.view = WatercolorView::Depth;
-        let depth = native.red(&view, &meshes, &paints, &objects)?;
+        let depth = driver.red(&view, &meshes, &paints, &objects).await?;
         let center = depth.as_chunks::<256>().0[8..56]
             .iter()
             .flat_map(|row| &row[120..136]);
         missing.push(center.filter(|&&z| z == 1.).count());
         view.camera.settings.view = WatercolorView::Painting;
-        paintings.push(native.red(&view, &meshes, &paints, &objects)?);
+        paintings.push(driver.red(&view, &meshes, &paints, &objects).await?);
     }
     view.camera.settings.view = WatercolorView::Wash;
     view.camera.settings.tremor = 0.;
@@ -282,11 +289,14 @@ fn crease(backend: &str) -> PipelineResult<()> {
             [1., 2.],
             Projection::Orthographic,
         )?;
-        let pixels = native.red(&view, &meshes, &paints, &objects)?;
+        let pixels = driver.red(&view, &meshes, &paints, &objects).await?;
         colors.push(pixels[32 * 256 + (128. - 32. * x) as usize]);
     }
-    native.finish(&mut meshes)?;
-    println!("{backend} missing at fold {missing:?}, panned wash {colors:?}");
+    driver.finish(&mut meshes)?;
+    trace(
+        backend,
+        format!("missing at fold {missing:?}, panned wash {colors:?}"),
+    );
     assert_eq!(missing, [0, 0, 0]);
     assert!(
         paintings[0] != paintings[1],
@@ -304,12 +314,13 @@ fn crease(backend: &str) -> PipelineResult<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires a native adapter and reviewed watercolor stages"]
 fn hard_edges_stay_closed_and_parallel_view_rays_stay_parallel() -> PipelineResult<()> {
     #[cfg(feature = "vulkan")]
-    crease("vulkan")?;
+    pollster::block_on(crease("vulkan"))?;
     #[cfg(all(windows, feature = "d3d12"))]
-    crease("d3d12")?;
+    pollster::block_on(crease("d3d12"))?;
     Ok(())
 }
