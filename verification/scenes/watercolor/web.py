@@ -1,5 +1,6 @@
 """Build the static WebGPU Lab, optionally serving it only on loopback."""
 import argparse
+import base64
 from functools import partial
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -82,6 +83,29 @@ def build(args, site):
     print(f"Watercolor Lab ({', '.join(features)}): {len(stages)} WGSL modules in {site}", flush=True)
 
 
+def single_file(site):
+    """Embed only the Lab's static dependencies, without a server or directory access."""
+    def embed(source, filename, mime):
+        ref = f'"./{filename}"'
+        if source.count(ref) != 1:
+            raise ValueError(f"expected one reference to {filename} in the Lab")
+        data = base64.b64encode((site / filename).read_bytes()).decode("ascii")
+        return source.replace(ref, f'"data:{mime};base64,{data}"')
+
+    script = (site / "lab.js").read_text(encoding="utf-8")
+    for name, mime in (("watercolor_lab.js", "text/javascript"), ("watercolor_lab_bg.wasm", "application/wasm"),
+                       ("shaders.json", "application/json")):
+        script = embed(script, name, mime)
+    html = embed((site / "index.html").read_text(encoding="utf-8"), "lab.css", "text/css")
+    tag = '<script type="module" src="./lab.js"></script>'
+    if html.count(tag) != 1 or "</script" in script.lower():
+        raise ValueError("cannot inline the Lab module")
+    output = site.with_name("watercolor-lab.html")
+    output.write_text(html.replace(tag, f'<script type="module">{script}</script>'), encoding="utf-8")
+    print(f"Standalone Watercolor Lab: {output}", flush=True)
+    return output
+
+
 class LabFiles(SimpleHTTPRequestHandler):
     def send_head(self):
         name = self.path.split("?", 1)[0]
@@ -101,6 +125,7 @@ def main():
     parser.add_argument("--development-validation", action="store_true")
     parser.add_argument("--memory-profiling", action="store_true")
     parser.add_argument("--no-build", action="store_true", help="reuse this output's existing site")
+    parser.add_argument("--single-file", action="store_true", help="also export an offline watercolor-lab.html")
     parser.add_argument("--frames", type=int, help="measure animated frames instead of running image checks")
     parser.add_argument("--warmup", type=int, help="frames before measurement (default 120)")
     action = parser.add_mutually_exclusive_group()
@@ -117,10 +142,11 @@ def main():
     site = args.output / "site"
     if not args.no_build:
         build(args, site)
-    if args.serve is None and not args.channel:
-        return
     if any(not (site / name).is_file() for name in FILES):
         parser.error(f"incomplete site in {site}")
+    standalone = single_file(site) if args.single_file else None
+    if args.serve is None and not args.channel:
+        return
     handler = partial(LabFiles, directory=site)
     with ThreadingHTTPServer(("127.0.0.1", args.serve or 0), handler) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
@@ -128,7 +154,7 @@ def main():
             from web_check import verify
             Thread(target=server.serve_forever, daemon=True).start()
             try:
-                verify(url, args.channel, args.output / args.channel, args.frames, args.warmup or 120)
+                verify(url, args.channel, args.output / args.channel, args.frames, args.warmup or 120, standalone)
             finally:
                 server.shutdown()
         else:

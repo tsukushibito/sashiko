@@ -208,7 +208,7 @@ def check_memory(report):
         print(f"Rust zero-heap target unmet (includes wgpu and callbacks): {heap['total']}", flush=True)
 
 
-def verify(url: str, channel: str, output: Path, frames=None, warmup=120):
+def verify(url: str, channel: str, output: Path, frames=None, warmup=120, standalone=None):
     output.mkdir(parents=True, exist_ok=True)
     failures = []
     with sync_playwright() as playwright:
@@ -233,6 +233,22 @@ def verify(url: str, channel: str, output: Path, frames=None, warmup=120):
                 name = "measurement.json"
             else:
                 report["adapter"] = ui(page, url, output)
+                if standalone:
+                    offline = output / "offline"
+                    offline.mkdir(exist_ok=True)
+                    comparison = page.locator("#pbr").is_visible()
+                    page.context.set_offline(True)
+                    report["offline_adapter"] = ui(page, standalone.as_uri(), offline)
+                    page.context.set_offline(False)
+                    if page.locator("#pbr").is_visible() != comparison:
+                        raise RuntimeError("offline UI has different pipeline options")
+                    files = ["initial.png", "depth.png", "resized.png"]
+                    if comparison:
+                        files.extend(["reference.png", "returned.png"])
+                    for name in files:
+                        if (output / name).read_bytes() != (offline / name).read_bytes():
+                            raise RuntimeError(f"offline UI produced a different {name}")
+                    print("Standalone Lab passed offline", flush=True)
                 fixed_views(page, url, output)
                 hardware(page)
                 name = "report.json"

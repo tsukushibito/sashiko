@@ -198,7 +198,9 @@ function installControls() {
 
 async function open() {
   if (!navigator.gpu) throw Error("WebGPU 対応のブラウザーで localhost または HTTPS から開いてください。");
-  const [, response] = await Promise.all([init(), fetch("./shaders.json")]);
+  const [, response] = await Promise.all([
+    init({ module_or_path: "./watercolor_lab_bg.wasm" }), fetch("./shaders.json"),
+  ]);
   if (!response.ok) throw Error("シェーダーを読み込めませんでした。");
   lab = await WatercolorLab.attach(canvas, await response.text());
   installControls();

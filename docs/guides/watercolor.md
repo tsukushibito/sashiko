@@ -75,6 +75,15 @@ cargo check --locked --lib -p watercolor-lab --target wasm32-unknown-unknown --n
 cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compare --serve 8080
 ```
 
+サーバーなしで持ち出す場合は `--single-file` を指定する。
+Wasm、シェーダー、JavaScript、スタイルを同梱した `watercolor-lab.html` が
+`site/` と同じ階層にできる。WebGPU を利用できる Chrome または Edge で直接開く。
+ローカルファイルで WebGPU を使えない環境では上記の `--serve` を使う。
+
+```powershell
+cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compare --single-file
+```
+
 [ブラウザーホスト](../../verification/scenes/watercolor/src/browser.rs) は Canvas と同じデバイスで
 Graph を実行する。`CanvasTarget::begin_frame` で表示先を取得し、
 `SdrOutput::capture` の符号化済み RGBA8 画像を Graph の出力に指定する。
@@ -108,6 +117,8 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge
 `--frames` を省くと [操作と固定姿勢の試験](../../verification/scenes/watercolor/web_check.py)を行い、
 指定した出力先の `chrome/` または `msedge/` に PNG と `report.json` を保存する。
 固定姿勢では、提示直後の Canvas と PNG に保存した画像の全画素を照合する。
+`--single-file` も指定すると、通常の操作試験に続いてネットワークを無効化し、
+単一 HTML を直接開いて操作し、両方で保存した PNG の一致を検査する。
 `--development-validation` では同時に描いた 2 台のカメラ、平行投影、折り目、
 乾いた境界と細線を表示変換前の RGBA16F でも検査する。
 
