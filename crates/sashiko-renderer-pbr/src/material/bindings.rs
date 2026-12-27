@@ -36,15 +36,27 @@ pub struct GraphMaterial {
 
 #[derive(Clone, Copy, Debug)]
 enum Inputs {
-    Special(SpecialTextures),
+    Special(SpecialTextures, Option<super::LeafFill>),
     Compiled(super::compiled::Resolved),
 }
 
 impl GraphMaterial {
-    pub(super) const fn special(factors: MaterialUniform, textures: SpecialTextures) -> Self {
+    pub(super) const fn special(
+        factors: MaterialUniform,
+        textures: SpecialTextures,
+        fill: Option<super::LeafFill>,
+    ) -> Self {
         Self {
             factors,
-            inputs: Inputs::Special(textures),
+            inputs: Inputs::Special(textures, fill),
+        }
+    }
+    /// The common terrain fill is known before argument buffers are promoted.
+    /// Compiled materials and inspection channels never participate.
+    pub(crate) fn leaf_fill(&self, woodland_only: bool) -> Option<[f32; 3]> {
+        match &self.inputs {
+            Inputs::Special(_, Some(fill)) if !woodland_only || fill.woodland => Some(fill.nits),
+            _ => None,
         }
     }
     pub fn uniform(&self) -> MaterialUniform {
@@ -105,7 +117,7 @@ impl GraphMaterial {
                 }
                 Ok(1 + 2 * count)
             }
-            Inputs::Special(maps) => {
+            Inputs::Special(maps, _) => {
                 bindings[1] = image(0, maps.base_color);
                 if projection == MaterialProjection::Coverage {
                     bindings[2] = sampler(4, SamplerDescriptor::LinearRepeat);

@@ -39,6 +39,13 @@
 物理の剛体枠が足りなければ `PhysicsWorld::reserve` を呼ぶ。区画の予約と物理の制限をそれぞれ検査する。
 上限超過や回復不能なエラーは、同じ条件で再試行しない。
 
+[混交林](forest.md#woodland)のようにカメラ用の木と影を落とす木を別々に選ぶ場合は、
+[SceneAssets::reserve_pbr_instances_by_pass](../../crates/sashiko-renderer-pbr/src/pipeline/setup.rs)
+に登録済みの組に追加する描画数の総上限、カメラ用、影用の上限を渡す。両方で使う木は総数に一度だけ含める。
+影が VSM だけなら光源専用の木は影の変換バッファを使う。通常の影や矩形光源の影を併用する場合は全件の変換を予約する。
+材質を差し替えるときは標準の割り当てを利用し、各パスで増えるバインディングだけを予約する。
+[測定結果](../verification/vegetation.md#woodland-performance)には区画の切替を伴う場合と同じ範囲を繰り返す場合を分けて記載する。
+
 ## 一時的な空き待ちと時間目標
 
 ゲームは `Importance` を指定する。低水準 API は不足した資源と回復条件を返し続ける。

@@ -214,6 +214,10 @@ impl<'a> Frame<'a> {
         let gain = camera.camera.pre_exposure;
         let mut input = input;
         input.post = post;
+        let wind = std::sync::OnceLock::new();
+        if let Some(layer) = &mut input.meadow {
+            layer.surface = Some(&wind);
+        }
         if let Some(surface) = input.surface {
             let programs = self
                 .programs
@@ -289,6 +293,7 @@ impl<'a> Frame<'a> {
                                 source,
                                 Some(crate::passes::temporal::MotionSources {
                                     geometry: scene,
+                                    breeze: wind.get().copied(),
                                     pipeline,
                                     world: input.world,
                                     water: input.water.zip(input.surface),

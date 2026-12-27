@@ -235,6 +235,15 @@ impl StandardPipeline {
             camera_storage: CameraStorage::Transient,
             output: None,
         };
+        // This mixed pipeline always supplies SunShadows::Virtual when it
+        // owns a VSM atlas. Its receivers and casters have separate budgets.
+        // Leave the direct recipe's sun lighting enabled, but don't reserve
+        // four additional caster lists for cascades it can never record.
+        let cascades = config.shadows.is_some() && shadow_programs.is_none();
+        let mut geometry_limits = limits;
+        if !cascades && limits.max_shadowed_rect_lights == 0 {
+            geometry_limits.max_shadow_casters = 0;
+        }
         let alternatives = extra
             .iter()
             .map(|&extent| {
@@ -244,11 +253,11 @@ impl StandardPipeline {
                 };
                 Ok((
                     extent,
-                    GeometryPipeline::new(programs.clone(), variant, limits)?,
+                    GeometryPipeline::new(programs.clone(), variant, geometry_limits)?,
                 ))
             })
             .collect::<Result<Vec<_>, GraphError>>()?;
-        let recipe = GeometryPipeline::new(programs, config.clone(), limits)?;
+        let recipe = GeometryPipeline::new(programs, config.clone(), geometry_limits)?;
         let mut preparation = Preparation::new(limits.frames_in_flight);
         let choices = std::iter::once(recipe.preparation())
             .chain(alternatives.iter().map(|(_, r)| r.preparation()))
@@ -273,7 +282,8 @@ impl StandardPipeline {
                     &mut preparation,
                     config.extent,
                     extra,
-                    limits.max_draws,
+                    limits,
+                    batch_instances,
                     programs.with_materials(&config.shader_assets)?,
                 )
             })
@@ -318,14 +328,14 @@ impl StandardPipeline {
         }
         let max = limits.max_draws;
         let mats = limits.max_materials;
-        let shadow_max = if config.shadows.is_some() {
+        let shadow_max = if cascades {
             limits.max_shadow_casters
         } else {
             0
         };
         let overflow = || GraphError::invalid_input("mixed scene capacity overflow");
         let draws = shadow_max
-            .checked_mul(4)
+            .checked_mul(pbr::CASCADE_COUNT)
             .and_then(|s| max.checked_add(s))
             .ok_or_else(overflow)?;
         let rect_faces = limits

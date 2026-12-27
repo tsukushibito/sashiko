@@ -3,7 +3,7 @@
 mod inputs;
 mod meadow;
 mod prepare;
-pub(super) use prepare::material_sets;
+pub(super) use prepare::{camera_sets, material_sets};
 mod shadows;
 
 use crate::core::capacity::Preparation;
@@ -368,7 +368,27 @@ impl PreparedScene {
                 |pass| batch.draw(pass),
             )?;
             primed_depth = Some(depth);
-            Some(deferred.record(graph, depth, camera, &lighting, frame.materials, layer)?)
+            let trees = meadow::Crowns {
+                batch: &mut self.opaque,
+                programs: &self.programs,
+                transforms: visible.transforms,
+                // Keep indirect and recovered sequences intact. Each draw
+                // in those lists is paired with a command at the same index.
+                draws: if visible.args.is_empty() && visible.recovered.is_empty() {
+                    visible.draws
+                } else {
+                    &[]
+                },
+            };
+            Some(deferred.record(
+                graph,
+                depth,
+                camera,
+                &lighting,
+                frame.materials,
+                layer,
+                trees,
+            )?)
         } else {
             None
         };
@@ -511,6 +531,11 @@ impl PreparedScene {
                 .draws
                 .iter()
                 .filter(|d| self.visibility.is_none() || !super::visibility::reconstructible(d))
+                .filter(|d| {
+                    !grass
+                        .as_ref()
+                        .is_some_and(|pass| pass.includes(d, frame.materials))
+                })
                 .copied(),
             opaque_model.zip(visible.transforms),
         )?;

@@ -38,6 +38,7 @@ pub struct VirtualShadowPrograms {
     pub(super) pack_table: ManagedProgram,
     pub(super) resolve: Option<ManagedProgram>,
     pub(super) camera_depth: ManagedRasterProgram,
+    pub(super) camera_instances: ManagedRasterProgram,
     pub(super) receivers: CoveragePrograms,
     pub(super) clear_tile: ManagedRasterProgram,
 }
@@ -104,6 +105,7 @@ impl VirtualShadowPrograms {
     const PACK_TABLE: &'static str = "virtual_shadow/pack_table.comp";
     const RESOLVE: &'static str = "virtual_shadow/resolve.comp";
     const CAMERA: &'static str = "virtual_shadow/camera_depth.vert";
+    const CAMERA_INSTANCES: &'static str = "virtual_shadow/camera_instances.vert";
     const MASK: &'static str = "shadow_transformed.frag";
     const CASTER: &'static str = "virtual_shadow/caster.vert";
     const CLIPPED: &'static str = "virtual_shadow/caster_clipped.vert";
@@ -135,6 +137,7 @@ impl VirtualShadowPrograms {
             Self::INVALIDATE,
             Self::PACK_TABLE,
             Self::CAMERA,
+            Self::CAMERA_INSTANCES,
             Self::MASK,
             Self::CASTER,
             Self::FRAGMENT,
@@ -194,6 +197,20 @@ impl VirtualShadowPrograms {
                 shaders,
             )?
         };
+        let transforms = read(Self::CAMERA_INSTANCES)?;
+        let shaders = raster(
+            format,
+            (Self::CAMERA_INSTANCES, Self::MASK),
+            &transforms,
+            &mask,
+            inline,
+            &[],
+        )?;
+        // SAFETY: the reviewed vertex shader saturates both inputs before indexing
+        // three rows in a fixed 1024-model page. The coverage fragment is unchanged.
+        let camera_instances = unsafe {
+            ManagedRasterProgram::from_trusted_template(camera_depth::instances_layout(), shaders)?
+        };
         let casters = CasterPrograms::import(format, false, &mut read)?;
         let meshlets = if let Some(options) = meshlets {
             if options.max_groups == 0 {
@@ -239,6 +256,7 @@ impl VirtualShadowPrograms {
             pack_table,
             resolve,
             camera_depth,
+            camera_instances,
             receivers: Default::default(),
             clear_tile,
         })
@@ -274,6 +292,9 @@ impl VirtualShadowPrograms {
                 receivers: Default::default(),
                 camera_depth: ManagedRasterProgram::from_trusted_descriptor(
                     camera_depth::camera_depth_layout(),
+                ),
+                camera_instances: ManagedRasterProgram::from_trusted_descriptor(
+                    camera_depth::instances_layout(),
                 ),
                 clear_tile: ManagedRasterProgram::from_trusted_descriptor(
                     atlas::clear_tile_layout(),

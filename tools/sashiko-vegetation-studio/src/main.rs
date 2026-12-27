@@ -27,7 +27,7 @@ fn command() -> Command {
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
-                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, akamatsu-master, akamatsu-meadow, sugi-{clearing,margin,closed,dense}, or design.json")
+                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, konara, arakashi, sugi-ravine, yamatsutsuji, sugi, keyaki, akamatsu, akamatsu-master, akamatsu-meadow, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -78,7 +78,7 @@ fn command() -> Command {
         common("edit", "Open the 3D vegetation editor").arg(output()),
     ));
     command
-        .about("Vegetation studio • noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
+        .about("Vegetation studio • noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, konara, arakashi, sugi-ravine, yamatsutsuji, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
         .arg_required_else_help(true)
         .arg(Arg::new("library").long("library").global(true).value_parser(value_parser!(PathBuf)).conflicts_with("materials").help("Project asset catalog. --preset selects a library ID"))
         .arg(
@@ -90,7 +90,7 @@ fn command() -> Command {
         )
         .subcommand(common("stand-profile", "Write only the runtime selection settings").arg(output()))
         .subcommand(common("stand", "Cook a runtime grass stand").arg(output()))
-        .subcommand(common("game", "Cook red pine LODs, bark meshlets and glTF from akamatsu-meadow, akamatsu-master or a pine JSON recipe").arg(output()))
+        .subcommand(common("game", "Cook tree LODs, material maps and glTF from konara, arakashi, sugi-ravine, yamatsutsuji, akamatsu-meadow, akamatsu-master or a saved design").arg(output()))
         .subcommand(common("design", "Save an editable preset without generating a mesh").arg(output()))
         .subcommand(common(
             "validate",
@@ -108,6 +108,9 @@ fn command() -> Command {
                 "batch",
                 "Export a sequence of seeds in separate directories",
             )
+            .arg(Arg::new("habitats").long("habitats")
+                .action(clap::ArgAction::SetTrue)
+                .help("Woodland batch of three: open, forest edge (+X), interior"))
             .arg(count())
             .arg(output()),
         )
@@ -233,9 +236,9 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let out = args.get_one::<PathBuf>("out").unwrap();
-    if name == "game" {
+    if name == "game" && !matches!(d, Document::Woodland(_)) {
         let Document::Pine(design) = &d else {
-            return Err("game requires an akamatsu-meadow or akamatsu-master design".into());
+            return Err("game requires a woodland or red pine design".into());
         };
         return export::game::pine(out, design, &materials);
     }
@@ -266,6 +269,10 @@ fn run() -> Result<()> {
         "batch" | "compare" => *args.get_one::<u32>("count").unwrap(),
         _ => 1,
     };
+    let habitats = name == "batch" && args.get_flag("habitats");
+    if habitats && (count != 3 || !matches!(&d, Document::Woodland(_))) {
+        return Err("--habitats requires a woodland design and --count 3".into());
+    }
     let first = d.seed();
     let last = first
         .checked_add(u64::from(count - 1))
@@ -279,6 +286,36 @@ fn run() -> Result<()> {
         }
     };
     match d {
+        Document::Woodland(p) => {
+            use sashiko_vegetation_cook::tree::woodland;
+            if name == "compare" {
+                return Err("Use edit and the A/B controls to compare woodland designs".into());
+            }
+            let maps = texture::Maps::woodland(p.species);
+            let forms = p.habitats();
+            for seed in first..=last {
+                let mut p = if habitats {
+                    forms[(seed - first) as usize].clone()
+                } else {
+                    p.clone()
+                };
+                p.seed = seed;
+                let model = woodland::grow(&p, || false)?;
+                let levels = model.asset.lods.each_ref().map(|l| l.triangles());
+                println!(
+                    "{} {seed} {:.2} m {levels:?}",
+                    p.species.key(),
+                    model.asset.height
+                );
+                export::gltf(
+                    &destination(p.species.key(), seed),
+                    &p,
+                    &model.asset,
+                    &maps,
+                    Some(&model.specimen),
+                )?;
+            }
+        }
         Document::Pine(mut p) => {
             use sashiko_vegetation_cook::tree::pine;
             if name == "compare" {
@@ -353,7 +390,7 @@ fn run() -> Result<()> {
                 let tree = grow(&t)?;
                 let asset = build_asset(&tree)?;
                 let path = destination("tree", seed);
-                export::gltf(&path, &t, &asset, &maps)?;
+                export::gltf(&path, &t, &asset, &maps, None)?;
                 println!(
                     "{}: {} segments, {:.2} m, {:?} triangles",
                     path.display(),

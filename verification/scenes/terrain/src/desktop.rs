@@ -39,6 +39,7 @@ mod pine;
 #[path = "../../support/profile.rs"]
 mod profile;
 mod route;
+mod satoyama;
 use route::WideRoute;
 #[path = "../../support/quality.rs"]
 mod support;
@@ -66,17 +67,26 @@ enum Shadows {
 pub(super) struct Options {
     #[arg(long)]
     vulkan: bool,
+    /// Show and request focus once after loading. Frame diagnostics still measure actual focus.
+    #[arg(long, requires = "frames")]
+    foreground: bool,
     #[arg(skip)]
     initial: Option<sashiko_world_cook::terrain::TerrainDocument>,
     /// Inspect the fixed, open-grown red pine plot. Omit shots and frames for free flight.
     #[arg(long, value_enum, group="weather_route", conflicts_with_all=["grass_route","grass_demo","camera","bare_ground","visual_qa","studio_check","workspace","atlas","source","night","downpour","terrain_only"])]
     pine: Option<pine::View>,
+    /// Walk or photograph the mixed woodland. Supply --source to use an edited copy.
+    #[arg(long,value_enum,group="weather_route",conflicts_with_all=["grass_route","grass_demo","camera","bare_ground","visual_qa","studio_check","workspace","atlas","night","downpour","terrain_only"])]
+    satoyama: Option<satoyama::View>,
     /// Compare identical grass and lighting without trees, with cards, or with GPU foliage and optional close bark.
     #[arg(long, value_enum, requires = "pine")]
     pine_mode: Option<pine::Mode>,
     /// Exercise free flight, bark and needle comparisons, then exit.
     #[arg(long, requires="pine",conflicts_with_all=["pine_mode","shots","frames"])]
     pine_check: bool,
+    /// Exercise the ten woodland cameras, changes of detail and free flight.
+    #[arg(long,requires="satoyama",conflicts_with_all=["shots","frames"])]
+    satoyama_check: bool,
     #[arg(long)]
     no_ssr: bool,
     /// Omit the full moon from both lighting and sky. Same exposure limit.
@@ -124,6 +134,9 @@ pub(super) struct Options {
     /// Open a published sector atlas. Use the source document only for layout and palette.
     #[arg(long,requires="ground_source_cache",conflicts_with_all=["studio_check","ground_style","visual_qa","workspace"])]
     atlas: Option<PathBuf>,
+    /// Stream the 50 cm surface and rock meshes of this solved landscape.
+    #[arg(long,requires_all=["satoyama","source"], conflicts_with_all=["atlas","ground_source_cache","ground_hybrid"])]
+    landscape_sectors: Option<PathBuf>,
     /// Evaluate the finest visible ground material directly, transitioning to VT.
     #[arg(long, requires = "ground_vt")]
     ground_hybrid: bool,
@@ -200,6 +213,9 @@ pub(super) struct Options {
     /// Compare real sun shadows under identical lighting. Only for ground surveys.
     #[arg(long, requires = "survey", value_enum)]
     shadows: Option<Shadows>,
+    /// Override the VSM level offset. Zero restores the finest default grid.
+    #[arg(long, allow_negative_numbers = true, value_parser = clap::value_parser!(i8).range(-7..=7))]
+    virtual_lod_bias: Option<i8>,
     /// Capture a settled dry frame or one frame after two seconds of steady weather.
     #[arg(long, requires = "shots", conflicts_with_all = ["all_frames", "grass_demo"])]
     still: bool,
@@ -237,8 +253,28 @@ pub(super) fn run(
     source: Option<sashiko_world_cook::terrain::TerrainDocument>,
 ) -> Result<()> {
     args.options.initial = source;
+    if let Some(view) = args.options.satoyama {
+        if args.options.initial.is_none() {
+            args.options.initial = Some(lab::satoyama::document()?);
+        }
+        let doc = args
+            .options
+            .initial
+            .as_ref()
+            .ok_or("missing woodland source")?;
+        if doc.scene.woodland.is_empty() {
+            return Err("--satoyama requires a woodland document".into());
+        }
+        args.options.pine = Some(pine::View::Woodland(view));
+        args.options
+            .sun_minute
+            .get_or_insert(doc.scene.daylight.map_or(552, |d| d.minute));
+        args.options.rain_mm_h.get_or_insert(0);
+        args.options.ground_vt.get_or_insert(960);
+    }
     let assets = args.assets.as_deref().ok_or("required --assets DIR")?;
     if args.options.pine.is_some()
+        && args.options.satoyama.is_none()
         && !args.options.dry
         && *args.options.rain_mm_h.get_or_insert(0) == 0
     {
@@ -293,6 +329,15 @@ pub(super) fn run(
             |stage, renderer| stage.rt.drain_ground_pages(renderer),
             || open(assets, backend, scene, extent, false, options, None),
         );
+    }
+    // Keep the thread preference alive for either interactive viewer.
+    // The timed loop applies and reports its own policy above.
+    let mut policy = sashiko::window::FrameThread::default();
+    let status = policy.set(serde_json::from_value(serde_json::json!(
+        &options.profile.frame_thread
+    ))?)?;
+    if let Some(reason) = status.fallback {
+        eprintln!("Frame thread: {reason}");
     }
     if options.pine.is_some() {
         return pine::run(assets, backend, scene, options);
@@ -417,7 +462,12 @@ fn open(
         } else {
             base.clone()
         };
-        let ground = crate::lab::prepare(&cook)?;
+        let mut ground = crate::lab::prepare(&cook)?;
+        if let Some(root) = &options.landscape_sectors {
+            let document = sashiko::asset::Digest::of(&serde_json::to_vec(cook.document())?);
+            ground =
+                ground.with_sectors(sashiko::landscape::TerrainAtlas::open(root)?, document)?;
+        }
         (Some(base), Some(cook), ground)
     };
     if options.rock_lod.is_some() && ground.rocks.is_none() {
@@ -483,6 +533,9 @@ fn open(
         return Err("terrain window extent changed".into());
     }
     window.set_resizable(false);
+    if options.foreground {
+        window.set_visible(false);
+    }
     let fmt = backend.shader_format();
     let shaders = assets.join("shaders");
     let root = shaders.join(fmt.asset_directory());
@@ -508,15 +561,19 @@ fn open(
     } else {
         None
     };
+    let climate = sashiko::landscape::Climate(ground.scene.daylight);
     let env = if options.rain_mm_h.is_some() || options.cloud_cover.is_some() {
         let mut weather = lab::weather(
             options.rain_mm_h.unwrap_or(0).into(),
             if options.dry {
                 1.
             } else {
-                options.wind_mps.unwrap_or(3).into()
+                options
+                    .wind_mps
+                    .map_or_else(|| climate.0.map_or(3., |d| d.wind_mps), f32::from)
             },
         );
+        weather = climate.weather(weather);
         let clouds = if options.pine.is_some() {
             weather.cloud_cover
         } else {
@@ -524,13 +581,13 @@ fn open(
         };
         weather.cloud_cover = options.cloud_cover.map_or(clouds, |c| f32::from(c) / 100.);
         Environment::new(
-            Default::default(),
+            climate.settings(),
             [sashiko::environment::Keyframe { at: 0, weather }],
         )?
     } else {
         lab::timeline(scene.storm() && !options.dry)?
     };
-    let snapshot = env.snapshot(lab::instant_at(0, 0, options.sun_minute));
+    let snapshot = env.snapshot(climate.on_date(lab::instant_at(0, 0, options.sun_minute)));
     let water = if let Some(atlas) = &ground.atlas {
         ground.water(atlas.source().index().revision().to_bytes(), lab::STEP)?
     } else {
@@ -543,6 +600,7 @@ fn open(
         extent,
         light,
         virtual_shadows: options.shadows != Some(Shadows::Off),
+        virtual_lod_bias: options.virtual_lod_bias,
         automatic_exposure: !options.sky_exposure
             && (options.survey.is_none() || options.auto_exposure),
         screen_reflections: !options.no_ssr,
@@ -611,6 +669,11 @@ fn open(
             None
         },
     };
+    if options.foreground {
+        let window = host.window();
+        window.set_visible(true);
+        window.focus_window();
+    }
     Ok((host, renderer, stage))
 }
 fn capture_lens(
@@ -764,13 +827,21 @@ impl Stage {
         }
         // A jump invalidates temporal history without rewinding the weather
         // or reloading the terrain cache. A continuous turn keeps history.
-        if n == 1 || self.wide_route.is_some_and(|route| route.cut(tick)) {
-            if let Some(p) = &mut self.rt.probes {
-                p.cut();
-            }
-            renderer.cut_camera(self.rt.lens.view(self.rt.extent)?)?;
+        if n == 1
+            || self.wide_route.is_some_and(|route| route.cut(tick))
+            || matches!(
+                self.pine,
+                Some(pine::View::Woodland(satoyama::View::Gallery))
+            ) && tick > 1
+                && (tick - 1).is_multiple_of(satoyama::HOLD)
+            || matches!(self.pine, Some(pine::View::Woodland(satoyama::View::Path)))
+                && tick > 1
+                && (tick - 1).is_multiple_of(600)
+        {
+            self.rt.cut_camera(renderer, self.rt.lens)?;
         }
         self.rt.snapshot = if self.steady {
+            let climate = sashiko::landscape::Climate(self.rt.ground.scene.daylight);
             // Freeze hydrology after an hour of accumulated water. Keep
             // wind and drops running, even on long camera routes.
             if n == 1 {
@@ -778,14 +849,17 @@ impl Stage {
                     let at = self.rt.weather.water.time()
                         + u64::from(lab::STEP) * sashiko::environment::SECOND;
                     let time = lab::instant_at(0, at, self.sun_minute);
-                    self.rt.weather.water.advance(&self.env.snapshot(time))?;
+                    self.rt
+                        .weather
+                        .water
+                        .advance(&self.env.snapshot(climate.on_date(time)))?;
                 }
             }
-            self.env.snapshot(lab::instant_at(
+            self.env.snapshot(climate.on_date(lab::instant_at(
                 (n - 1).into(),
                 self.rt.weather.water.time(),
                 self.sun_minute,
-            ))
+            )))
         } else if self.scene.storm() && n > 1 {
             let _zone = sashiko::profiling::zone("terrain_water");
             lab::advance_at(
@@ -824,6 +898,9 @@ impl Stage {
         if self.rt.rocks.counts.instances > 0 {
             println!("rock draws {:?}", self.rt.rocks.counts);
         }
+        if self.rt.woodland.counts.total > 0 {
+            println!("woodland draws {:?}", self.rt.woodland.counts);
+        }
         if let Some(pages) = self.rt.ground_page_stats() {
             println!("ground VT final {pages:?}");
         }
@@ -850,7 +927,7 @@ impl Options {
     fn document(&self) -> sashiko_world_cook::terrain::TerrainDocument {
         use sashiko_world_cook::terrain::{BrushPath, TerrainEffect, TerrainStroke};
         let mut doc = self.initial.clone().unwrap_or_else(lab::ravine);
-        if self.pine.is_some() {
+        if self.pine.is_some() && self.satoyama.is_none() {
             lab::pine::plant(&mut doc, self.pine_mode != Some(pine::Mode::Off));
         }
         if let Some(season) = &self.susuki {

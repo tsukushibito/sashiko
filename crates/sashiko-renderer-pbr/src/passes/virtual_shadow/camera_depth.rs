@@ -42,10 +42,46 @@ pub(super) fn camera_depth_layout() -> &'static RasterProgramDescriptor<'static>
     &DESC
 }
 
+pub(super) const MODELS: usize = 1024;
+pub(super) const MODEL_BYTES: u64 = (MODELS * 3 * 16) as u64;
+
+pub(super) fn instances_layout() -> &'static RasterProgramDescriptor<'static> {
+    use crate::core::program::{BindingLayout, BindingType};
+    static DESC: RasterProgramDescriptor = RasterProgramDescriptor {
+        parameters: RasterParameterLayout {
+            size: 8,
+            stages: ShaderStages::VERTEX,
+        },
+        bindings: &[
+            projection::LAYOUT,
+            SHADOW.bindings[1],
+            BindingLayout {
+                group: 0,
+                binding: 2,
+                kind: BindingType::StorageRead,
+                min_size: MODEL_BYTES,
+                stages: ShaderStages::VERTEX,
+            },
+            SHADOW.bindings[2],
+            SHADOW.bindings[3],
+        ],
+        binding_bytes: &[
+            projection::BYTES,
+            SHADOW.binding_bytes[1],
+            MODEL_BYTES,
+            0,
+            0,
+        ],
+        shaders: crate::core::program::ShaderBinaries::metadata_only(),
+        ..SHADOW
+    };
+    &DESC
+}
+
 /// A graph-local receiver with its prepared material projection.
 pub struct ReceiverDraw {
-    draw: RasterDraw,
-    program: crate::core::program::ManagedRasterProgram,
+    pub(super) draw: RasterDraw,
+    pub(super) program: crate::core::program::ManagedRasterProgram,
 }
 
 impl VirtualShadowPrograms {

@@ -6,6 +6,18 @@ use std::time::Instant;
 
 #[cfg(test)]
 mod ground;
+mod woodland;
+
+pub fn satoyama(
+    doc: Option<sashiko_world_cook::terrain::TerrainDocument>,
+    sectors: Option<&std::path::Path>,
+) -> Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&woodland::check(doc, sectors)?)?
+    );
+    Ok(())
+}
 
 pub fn run(route: Option<&str>) -> Result<()> {
     let only = route.map(Scene::parse).transpose()?;

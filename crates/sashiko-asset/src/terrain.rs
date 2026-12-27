@@ -363,6 +363,11 @@ pub fn plant_files(layout: &sashiko_terrain::TerrainLayout) -> std::collections:
         }
     }
     for p in &layout.plants {
+        if let Some(material) = layout.woodland.get(&p.asset) {
+            files.insert(format!("{}.tree", p.asset));
+            files.insert(format!("{material}.foliage"));
+            continue;
+        }
         if p.trunk > 0. {
             files.insert(format!("{}.tree", p.asset));
             if layout.grove.as_ref().is_some_and(|g| g.asset == p.asset) {

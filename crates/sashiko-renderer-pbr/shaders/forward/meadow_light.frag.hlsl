@@ -31,7 +31,18 @@ ShadedPixel main(float4 pixel : SV_Position) {
     s.overhead = float((leaf.y >> 8u) & 63u) / 63.;
     s.grass_kind = (leaf.y >> 14u) & 3u;
     s.transmission = float(leaf.y >> 16u) / 65535.;
-    s.emissive = material.emissive_normal_scale.rgb * s.base_color * s.occlusion;
+    if (base.w < 0.) {
+        s.transmission = float((leaf.y >> 16u) & 255u) / 255.;
+        s.diffuse_roughness = s.roughness = float(leaf.y >> 24u) / 255.;
+    }
+    float cavity = s.occlusion;
+    if (s.grass_kind == 3u) {
+        s.grass_kind = 0u;
+        s.woodland = 1u + (leaf.y >> 31u);
+        s.transmission = float((leaf.y >> 16u) & 255u) / 255.;
+        cavity = float((leaf.y >> 24u) & 127u) / 127.;
+    }
+    s.emissive = material.emissive_normal_scale.rgb * s.base_color * cavity;
     s.leaf_cluster = true;
     // Same defaults as apply_lightmap with slot zero.
     s.sky_visibility = 1.0;

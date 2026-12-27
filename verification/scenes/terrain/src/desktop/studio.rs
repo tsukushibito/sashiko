@@ -29,13 +29,6 @@ pub(super) fn run(
             .join("Sashiko")
             .join("terrain-lab")
     };
-    let mut policy = sashiko::window::FrameThread::default();
-    let status = policy.set(serde_json::from_value(serde_json::json!(
-        &options.profile.frame_thread
-    ))?)?;
-    if let Some(reason) = status.fallback {
-        eprintln!("Frame thread: {reason}");
-    }
     let review = TerrainReview::open(&folder, || options.document())?;
     eprintln!("Terrain Lab • {}", review.folder().display());
     if check.is_none() {

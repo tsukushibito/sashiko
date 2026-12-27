@@ -5,11 +5,42 @@ use super::*;
 mod tests;
 use sashiko_asset::terrain::atlas::{ATLAS_CURRENT, AtlasIndex};
 use sashiko_terrain::{TerrainGrid, TileId, atlas::AtlasLayout};
-use sashiko_world_cook::terrain_pages::atlas::{AtlasRocks, SectorSource, cook_atlas};
+use sashiko_world_cook::terrain_pages::atlas::{
+    AtlasRocks, LandscapeSectors, SectorSource, cook_atlas,
+};
+
+/// Stream the surface of a solved landscape without rerunning erosion,
+/// scatter or the road brushes on each side of a sector boundary.
+pub fn publish_landscape(
+    root: &Path,
+    base: Option<Digest>,
+    cook: &sashiko_world_cook::terrain::TerrainCook,
+) -> Result<Publication> {
+    let sectors = LandscapeSectors::new(cook)?;
+    let source = Digest::of(&serde_json::to_vec(cook.document())?);
+    publish_bound(
+        root,
+        base,
+        Some(source),
+        sectors.layout(),
+        sectors.rocks(),
+        |id, g| sectors.read(id, g),
+    )
+}
 
 pub fn publish(
     root: &Path,
     base: Option<Digest>,
+    layout: AtlasLayout,
+    rocks: Option<&AtlasRocks>,
+    read: impl FnMut(TileId, TerrainGrid) -> Result<SectorSource>,
+) -> Result<Publication> {
+    publish_bound(root, base, None, layout, rocks, read)
+}
+fn publish_bound(
+    root: &Path,
+    base: Option<Digest>,
+    document: Option<Digest>,
     layout: AtlasLayout,
     rocks: Option<&AtlasRocks>,
     read: impl FnMut(TileId, TerrainGrid) -> Result<SectorSource>,
@@ -39,6 +70,11 @@ pub fn publish(
         store.load(&page)?;
         Ok(())
     })?;
+    let index = if let Some(d) = document {
+        index.with_document(d)
+    } else {
+        index
+    };
     let revision = index.revision();
     if serde_json::to_vec_pretty(&index)?.len() + 1 > MAX_INDEX {
         return Err(invalid("atlas catalog too large to load"));

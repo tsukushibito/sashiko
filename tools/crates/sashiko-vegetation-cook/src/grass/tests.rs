@@ -1,5 +1,52 @@
 use super::*;
 #[test]
+fn spring_colour_leaves_support_and_seed_heads_alone() {
+    let mut d = GrassDesign::preset("cogon").unwrap();
+    let p = &mut d.plants[1];
+    let before = p.clone();
+    p.fresh = 1.;
+    for tile in 8..16 {
+        let sample = |plant: &Plant, v| leaf::texel(plant, tile, 0.36, v, [112, 128, 85, 255]);
+        assert_eq!(sample(&before, 0.), sample(p, 0.));
+        let a = sample(&before, 0.67);
+        let b = sample(p, 0.67);
+        if tile < 13 {
+            assert!(b[0][0] > a[0][0] && b[0][1] > a[0][1] && b[0][2] < a[0][2]);
+            assert_eq!(a[0][3], b[0][3]);
+            assert_eq!(a[1..], b[1..]);
+        } else {
+            assert_eq!(a, b);
+        }
+    }
+}
+#[test]
+fn opening_cogon_silk_retains_the_support_and_widens_only_the_head() {
+    let mut d = GrassDesign::preset("cogon").unwrap();
+    d.plants[1].bloom = 1.;
+    let dense = grow(&d).unwrap();
+    d.plants[1].loft = 1.;
+    let opened = grow(&d).unwrap();
+    let mut count = 0;
+    for (a, b) in dense.axes.iter().zip(&opened.axes) {
+        assert_eq!(a.part, b.part);
+        if b.part == Part::Silk && b.width >= 0.0029 {
+            let culm = opened
+                .axes
+                .iter()
+                .find(|s| s.plant == b.plant && s.part == Part::Culm)
+                .unwrap();
+            assert_eq!(b.curve[0], culm.curve[2]);
+            assert!((b.curve[1] - (b.curve[0] + b.curve[2]) * 0.5).length() > 0.0001);
+            let (head, _) = lod::strip(&d, b, 2).unwrap();
+            assert!(head.width > 0.024 && head.width < 0.036);
+            count += 1;
+        } else if b.part == Part::Leaf {
+            assert_eq!(a.curve, b.curve);
+        }
+    }
+    assert!(count > 0);
+}
+#[test]
 fn automatic_distances_follow_height_and_respect_local_overrides() {
     use lod::Knob::{End, Fade};
     let cogon = GrassDesign::preset("cogon").unwrap();

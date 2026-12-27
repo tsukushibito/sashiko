@@ -27,6 +27,7 @@ fn fixture() -> TerrainAtlas {
     let floor = vec![0; 33 * 33 * 4];
     let index = AtlasIndex {
         version: ATLAS_VERSION,
+        document: None,
         layout,
         overview: BlobRef::of(&fallback),
         floor: BlobRef::of(&floor),

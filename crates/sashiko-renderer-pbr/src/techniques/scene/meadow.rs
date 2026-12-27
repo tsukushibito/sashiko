@@ -1,4 +1,4 @@
-//! Shade densely overlapping grass after coverage, before post-processing.
+//! Shade densely overlapping foliage after coverage, before post-processing.
 //! The existing camera prepass keeps terrain and grass depth in one image.
 //! The material pass stores the surviving leaf at each pixel. The lighting
 //! draw writes the same HDR and reflection outputs as opaque forward PBR.
@@ -24,12 +24,44 @@ const PLANES: [&str; 4] = [
 
 pub(super) struct Deferred {
     surface: ManagedRasterProgram,
+    crowns: ManagedRasterProgram,
     light: ManagedRasterProgram,
     draws: Vec<(IndexedIndirectArgs, RasterBindings)>,
 }
 pub(super) struct Lighting<'a> {
     program: &'a ManagedRasterProgram,
     bindings: [Binding; meadow::LIGHT_BINDINGS],
+    crown_fill: Option<[f32; 3]>,
+}
+impl Lighting<'_> {
+    pub(super) fn includes(&self, draw: &Draw, materials: &[GraphMaterial]) -> bool {
+        include(self.crown_fill, draw, materials)
+    }
+}
+
+// Only direct, unbaked instances are eligible. Needles require a different
+// directional response. Per-pixel illuminants other than the common fill
+// cannot be recovered from these four attachments.
+fn include(fill: Option<[f32; 3]>, draw: &Draw, materials: &[GraphMaterial]) -> bool {
+    fill.is_some()
+        && matches!(draw, Draw::Instanced { .. })
+        && materials[draw.material()].leaf_fill(true) == fill
+}
+
+pub(super) struct Crowns<'a> {
+    pub batch: &'a mut Batch,
+    pub programs: &'a ScenePrograms,
+    pub transforms: Option<InstanceBuffer>,
+    pub draws: &'a [Draw],
+}
+
+fn crown_sets(draws: usize, materials: usize, transforms: usize) -> usize {
+    use crate::pbr::instances::InstanceTier;
+    if transforms <= InstanceTier::Small.records() {
+        return 0;
+    }
+    let pages = transforms.div_ceil(InstanceTier::Full.records());
+    materials.saturating_mul(pages).min(draws)
 }
 
 fn planes([w, h]: [u32; 2]) -> [ImageDesc; 4] {
@@ -41,6 +73,7 @@ impl Deferred {
     pub(super) fn prepare(
         prep: &mut Preparation,
         cfg: &PbrConfig,
+        limits: SceneLimits,
     ) -> Result<Option<Self>, GraphError> {
         let assets = &cfg.shader_assets;
         if !assets.meadow
@@ -52,6 +85,7 @@ impl Deferred {
         }
         let surface = meadow::surface(assets)?;
         let light = meadow::lighting(assets)?;
+        let crowns = meadow::crowns(assets)?;
         prep.reserve_raster_pass(PASS, SampleCount::X1, |p| {
             p.attachment()?;
             for (label, desc) in PLANES.into_iter().zip(planes(cfg.extent)) {
@@ -60,13 +94,41 @@ impl Deferred {
             p.indirect_batches(&surface, PAGES)?;
             p.draws(&light, 1)
         })?;
+        // These draws replace forward commands (with a shorter binding
+        // prefix). Reuse the graph and batch capacity, but reserve the
+        // descriptor sets of their own layout in each in-flight arena.
+        let sets = crown_sets(
+            limits.max_draws,
+            limits.max_materials,
+            limits.max_transforms,
+        );
+        if sets != 0 {
+            // An unrelated forward draw can share the same material
+            // and transform page, so the two binding caches can overlap.
+            prep.add_requirements(
+                crate::core::capacity::GraphRequirements {
+                    bindings: checked(sets.checked_mul(crowns.bindings().len()))?,
+                    ..Default::default()
+                },
+                crate::core::capacity::WorkingSet {
+                    raster: &[crate::core::program::RasterPipelineRequest {
+                        program: crowns.clone(),
+                        sample_count: SampleCount::X1,
+                        binding_sets: Some(sets),
+                    }],
+                    ..Default::default()
+                },
+            )?;
+        }
         Ok(Some(Self {
             surface,
+            crowns,
             light,
             draws: Vec::with_capacity(PAGES),
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn record<'a>(
         &'a mut self,
         g: &mut Graph,
@@ -75,6 +137,7 @@ impl Deferred {
         light: &[Binding; 11],
         materials: &[GraphMaterial],
         layer: Resolved<'_>,
+        trees: Crowns<'_>,
     ) -> Result<Lighting<'a>, GraphError> {
         let view = g.image_view(depth, 0, 0)?;
         let desc = g.image_desc(depth)?;
@@ -93,6 +156,12 @@ impl Deferred {
             let handle = g.image(label, image)?;
             let target = g.image_view(handle, 0, 0)?;
             colors[index].view = target;
+            if index == 2
+                && let Some(out) = layer.draw.surface
+            {
+                out.set(handle)
+                    .map_err(|_| GraphError::invalid_input("duplicate meadow surface"))?;
+            }
             bindings[2 + index] = image_binding(1, index as u32, target);
         }
         // Only the common fill colour is used from this material.
@@ -118,6 +187,38 @@ impl Deferred {
             self.draws
                 .push((args, g.raster_bindings(&self.surface, &slots)?));
         }
+        // The camera depth batch is already in the graph. Borrow the
+        // opaque batch scratch until the forward pass starts recording.
+        let mut crown_fill = None;
+        if let Some(table) = trees.transforms
+            && table.page_bytes == crate::pbr::instances::InstanceTier::Full.bytes() as u64
+            && !trees.draws.is_empty()
+        {
+            crown_fill = materials[layer.materials[0]].leaf_fill(false);
+            trees.batch.reset_bindings(materials.len());
+            trees.batch.record(
+                g,
+                &self.crowns,
+                Bindings::Scene {
+                    camera,
+                    programs: trees.programs,
+                    lighting: &[],
+                    fog: None,
+                    shadow_view: None,
+                    half: None,
+                    stage: ShadowStage::Off,
+                    local_lights: false,
+                    packed_light_slot: None,
+                },
+                materials,
+                trees
+                    .draws
+                    .iter()
+                    .filter(|d| include(crown_fill, d, materials))
+                    .copied(),
+                Some((&self.crowns, table)),
+            )?;
+        }
         g.raster(
             PASS,
             RasterAttachments {
@@ -130,6 +231,9 @@ impl Deferred {
                 }),
             },
             |pass| {
+                if crown_fill.is_some() && !trees.batch.is_empty() {
+                    trees.batch.draw(pass, &self.crowns, Some(&self.crowns))?;
+                }
                 for &(args, set) in &self.draws {
                     pass.draw_indirect(&self.surface, args, Some(set), RasterConstants::default())?;
                 }
@@ -138,6 +242,7 @@ impl Deferred {
         )?;
         Ok(Lighting {
             program: &self.light,
+            crown_fill,
             bindings,
         })
     }
@@ -158,6 +263,14 @@ mod tests {
     use crate::passes::pbr::PbrShaderAssets;
 
     #[test]
+    fn full_pages_need_one_set_per_material_and_used_page() {
+        assert_eq!(crown_sets(240, 9, 64), 0);
+        assert_eq!(crown_sets(240, 9, 1024), 9);
+        assert_eq!(crown_sets(240, 9, 1025), 18);
+        assert_eq!(crown_sets(7, 9, 4096), 7);
+    }
+
+    #[test]
     #[ignore = "requires cargo xtask shaders cook"]
     fn cooked_shader_meadow_checks_native_modules_and_enabled_lighting_inputs() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
@@ -172,6 +285,15 @@ mod tests {
         ] {
             let assets = PbrShaderAssets::from_directory(format, &root);
             let write = meadow::surface(&assets).unwrap();
+            let crowns = meadow::crowns(&assets).unwrap();
+            assert_eq!(
+                crowns.vertex_attributes(),
+                crate::pbr::PbrVertex::ATTRIBUTES
+            );
+            assert_eq!(crowns.parameter_size(), 4);
+            assert_eq!(crowns.bindings(), write.bindings());
+            assert_eq!(crowns.color_outputs(), write.color_outputs());
+            assert_eq!(crowns.depth(), write.depth());
             let images = planes([127, 63]);
             assert_eq!(write.vertex_stride(), crate::pbr::PbrVertex::STRIDE);
             assert_eq!(

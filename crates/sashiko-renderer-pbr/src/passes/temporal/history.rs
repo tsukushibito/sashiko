@@ -255,6 +255,9 @@ impl History {
         let (hdr, sources) = images;
         let desc = g.image_desc(hdr)?;
         let mut rows = self.constants(view, previous, Some(sky))?;
+        // Unused w of the last rotation row, including views without a sky.
+        let breeze = sources.and_then(|s| s.breeze);
+        rows[ROWS - 1][3] = f32::from(breeze.is_some());
         if programs.resolve.is_none() {
             // A spatial filter cannot accumulate jittered cloud samples.
             rows[CLOUDS + 3][3] = -1.;
@@ -303,6 +306,7 @@ impl History {
                 image(g, 0, 2, hdr)?,
                 image(g, 0, 3, clouds)?,
                 image(g, 0, 4, atlas.unwrap_or(hdr))?,
+                image(g, 0, 5, breeze.unwrap_or(hdr))?,
                 image(g, 1, 0, velocity)?,
                 image(g, 1, 1, scene)?,
             ],

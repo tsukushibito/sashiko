@@ -38,6 +38,11 @@ pub enum TerrainEffect {
     Protect {
         value: f32,
     },
+    /// A walking trail follows the existing land and compresses its
+    /// fine surface. No centreline heights or wheel ruts are implied.
+    Footpath {
+        depth_m: f32,
+    },
     /// Target centre-line heights in metres, one per control point.
     Road {
         elevations: Vec<f32>,
@@ -139,6 +144,7 @@ impl TerrainStroke {
                     && (0. ..=1.).contains(permeability)
             }
             Protect { value } => (0. ..=1.).contains(value),
+            Footpath { depth_m } => self.area.points.len() >= 2 && (0. ..=0.12).contains(depth_m),
             Road {
                 elevations,
                 grading,

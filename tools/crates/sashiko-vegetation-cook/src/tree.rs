@@ -5,6 +5,7 @@ mod mesh;
 pub mod pine;
 mod preset;
 mod stand;
+pub mod woodland;
 
 use crate::Recipe;
 pub use growth::{grow, grow_with_cancel};

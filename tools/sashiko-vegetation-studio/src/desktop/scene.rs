@@ -75,9 +75,10 @@ pub fn camera(e: &Editor, extent: [u32; 2], size: [f32; 2]) -> Result<CameraView
         .view(ViewId(0), extent, 56., [0.0015, 60.]);
     }
     let (forward, right, up) = o.axes();
-    let distance = 10.6 / o.zoom * (size[1] / (size[0] - panel::WIDTH)).max(1.);
+    let margin = if e.meadow.clean { 0. } else { panel::WIDTH };
+    let distance = 10.6 / o.zoom * (size[1] / (size[0] - margin)).max(1.);
     let span = distance * 2. * 14f32.to_radians().tan();
-    let offset = span * panel::WIDTH * 0.5 / size[1];
+    let offset = span * margin * 0.5 / size[1];
     let center = Vec3::Y * 2. + right * (o.pan[0] * 4. - offset) + up * ((o.pan[1] - 0.5) * 4.);
     OrbitView {
         eye: center - forward * distance,
@@ -284,6 +285,10 @@ impl Scene {
         for object in self.plant.parts().chain(self.lines.iter().copied()) {
             assets.add_object(object);
         }
+        let repeated = self.plant.additional();
+        if repeated > 0 {
+            assets.reserve_repeated_pbr_instances(repeated.max(field::CAPACITY));
+        }
         assets
     }
 
@@ -296,8 +301,10 @@ impl Scene {
         tables: &[ImageDesc],
     ) -> Result<()> {
         let mut images: Vec<_> = if let crate::studio::Preview::Imported(tree) = e.shown().as_ref()
+            && tree.woodland.is_none()
         {
-            tree.parts
+            tree.model
+                .parts
                 .iter()
                 .map(|part| {
                     let [w, h] = part.surface.extent;
@@ -427,6 +434,7 @@ impl Scene {
             } else if changed {
                 self.plant
                     .prepare(p, r, &mut self.meshes, &mut self.materials)?;
+                self.objects.reserve(self.plant.additional() + 512);
             }
             for o in self.lines.drain(..) {
                 self.meshes.remove(o.mesh)?;
@@ -479,8 +487,10 @@ impl Scene {
         self.bounds = Bounds::new([-18., -1., -18.], [18., 12., 18.])?;
         self.objects.push(self.floor);
         let s = 4. / e.orbit.meters;
-        let root = if let crate::studio::Preview::Imported(t) = e.shown().as_ref() {
-            (Vec3::Y * (e.shown().height() * 0.5) - t.canopy.center) * s
+        let root = if let crate::studio::Preview::Imported(t) = e.shown().as_ref()
+            && t.woodland.is_none()
+        {
+            (Vec3::Y * (e.shown().height() * 0.5) - t.model.canopy.center) * s
         } else {
             Vec3::ZERO
         };

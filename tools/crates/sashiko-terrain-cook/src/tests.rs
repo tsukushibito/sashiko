@@ -2,6 +2,7 @@ use super::*;
 use TerrainOperation::*;
 mod bedrock;
 mod detail;
+mod forest;
 mod generation;
 mod grading;
 mod granite;

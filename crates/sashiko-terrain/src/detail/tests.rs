@@ -14,6 +14,43 @@ fn base() -> TerrainSnapshot {
     TerrainSnapshot::from_fn(g, 1, |_| TerrainSample::soil(0.)).unwrap()
 }
 
+#[test]
+fn rigid_tree_contacts_the_downhill_face_without_following_a_cliff() {
+    use crate::{Plant, TreeGrove};
+    let grid = base().grid();
+    let xz = grid.world([3, 3]);
+    let tree = Plant {
+        id: 1,
+        asset: "pine".to_owned(),
+        xz,
+        yaw: 0.,
+        scale: 1.25,
+        trunk: 0.18,
+    };
+    let radius = tree.scale * tree.trunk;
+    let anchor = |slope: f32| {
+        let bed = TerrainSnapshot::from_fn(grid, 1, |ij| {
+            TerrainSample::soil(2. + (grid.world(ij)[0] - xz[0]) * slope)
+        })
+        .unwrap();
+        let ground = TerrainDetail::sample(
+            &bed,
+            1000,
+            |_| DetailLevel::Base,
+            |p| GroundRelief {
+                elevation: 2. + (p.world[0] - xz[0]) * slope,
+                compaction: 0.,
+            },
+        )
+        .unwrap();
+        TreeGrove::foundation(&ground, &tree).unwrap()
+    };
+    let flat = 2. - TreeGrove::INSET * tree.scale;
+    assert!((anchor(0.) - flat).abs() < 1e-6);
+    assert!((anchor(-0.5) - (flat - radius * 0.75)).abs() < 1e-5);
+    assert!((anchor(7.) - (flat - radius * 1.65)).abs() < 1e-5);
+}
+
 fn shaped(p: DetailSite) -> GroundRelief {
     let [x, z] = p.world;
     GroundRelief {

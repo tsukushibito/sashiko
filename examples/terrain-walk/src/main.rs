@@ -37,6 +37,17 @@ fn main() -> Result<()> {
         }
         for (name, entry) in &asset.vegetation {
             let data = store.load(entry)?;
+            if let Some(id) = name.strip_suffix(".tree")
+                && let Some(bank) = asset.scene.woodland.get(id)
+            {
+                let tree = sashiko::vegetation::model::CookedTree::decode(&data)?;
+                let maps = asset
+                    .vegetation
+                    .get(&format!("{bank}.foliage"))
+                    .ok_or("missing forest materials")?;
+                sashiko::vegetation::cooked::woodland::check(&tree, &store.load(maps)?)?;
+                println!("{id} • {:.2} m, {bank} materials", tree.canopy.height());
+            }
             if let Some(id) = name.strip_suffix(".bark") {
                 let tree = asset
                     .vegetation

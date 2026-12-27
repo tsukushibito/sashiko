@@ -26,6 +26,15 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     } else {
         [raw * (0.72 + 0.12 * stain), raw, raw * 0.433 + 0.085 * b]
     };
+    if !dry && p.fresh > 0. {
+        // New growth is both lighter and more yellow. It emerges
+        // through a darker nest of the preceding season's leaves.
+        let flush = p.fresh * [1., 0.93, 0.77, 0.88, 0.61][slot];
+        let pale = [raw * 0.91 + 17., raw + 22., raw * 0.35];
+        for (value, target) in tone.iter_mut().zip(pale) {
+            *value += flush * (target - *value);
+        }
+    }
     if p.susuki == Some(Season::Autumn) && !dry {
         // The older leaves and their tips lose chlorophyll first.
         let straw = [0.21, 0.38, 0.49, 0.56, 0.71][slot] + v * 0.18 + stain * 0.09;
@@ -56,6 +65,22 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     }
     if spikelets {
         color = raceme(x, v, fibre, p.silk);
+    } else if silk && p.loft > 0. && p.susuki.is_none() {
+        // A warm rachis under fine silvery hairs. Limit the width
+        // near the joint as well as at the tip. The geometry already
+        // tapers, so the outer third only needs a small correction.
+        let hair = ((x * (23. + 19. * v) - v * 5.5 + fibre * 3.1).cos() + 1.) * 0.5;
+        let width = (0.32 + 0.76 * (v * 3.1).min(1.).sqrt()) * (1. - 0.52 * v.powi(8));
+        let radius = x.abs() / width;
+        let spine = (1. - radius * 2.9).clamp(0., 1.);
+        let shine = (0.76 + 0.25 * (v * 2.6).min(1.)) * (0.90 + 0.14 * hair + fibre * 0.10);
+        let opacity = ((1. - radius) * 3.3).clamp(0., 1.) * (0.31 + 0.72 * hair) + spine * 0.62;
+        color = [
+            (shine * 243. - spine * 23.) as u8,
+            (shine * 241. - spine * 31.) as u8,
+            (shine * 229. - spine * 44.) as u8,
+            (opacity * 255.) as u8,
+        ];
     } else if silk {
         let strands = ((x * 12. + v * 3.4 + fibre * 0.43).cos() + 1.) * 0.5;
         let cream = (192. + v * 52. + fibre * 16.) as u8;

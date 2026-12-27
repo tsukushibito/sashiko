@@ -57,7 +57,9 @@ impl Crowns {
 const PAGE: u64 = 1024 * 96;
 const COUNTS: u64 = 580 * 4;
 const CONTACTS: u64 = 80 + 8 * (128 * 128 + 64 * 64);
-const VIEW: u64 = (15 + 4 * TREES as u64) * 16;
+const PREVIOUS: usize = 15 + 4 * TREES;
+const VIEW_ROWS: usize = PREVIOUS + 7;
+const VIEW: u64 = VIEW_ROWS as u64 * 16;
 const HISTORY: u64 = 512 * 512 * 4;
 static EMPTY_HISTORY: [u8; HISTORY as usize] = [0; HISTORY as usize];
 
@@ -80,6 +82,8 @@ struct Selection {
     keys: [ResourceKey; 2],
     eye: [f32; 4],
     mode: [f32; 4],
+    seconds: f32,
+    wind: [[f32; 4]; 7],
 }
 impl History {
     pub(crate) fn begin(&mut self) -> &mut Self {
@@ -141,13 +145,16 @@ impl History {
     pub(crate) fn accept(
         &mut self,
         s: &crate::core::runtime::FrameSubmission,
+        advance_wind: bool,
     ) -> PipelineResult<()> {
         if let Some((buffers, next)) = self.pending.take() {
             let history = s.export_buffer(buffers.history)?;
             self.table = Some(s.export_buffer(buffers.table)?);
             self.buffer = Some(history);
-            self.last = Some(next);
-        } else {
+            if advance_wind {
+                self.last = Some(next);
+            }
+        } else if advance_wind {
             self.cut()
         }
         Ok(())
@@ -335,6 +342,9 @@ pub struct Draw<'a> {
     pub(crate) table: BufferHandle,
     pub(crate) args: &'a [IndexedIndirectArgs],
     pub(crate) materials: [MaterialHandle; 16],
+    // Only the split lighting pass writes this output. Its graph-local
+    // image never escapes recording, even across view or display retries.
+    pub(crate) surface: Option<&'a std::sync::OnceLock<ImageHandle>>,
 }
 /// The fullscreen pass reads fill from the first material. Keep the
 /// forward pass for diagnostics, graphs, and stands with different fills.
@@ -525,14 +535,22 @@ impl Workspace {
                 keys: images.map(|i| i.key()),
                 eye: view[0],
                 mode: view[5],
+                seconds: view[3][3],
+                wind: std::array::from_fn(|i| view[6 + i]),
             },
         )?;
-        let mut params = [[0.; 4]; 15 + TREES * 4];
+        let mut params = [[0.; 4]; VIEW_ROWS];
         params[14] = [crowns.shoots as f32, crowns.count as f32, 0., 0.];
-        params[15..].copy_from_slice(crowns.trees.as_flattened());
+        params[15..PREVIOUS].copy_from_slice(crowns.trees.as_flattened());
         params[..13].copy_from_slice(&view);
         params[13][0] = f32::from(reuse);
         params[13][1] = focal as f32;
+        // Re-evaluate the immediately preceding bend about the same root.
+        // Camera cuts, different stand tables and new views start at rest.
+        if let Some(prev) = history.last.filter(|_| reuse) {
+            params[13][2] = prev.seconds;
+            params[PREVIOUS..].copy_from_slice(&prev.wind);
+        }
         let view = upload(
             g,
             params
@@ -589,6 +607,7 @@ impl Workspace {
             table,
             args: &self.args,
             materials,
+            surface: None,
         })
     }
 }

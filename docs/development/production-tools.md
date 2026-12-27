@@ -12,6 +12,63 @@
 直接起動するときは `vegetation.exe --library <案件>/assets edit --preset <素材ID> --out <出力先>` を使います。
 ライブラリを指定すると原画と設計をそこから読み、保存時に同じ ID の設計を更新します。ほかの画面で設計が更新された場合は開き直してください。
 
+<a id="woodland"></a>
+
+### 里山の単木を作って LOD を確認する
+
+草原の林縁に立つ一本の形を決めてから、同じ木の表示を遠くまで追います。
+[ゲームの混交林](../design/forest.md#woodland)とスタジオで樹種名、設計、詳細度の段数を共有しています。
+
+| 樹種 | `--preset` | 初期樹高 | 幹径の設定 | 見比べる部分 |
+| --- | --- | ---: | ---: | --- |
+| コナラ | `konara` | 12.4 m | 47 cm | 開いた主枝と、先端寄りの幅が広い鋸歯のある葉 |
+| アラカシ | `arakashi` | 9.6 m | 38 cm | 低い位置から張る枝と濃い常緑の葉 |
+| スギ | `sugi-ravine` | 18.5 m | 43 cm | 直立する主幹、枝の垂れ、螺旋状に付く針葉 |
+| ヤマツツジ | `yamatsutsuji` | 1.75 m | 3.2 cm | 地際で分かれる枝と先端の丸い葉 |
+
+従来の `sugi` は別の設計です。谷筋の混交林を作る場合は `sugi-ravine` を選びます。
+以下ではデスクトップ版をビルドし、実行ファイルのあるディレクトリを `$bin` に設定します。
+
+```powershell
+cargo build --release -p sashiko-vegetation-studio --features desktop,capture
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+$bin = Join-Path $target 'release'
+& "$bin/vegetation.exe" edit --preset konara --seed 42 --lod master
+```
+
+- `7` で原本、`1`～`5` で LOD 0～4、`6` で自動表示に移ります。起動時にも
+  `--lod master`、`--lod 0`～`--lod 4`、`--lod auto` を選べます。
+- 樹高、幹径、樹冠幅、枝下高、葉の密度、幹の傾き、開けた側への張り出しを調整します。
+  `A` で比較元を固定し、編集した後に Space で切り替えます。照明は `L`、全景への復帰は `F` です。
+- Ctrl+S で設計を保存し、Ctrl+O で読み込みます。Ctrl+E は比較用の原本とゲーム用の各段を書き出します。
+  ウィンドウを開かずに書き出すときは `game` を使います。
+
+```powershell
+& "$bin/vegetation.exe" game --preset konara --seed 42 --out "$taskRun/Konara"
+& "$bin/vegetation.exe" batch --preset sugi-ravine --count 3 --seed 42 --habitats --out "$taskRun/Stock"
+& "$bin/vegetation.exe" edit --preset arakashi --clean --study --out "$taskRun/Views/arakashi"
+```
+
+`--habitats` は開放地、林縁、林内の順に三本作ります。林縁の明るい側はローカルの +X です。
+通常の `batch` は同じ生育条件で種を変えます。各個体の `preset.json` から再編集できます。
+`master.gltf` は芽ごとに形を共有する原本、`tree-0.gltf`～`tree-4.gltf` は比較用のゲーム形状です。
+`tree.json` で葉の本数、段ごとの三角形数とファイル名を調べられます。
+`tree-0.blades` は GPU での復元実験用です。
+プレイヤーが読むのは個体ごとの `model.tree` と同じ樹種で共有する `model.foliage` です。
+[配布用の木の読み戻し](../../tools/sashiko-vegetation-studio/src/studio/imported.rs)は、次のように確認できます。
+
+```powershell
+& "$bin/vegetation.exe" edit --preset "$taskRun/Konara/preset.json" --tree "$taskRun/Konara/model.tree" --lod 4
+```
+
+起動時は読み取り専用の A に書き出した木を表示します。Space で編集できる B と同じ視点で切り替えます。
+両方で 1～5 と 6 を使えます。原本の小枝と成長過程の骨格は B にだけあります。
+A は木と同名の `.foliage` を読みます。配布版の `konara-42.tree` など、末尾に種の番号が付き、
+同名の材質がない場合は `konara.foliage` を参照します。
+形状に記録された樹皮と葉の色画像に一致しない材質や、不足したファイルは読み込み時にエラーになります。
+
+[里山の作成と比較](../../verification/scenes/terrain/README.md#satoyama)では全樹種を一緒に配置します。
+
 <a id="akamatsu-meadow"></a>
 
 ### 草原のアカマツをゲーム用に書き出す

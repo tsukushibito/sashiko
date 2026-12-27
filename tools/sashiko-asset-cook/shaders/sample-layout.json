@@ -176,6 +176,7 @@
   "virtual_shadow/meshlet_clipped.vert": "crates/sashiko-renderer-pbr/standard-shaders",
   "virtual_shadow/caster.frag": "crates/sashiko-renderer-pbr/standard-shaders",
   "virtual_shadow/camera_depth.vert": "crates/sashiko-renderer-pbr/standard-shaders",
+  "virtual_shadow/camera_instances.vert": "crates/sashiko-renderer-pbr/standard-shaders",
   "output/tone_neutral.frag": "crates/sashiko-renderer-pbr/standard-shaders",
   "output/sdr.frag": "crates/sashiko-renderer-pbr/standard-shaders",
   "output/sdr_linear.frag": "crates/sashiko-renderer-pbr/standard-shaders",

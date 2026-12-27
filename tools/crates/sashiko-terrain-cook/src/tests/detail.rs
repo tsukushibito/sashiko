@@ -19,6 +19,41 @@ fn road(x: f32) -> TerrainStroke {
 fn detail(c: &TerrainCook) -> TerrainDetail {
     c.detail(100_000).unwrap()
 }
+#[test]
+fn narrow_trail_follows_grade_without_smearing_compaction_to_the_grid() {
+    let mut doc = document();
+    let trail = |x| {
+        let mut s = road(x);
+        s.area.radius = 0.21;
+        s.effect = TerrainEffect::Footpath { depth_m: 0.036 };
+        s
+    };
+    doc.layers[0].strokes.push(trail(-0.25));
+    let cook = TerrainCook::new(doc).unwrap();
+    let a = detail(&cook);
+    let middle = a.sample_at([-0.25, 0.125]).unwrap();
+    assert!(middle.compaction > 0.65 && (1.95..1.98).contains(&middle.elevation));
+    assert_eq!(a.sample_at([0., 0.125]).unwrap().compaction, 0.);
+    assert_eq!(a.base().height([-0.25, 0.125]), Some(2.));
+    let step = cook
+        .apply(&[Replace {
+            layer: 1,
+            stroke: trail(0.75),
+        }])
+        .unwrap();
+    let b = detail(&step.cooked);
+    assert_eq!(b.sample_at([-0.25, 0.125]).unwrap().compaction, 0.);
+    assert!(b.sample_at([0.75, 0.125]).unwrap().compaction > 0.65);
+    let mut invalid = trail(0.);
+    invalid.effect = TerrainEffect::Footpath { depth_m: -0.1 };
+    assert!(
+        cook.apply(&[Replace {
+            layer: 1,
+            stroke: invalid
+        }])
+        .is_err()
+    );
+}
 fn compare(a: &TerrainDetail, b: &TerrainDetail) {
     for id in a.base().grid().tiles() {
         assert_eq!(a.tile(id), b.tile(id));

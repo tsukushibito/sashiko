@@ -401,6 +401,116 @@ $report.edit_timings | Where-Object { $_.cycle -gt 0 } |
 `--scene terrain-rain-gi-fixed` は反射率を固定し、`--indirect` は DDGI 成分を分離する。
 `--no-ssr` で画面空間反射を外せる。収録は毎フレーム GPU の完了を待つので速度の計測には使わない。
 
+<a id="satoyama"></a>
+
+## 初夏の里山
+
+[草原の目標図](../../../docs/design/satoyama.md#草原から見上げる林縁)に合わせ、768 m 四方に踏み跡、混交林、二つの岩峰を配置します。
+[地形の設計](src/lab/satoyama.rs)、[アカマツ](satoyama-pine.json)、[穂の出たチガヤ](early-summer.json)、
+[四種の原木](../../../docs/development/production-tools.md#woodland)からゲームと検証用のデータを生成できます。
+上記の `$assets` は地表素材に使います。植物とシェーダーは作業中のリビジョンから別途組み立てます。
+新しい出力先で作業してください。原本と比較用モデルは配布データの外に残ります。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$bin = Join-Path ($env:CARGO_TARGET_DIR ?? 'target') 'release'
+$meadow = Join-Path $taskRun 'Satoyama'
+$lab = "$bin/terrain-lab.exe"
+cargo build --locked --release -p terrain-lab --features native,memory-profiling
+cargo build --locked --release -p sashiko-vegetation-studio --features desktop,capture
+python -B "$project/satoyama.py" --assets $assets --bin $bin --out $meadow --publish
+$opts = @('--scene','terrain-rain-gi','--assets',"$meadow/assets",
+          '--width','1920','--ground-vt','960','--source',"$meadow/Satoyama.json",
+          '--landscape-sectors',"$meadow/Sectors",'--frame-thread','high-qos',
+          '--max-fps','60','--present-mode','fifo','--rain-mm-h','0')
+& $lab @opts --satoyama meadow
+```
+
+- 右ドラッグで向きを変え、WASD で移動、Q/E で上下、Shift で加速、Esc で終了します。
+  1～9、0 で以下の定点に戻ります。
+- `--vulkan` で別の API を使います。雨では `--rain-mm-h` の値を 24 に変えます。
+  時刻、雲、風は原本の `scene.daylight` を使います。個別に指定した場合は引数が優先されます。
+- `satoyama-source` は原本だけを書き出します。`landscape-sectors` で原本に対応する
+  [区画](#sector-atlas)を作成し、`satoyama-inspect` で接地、踏み跡、区画境界、幹の衝突と樹種の構成を確認します。
+  `grounded_gravel` は接地を確認した小石の数、`max_gravel_shift_m` は区画の面に合わせた最大の高さ補正です。
+  原本の内容を変更した場合は別の出力先に区画を作り直してください。
+- `--publish` を省くと検証用環境までを準備できます。配布時は `player` を
+  [Terrain Walk](../../../docs/guides/terrain-runtime.md) の入力にします。
+
+| キー | 視点 | 確認箇所 |
+| --- | --- | --- |
+| 1 | `meadow` | 主木、林縁と尾根、足元の草、踏み跡 |
+| 2・3 | `oak`・`bark` | コナラ全景と幹 |
+| 4 | `granite` | 岩峰の奥行きと尾根のアカマツ |
+| 5 | `trail` | 踏み跡の横断面、小石、曲がり角 |
+| 6 | `crown` | 日なたの広葉と枝先 |
+| 7・8 | `woods`・`verge` | 林内の遮光と林縁の低木 |
+| 9・0 | `cedar`・`canopy` | 谷筋のスギ、広葉樹の混じる尾根 |
+
+スギの針葉は `T` キーで接写できます。直接起動する場合は `--satoyama cedar-tip` を使います。終了時の
+`woodland draws` の `shoots` は原木から描いた小枝の数です。
+`branch_shadows` は近距離で立体の枝葉を使って影を描く木の数です。切替中を含めて最大 2 本です。
+
+```powershell
+& $lab @opts --satoyama meadow --satoyama-check
+& $lab @opts --satoyama gallery --shots "$meadow/Views"
+& $lab @opts --satoyama path --frames 1200 --profile-warmup 600 --memory-start 600 --foreground --frame-profile "$meadow/path.ndjson" --cpu-times "$meadow/path.json" --mute
+python -B "$project/ground_pages.py" "$meadow/path.ndjson" --warmup 600
+cargo sashiko --project examples/terrain-walk package --assets "$meadow/player" --output "$taskRun/SatoyamaGame"
+& "$taskRun/SatoyamaGame/terrain-walk.exe" --check
+& "$taskRun/SatoyamaGame/terrain-walk.exe" --ddgi
+```
+
+`--satoyama-check` は定点切替、5 段の描画、スギの接写で原木の小枝が描画されること、影と移動を検査します。
+`gallery` は毎秒 60 刻みで 1 秒ずつ 10 地点を回り、撮影時に `060.png`～`600.png` を残します。
+`--shots` または `--frames` の移動経路には `approach`（草原を 5 m 前後）、
+`walk`（林縁の方向へ往復）、`path`（踏み跡を毎秒 1.55 m で前進）、`flight`（樹冠の上を往復）、
+`oak-travel`（同じコナラを中心に水平距離 146 m から 5.95 m まで近づき、角度を変えながら戻る）があります。
+いずれも 600 刻みです。`--shots` に `--all-frames` を加えると途中の画像も保存します。
+`path` の終点と始点の間にはカットが入るため、連続した一回の歩行の計測では 600 の倍数だけ準備します。
+
+### 同じルートの時間を比べる
+
+歩行は `path`、10 地点の切替は `gallery`、接写は `cedar-tip`、樹冠の連続した切替は `oak-travel` です。
+木の裏側と岩峰は `--satoyama outlook --shots <出力先> --still` で確認できます。
+時間を測るときは `--shots` を外し、ルートと API ごとに別のファイルへ記録してください。
+区画の入替を伴う `gallery`、`flight`、`oak-travel` は、全体の確保件数を記録しつつ
+定常時のゼロ件を要求する `--memory-start` を外して測ります。
+
+上限なしでは `$opts` の `'--max-fps','60','--present-mode','fifo'` を
+`'--present-mode','immediate'` に置き換えます。測定中は画面を最前面に保ちます。
+`ms.combined_gpu` は描画グラフ、地表ページ、区画転送、提示の GPU 時間をフレームごとに足した値です。
+平均 fps は 1,000 を `ms.interval.mean` で割ります。
+GPU の詳細計測を外して提示間隔を調べる場合は次のようにします。最後の 600 区間だけが比較対象です。
+
+```powershell
+& $lab @opts --satoyama path --frames 1200 --profile-warmup 600 --memory-start 600 --foreground --frame-intervals "$meadow/intervals.json" --cpu-times "$meadow/cpu.json" --mute
+$intervals = (Get-Content -Raw -LiteralPath "$meadow/intervals.json" | ConvertFrom-Json)[-600..-1]
+$ordered = $intervals | Sort-Object
+[pscustomobject]@{
+    fps = 1000 / ($intervals | Measure-Object -Average).Average
+    p95_ms = $ordered[569]
+    p99_ms = $ordered[593]
+    over_18_ms = @($intervals | Where-Object { $_ -gt 18 }).Count
+}
+```
+
+[実機での時間と制約](../../../docs/verification/vegetation.md#woodland-performance)も参照してください。
+
+### 単木の樹冠を照合する
+
+```powershell
+foreach ($tree in 'konara','arakashi','sugi-ravine','yamatsutsuji') {
+    & "$bin/vegetation.exe" edit --preset $tree --seed 42 --clean --study --out "$meadow/Studio/$tree"
+}
+python -B "$project/woodland_coverage.py" "$meadow/Studio" --max-area-error 0.08 --max-residual 0.24
+```
+
+Pillow と NumPy が必要です。正面、側面、背面で原木とゲーム用 5 段を比べます。
+[葉の GPU 展開実験](branchlets/README.md)には `$meadow/Models` を使えます。
+[実機での結果と制約](../../../docs/verification/vegetation.md#woodland)も参照してください。
+
 <a id="susuki"></a>
 
 <a id="akamatsu-meadow"></a>

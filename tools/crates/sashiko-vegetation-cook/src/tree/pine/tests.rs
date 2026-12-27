@@ -9,6 +9,12 @@ fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
     // Grouping by the parent bough again would give only 140 large cards.
     let far = &tree.levels[3][2];
     let fans = tree.shadow.faces.len() - tree.shadow.wood;
+    let [reference, area] = game::projected_area(&tree);
+    eprintln!(
+        "fan area {reference} m², shadow {area} m², ratio {}",
+        area / reference
+    );
+    assert!(reference > 0. && (0.96..1.04).contains(&(area / reference)));
     assert!((500..=800).contains(&fans));
     assert_eq!(far.vertices.len(), 6 * fans);
     assert_eq!(far.indices.len(), 12 * fans);

@@ -78,6 +78,7 @@ struct Prepared {
     soil: u32,
     light: Option<light::Payload>,
     sites: outcrops::Sites,
+    forest: woodland::Page,
 }
 
 struct Slot {
@@ -150,11 +151,26 @@ fn focus(layout: AtlasLayout, eye: Vec3) -> [f32; 2] {
     [eye.x().clamp(lo[0], hi[0]), eye.z().clamp(lo[1], hi[1])]
 }
 
+pub(super) fn blend(weights: [u8; 4], [x, z]: [f32; 2]) -> f32 {
+    // The same corner order and interpolation as transform_patch in
+    // geometry/raster_abi.hlsli. Dequantise once, after both lerps.
+    let [a, b, c, d] = weights.map(f32::from);
+    let top = a + (b - a) * x;
+    let bottom = c + (d - c) * x;
+    ((top + (bottom - top) * z) * (1. / 31.)).clamp(0., 1.)
+}
+pub(in crate::landscape::render) struct RegionOptions {
+    pub(in crate::landscape::render) quality: bool,
+    pub(in crate::landscape::render) gi: bool,
+    pub(in crate::landscape::render) forest: woodland::Index,
+}
+
 fn prepare(
     atlas: &TerrainAtlas,
     page: &Sector,
     library: &outcrops::Library,
     light: Option<&light::Library>,
+    forest: &woodland::Index,
 ) -> Result<Prepared> {
     let (mesh, bed, soil) = mesh::patch(atlas, page.id(), Some(page))?;
     let sites = library.prepare(page.rocks(), atlas.overview(), &bed)?;
@@ -165,6 +181,7 @@ fn prepare(
             .map(|l| light::geometry(&bed, page.rocks(), l))
             .transpose()?,
         sites,
+        forest: forest.prepare(page.id(), &bed)?,
     })
 }
 
@@ -179,9 +196,13 @@ impl Region {
         lens: Lens,
         meshes: &mut Meshes,
         material: [MaterialHandle; 2],
-        quality: bool,
-        gi: bool,
+        options: RegionOptions,
     ) -> Result<Self> {
+        let RegionOptions {
+            quality,
+            gi,
+            forest,
+        } = options;
         let layout = atlas.index().layout();
         let width = layout.side().min(WIDTH);
         let catalog = outcrops::Library::new(ground.rocks.clone(), quality);
@@ -193,7 +214,7 @@ impl Region {
             width,
             2,
             move |page| {
-                prepare(&worker, page, &catalog, light.as_ref())
+                prepare(&worker, page, &catalog, light.as_ref(), &forest)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
             },
         )?;
@@ -534,6 +555,49 @@ impl Region {
         })
     }
 
+    /// Only start a terrain occlusion test if the whole near plane is
+    /// in air. At a missing or straddled sector, prefer an extra draw.
+    pub(super) fn occluder(&self, eye: Vec3) -> Option<(crate::terrain::TerrainGrid, &[f32])> {
+        let window = self.stream.window();
+        let point = [eye.x(), eye.z()];
+        let id = self.layout.sector(point)?;
+        let grid = self.layout.window(id, [1, 1]).ok()?;
+        let tile = window.get(id)?.tile();
+        let atlas = window.atlas();
+        let [x, z] = grid.lattice(point);
+        let n = grid.cells();
+        // ±0.25 m is half a fine cell. Check the endpoints of every
+        // intersected triangle on the parent and on the fine lattice.
+        if [x, z].iter().any(|&i| i < 1. || i >= (n - 1) as f32) {
+            return None;
+        }
+        for j in (z - 0.5).floor() as usize..=(z + 0.5).ceil() as usize {
+            for i in (x - 0.5).floor() as usize..=(x + 0.5).ceil() as usize {
+                let parent = atlas.overview().height(grid.world([i, j]))?;
+                let detail = tile.samples()[j * (n + 1) + i].elevation;
+                if eye.y() < parent.max(detail) + 0.25 {
+                    return None;
+                }
+            }
+        }
+        Some((self.layout.grid(), atlas.pond_floor()))
+    }
+
+    pub(super) fn forest(&self, eye: Vec3, mut visit: impl FnMut(&woodland::Page, [u8; 4])) {
+        for id in self.stream.window().sectors() {
+            if self.weight(id) == 0 {
+                continue;
+            }
+            if let Some(p) = self.stream.prepared(id) {
+                visit(&p.forest, Self::packed(self.corners(eye, id)));
+            }
+        }
+    }
+
+    fn packed(weights: [u8; 4]) -> [u8; 4] {
+        weights.map(|w| ((u16::from(w) * 31 + 127) / 255) as u8)
+    }
+
     pub(super) fn render(
         &mut self,
         camera: outcrops::Camera,
@@ -575,7 +639,7 @@ impl Region {
                     } else {
                         self.corners(eye, id)
                     };
-                    let packed = weights.map(|w| ((u16::from(w) * 31 + 127) / 255) as u8);
+                    let packed = Self::packed(weights);
                     let fade = if packed == [0; 4] {
                         current[0] = Some(0);
                         self.stats.coarse_patches += 1;

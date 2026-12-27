@@ -68,7 +68,7 @@ impl Tile {
         self.extent
     }
 
-    fn uv(self, u: f32, v: f32) -> [f32; 2] {
+    pub(crate) fn uv(self, u: f32, v: f32) -> [f32; 2] {
         let [mut x, mut y] = [u * self.extent[0] as f32, v * self.extent[1] as f32];
         if self.transpose {
             std::mem::swap(&mut x, &mut y);

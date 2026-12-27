@@ -101,6 +101,14 @@ fn atlas_controls_preserve_position_normal_and_token() -> Result<()> {
 }
 
 #[test]
+fn resident_rock_budget_counts_each_stone_once_including_landmarks() {
+    assert_eq!(stream_rock_capacity(0, 0), 4096);
+    assert_eq!(stream_rock_capacity(315, 36), 315);
+    assert_eq!(stream_rock_capacity(80, 80), 80);
+    assert_eq!(stream_rock_capacity(9000, 54), 4096 + 54);
+}
+
+#[test]
 fn sharpen_a_joint_without_splitting_the_shell_or_flipping_its_normals() {
     let shell = RockMesh {
         positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y, Vec3::Z],

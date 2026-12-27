@@ -23,8 +23,38 @@ struct Shape {
 }
 struct Active {
     shape: Arc<Shape>,
+    picking: Installed,
+    walking: Option<Installed>,
+}
+struct Installed {
     terrain: BodyId,
     solid: Option<(BodyId, ColliderId)>,
+}
+impl Installed {
+    fn new(shape: &Shape, world: &mut PhysicsWorld) -> Result<Self> {
+        let (terrain, _) = shape.terrain.install(world)?;
+        let solid = match shape
+            .rocks
+            .as_ref()
+            .map(|p| p.mesh.install(world))
+            .transpose()
+        {
+            Ok(s) => s,
+            Err(e) => {
+                world.remove_body(terrain)?;
+                world.synchronize();
+                return Err(e.into());
+            }
+        };
+        Ok(Self { terrain, solid })
+    }
+    fn remove(self, world: &mut PhysicsWorld) -> Result<()> {
+        world.remove_body(self.terrain)?;
+        if let Some((body, _)) = self.solid {
+            world.remove_body(body)?;
+        }
+        Ok(())
+    }
 }
 
 fn prepare(layout: AtlasLayout, field: Option<&RockField>, page: &Sector) -> Result<Shape> {
@@ -71,10 +101,14 @@ pub(in crate::landscape) struct Local {
     layout: AtlasLayout,
     active: [Option<Active>; COUNT],
     pub(in crate::landscape) world: PhysicsWorld,
+    walking: Option<PhysicsWorld>,
     pub(in crate::landscape) top: f32,
 }
 
 impl Local {
+    pub(in crate::landscape) fn walking(&self) -> &PhysicsWorld {
+        self.walking.as_ref().unwrap_or(&self.world)
+    }
     fn get(&self, id: TileId) -> Option<&Active> {
         self.active[slot(id)].as_ref().filter(|p| p.shape.id == id)
     }
@@ -88,9 +122,9 @@ impl Local {
                 .is_some_and(|p| reader.window().get(p.shape.id).is_none())
             {
                 let old = p.take().unwrap();
-                self.world.remove_body(old.terrain)?;
-                if let Some((body, _)) = old.solid {
-                    self.world.remove_body(body)?;
+                old.picking.remove(&mut self.world)?;
+                if let Some(pair) = old.walking {
+                    pair.remove(self.walking.as_mut().expect("paired walking scene"))?;
                 }
                 dirty = true;
             }
@@ -103,24 +137,24 @@ impl Local {
             if entry.is_none()
                 && let Some(shape) = reader.prepared(id)
             {
-                let (terrain, _) = shape.terrain.install(&mut self.world)?;
-                let solid = shape
-                    .rocks
-                    .as_ref()
-                    .map(|p| p.mesh.install(&mut self.world))
-                    .transpose();
-                let solid = match solid {
-                    Ok(body) => body,
+                let picking = Installed::new(shape, &mut self.world)?;
+                let walking = match self
+                    .walking
+                    .as_mut()
+                    .map(|w| Installed::new(shape, w))
+                    .transpose()
+                {
+                    Ok(pair) => pair,
                     Err(e) => {
-                        self.world.remove_body(terrain)?;
+                        picking.remove(&mut self.world)?;
                         self.world.synchronize();
-                        return Err(e.into());
+                        return Err(e);
                     }
                 };
                 *entry = Some(Active {
                     shape: shape.clone(),
-                    terrain,
-                    solid,
+                    picking,
+                    walking,
                 });
                 dirty = true;
             }
@@ -134,6 +168,9 @@ impl Local {
                 .map(|s| s.top)
                 .fold(f32::NEG_INFINITY, f32::max);
             self.world.synchronize();
+            if let Some(w) = &mut self.walking {
+                w.synchronize();
+            }
         }
         Ok(())
     }
@@ -178,7 +215,7 @@ impl Local {
         self.active
             .iter()
             .flatten()
-            .any(|a| a.solid.is_some_and(|(_, id)| id == h.collider))
+            .any(|a| a.picking.solid.is_some_and(|(_, id)| id == h.collider))
             .then_some(h)
     }
 }
@@ -243,17 +280,31 @@ impl TerrainRuntime {
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
             })?;
         let key = Arc::new(());
+        // Both query worlds share the prepared terrain and rock BVHs.
+        // The static trunk mesh blocks walking, not rain or surface picks.
+        let prepare = |n| {
+            PhysicsWorld::prepare(PhysicsConfig {
+                gravity: Vec3::ZERO,
+                timestep: 1. / 60.,
+                capacity: PhysicsCapacity::queries(n),
+                ..Default::default()
+            })
+        };
+        let walking = if let Some(trunks) = &self.physics.trunks {
+            let mut world = prepare(2 * COUNT + 1)?;
+            trunks.install(&mut world)?;
+            world.synchronize();
+            Some(world)
+        } else {
+            None
+        };
         let mut state = Local {
             key: key.clone(),
             layout,
             active: std::array::from_fn(|_| None),
             top: f32::NEG_INFINITY,
-            world: PhysicsWorld::prepare(PhysicsConfig {
-                gravity: Vec3::ZERO,
-                timestep: 1. / 60.,
-                capacity: PhysicsCapacity::queries(2 * COUNT),
-                ..Default::default()
-            })?,
+            world: prepare(2 * COUNT)?,
+            walking,
         };
         state.update(&mut reader, point)?;
         while reader.pending() > 0 {

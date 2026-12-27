@@ -64,7 +64,9 @@ impl Recipe {
         use MaterialPass::*;
         use Stage::*;
         let flag = |key| self.defines(key);
-        if flag("VSM_CLIP_TILE") && !clip_distance {
+        // The batched VSM camera path consumes only the standard coverage
+        // program. Compiled graphs always bind the individual receiver.
+        if flag("SASHIKO_RECEIVER_INSTANCES") || (flag("VSM_CLIP_TILE") && !clip_distance) {
             return None;
         }
         let (stage, pass) = match self.source.as_str() {
@@ -455,6 +457,8 @@ mod tests {
         };
         fs::write(&path, serde_json::to_vec(&profile)?)?;
         let mut expected = vertices(ShaderFormat::SpirV)?;
+        assert!(expected.contains("virtual_shadow/camera_depth.vert"));
+        assert!(!expected.contains("virtual_shadow/camera_instances.vert"));
         for mode in ["caster", "meshlet"] {
             assert!(expected.contains(&format!("virtual_shadow/{mode}.vert")));
             assert!(!expected.contains(&format!("virtual_shadow/{mode}_clipped.vert")));

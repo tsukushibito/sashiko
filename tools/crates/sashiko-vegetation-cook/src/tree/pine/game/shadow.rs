@@ -2,7 +2,46 @@
 //! The shadow map samples the spray mask. Probe rays see solid triangles.
 use super::*;
 
-pub(super) fn build(model: &Model) -> Shadow {
+/// The distant outline fits each individual fan. Integrate its projected
+/// opaque area from the same atlas instead of estimating it by stem length.
+/// Stratified samples in triangle coordinates keep the cook deterministic.
+fn opacity(atlas: &Atlas, uv: [[f32; 2]; 3]) -> f32 {
+    const N: usize = 16;
+    let [a, b, c] = uv;
+    let mut sum = 0u32;
+    for j in 0..N {
+        for i in 0..N {
+            let mut x = (i as f32 + 0.25) / N as f32;
+            let mut y = (j as f32 + 0.5) / N as f32;
+            if x + y > 1. {
+                x = 1. - x;
+                y = 1. - y;
+            }
+            let at = |k: usize| {
+                let t = a[k] + x * (b[k] - a[k]) + y * (c[k] - a[k]);
+                ((t * atlas.side as f32) as usize).min(atlas.side - 1)
+            };
+            sum += u32::from(atlas.pixels[at(1) * atlas.side + at(0)][3]);
+        }
+    }
+    sum as f32 / (255 * N * N) as f32
+}
+fn area([a, b, c]: [Vec3; 3]) -> f32 {
+    0.5 * (b - a).cross(c - a).length()
+}
+fn projected(atlas: &Atlas, far: &Mesh, fan: usize) -> f32 {
+    // One six-sided silhouette (four triangles) per fan.
+    far.indices[12 * fan..12 * fan + 12]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|face| {
+            let v = face.map(|id| &far.vertices[id as usize]);
+            area(v.map(|p| p.position)) * opacity(atlas, v.map(|p| p.uv))
+        })
+        .sum()
+}
+pub(super) fn build(model: &Model, far: &Mesh, atlas: &Atlas) -> Shadow {
     let mut faces = Vec::new();
     for shaft in &model.topology.shafts {
         let part = &model.parts[shaft.part];
@@ -57,7 +96,15 @@ pub(super) fn build(model: &Model) -> Shadow {
         let x = u * (0.065 + span(u) * 0.74);
         let z = axis * (0.067 + span(axis) * 0.73);
         let p = center - Vec3::Y * 0.09 - axis * 0.06;
-        faces.push([p - x + z * 0.52, p + x + z * 0.52, p - z * 1.21]);
+        let offsets = [-x + z * 0.52, x + z * 0.52, -z * 1.21];
+        let mask = opacity(atlas, super::crown::shadow_uv(i));
+        let original = area(offsets) * mask;
+        // Preserve the measured fan's inclination. Limit the reach of a
+        // sparse mask so that it cannot cast across an unrelated branch.
+        let scale = (projected(atlas, far, i) / original.max(0.00001))
+            .sqrt()
+            .clamp(0.68, 1.86);
+        faces.push(offsets.map(|v| p + v * scale));
     }
     let crown_uv = (0..faces.len() - wood)
         .map(super::crown::shadow_uv)
@@ -67,4 +114,19 @@ pub(super) fn build(model: &Model) -> Shadow {
         wood,
         crown_uv,
     }
+}
+
+#[cfg(test)]
+pub(super) fn audit(tree: &Game) -> [f32; 2] {
+    let mut reference = 0.;
+    let mut shadow = 0.;
+    for (i, (face, uv)) in tree.shadow.faces[tree.shadow.wood..]
+        .iter()
+        .zip(&tree.shadow.crown_uv)
+        .enumerate()
+    {
+        reference += projected(&tree.atlas, &tree.levels[3][2], i);
+        shadow += area(*face) * opacity(&tree.atlas, *uv);
+    }
+    [reference, shadow]
 }

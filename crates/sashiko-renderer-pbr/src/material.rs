@@ -229,6 +229,23 @@ impl LeafCluster {
         }
         self.bind_leaf(Some(axes), 0., 7)
     }
+    /// Broadleaf or cedar sprays. The lower half contains compound
+    /// shoots with straight, area-filtered alpha. Both halves use the
+    /// outward canopy normal on either side and a water film on wet leaves.
+    pub fn sprays(self, film: f32) -> Result<PbrMaterial, GraphError> {
+        if !(0.0..=1.0).contains(&film) {
+            return Err(GraphError::invalid_input("invalid spray wetness"));
+        }
+        self.bind_leaf(None, film, 8)
+    }
+    /// A depth-fitted, area-filtered view of the complete crown. Its
+    /// coverage has the same meaning on every tile and at every mip.
+    pub fn crown_view(self, film: f32) -> Result<PbrMaterial, GraphError> {
+        if !(0.0..=1.0).contains(&film) {
+            return Err(GraphError::invalid_input("invalid crown wetness"));
+        }
+        self.bind_leaf(None, film, 9)
+    }
     /// A real, thin blade. The two faces follow the geometric orientation.
     /// ORM contains occlusion, roughness and a wetting mask in blue.
     pub fn blade(
@@ -279,7 +296,10 @@ impl LeafCluster {
                 ..Default::default()
             },
             // Modes 2 through 6 replace emission with a diagnostic channel.
-            (!(2..=6).contains(&mode)).then_some(self.fill_nits),
+            (!(2..=6).contains(&mode)).then_some(LeafFill {
+                nits: self.fill_nits,
+                woodland: matches!(mode, 8 | 9),
+            }),
         )
     }
 }
@@ -301,9 +321,15 @@ pub struct PbrMaterial {
     source: PbrSource,
     mode: MaterialMode,
 }
+#[derive(Clone, Copy, Debug)]
+struct LeafFill {
+    nits: [f32; 3],
+    woodland: bool,
+}
+
 #[derive(Clone, Debug)]
 struct SpecialSurface {
-    leaf_fill: Option<[f32; 3]>,
+    leaf_fill: Option<LeafFill>,
     textures: SpecialTextures<Option<MaterialTexture>>,
     arguments: compiled::Arguments,
 }
@@ -385,7 +411,7 @@ impl PbrMaterial {
         bytes: [u8; SPECIAL_ARGUMENT_BYTES],
         mode: MaterialMode,
         textures: SpecialTextures<Option<MaterialTexture>>,
-        leaf_fill: Option<[f32; 3]>,
+        leaf_fill: Option<LeafFill>,
     ) -> Result<Self, GraphError> {
         for texture in [
             &textures.base_color,
@@ -451,7 +477,7 @@ impl PbrMaterial {
         }
         .resolve(defaults.and_then(crate::pbr::DefaultViews::special_textures))
         .ok_or_else(|| GraphError::invalid_input("missing specialized texture defaults"))?;
-        Ok(GraphMaterial::special(uniform, textures))
+        Ok(GraphMaterial::special(uniform, textures, special.leaf_fill))
     }
 }
 pub(crate) fn texture_view(
@@ -503,7 +529,7 @@ impl MaterialInstance {
         if let Self::Pbr(p) = self
             && let PbrSource::Special(s) = &p.source
         {
-            return s.leaf_fill;
+            return s.leaf_fill.map(|fill| fill.nits);
         }
         None
     }

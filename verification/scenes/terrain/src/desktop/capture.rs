@@ -119,7 +119,10 @@ pub(super) fn shots(
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
-    let frames = if stage.grass_demo {
+    let gallery = options.satoyama == Some(satoyama::View::Gallery);
+    let frames = if gallery {
+        satoyama::HOLD * satoyama::STATIONS.len() as u32
+    } else if stage.grass_demo {
         720
     } else if options.still {
         if stage.steady {
@@ -197,7 +200,9 @@ pub(super) fn shots(
                 stage.rt.tick += 1;
             }
         }
-        let save = if options.still {
+        let save = if gallery {
+            options.all_frames || n.is_multiple_of(satoyama::HOLD)
+        } else if options.still {
             n == frames
         } else {
             options.all_frames

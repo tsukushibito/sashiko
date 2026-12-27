@@ -73,6 +73,7 @@ pub struct Models {
     sample: Option<Sample>,
     catalog: Option<Catalog>,
     pub(in crate::landscape::render) grove: Option<grove::Source>,
+    pub(in crate::landscape::render) woodland: Option<woodland::Source>,
 }
 struct Sample {
     rocks: [Model; 3],
@@ -94,7 +95,7 @@ impl Random {
         self.next() * 2. - 1.
     }
 }
-fn proxy(g: &mut Rays, p: Vec3, x: f32, y: f32, z: f32, rgb: [f32; 3]) {
+pub(super) fn proxy(g: &mut Rays, p: Vec3, x: f32, y: f32, z: f32, rgb: [f32; 3]) {
     let rim = [Vec3::X * x, Vec3::Z * z, -Vec3::X * x, -Vec3::Z * z];
     let h = p + Vec3::Y * y * 0.36;
     for i in 0..4 {
@@ -116,6 +117,7 @@ impl Models {
         Ok(Self {
             catalog: None,
             grove: None,
+            woodland: None,
             sample: Some(Sample {
                 rocks: [load("rock-0")?, load("rock-1")?, load("rock-2")?],
                 plants: [load("shrub-0")?, load("shrub-1")?],

@@ -2,6 +2,8 @@
 //! authored data, independent of the current camera and subsequent brush edits.
 use super::*;
 use sashiko_terrain::Plant;
+mod forest;
+pub use forest::{CrownSet, ForestLayer, ForestSite, Stock, fit_crowns};
 #[derive(Clone)]
 pub struct PlantBrush {
     pub asset: String,
@@ -54,6 +56,9 @@ impl PlantBrush {
             plants.retain(|p| {
                 !touches_path(points, p.xz, radius) || cook.protection(p.xz).unwrap_or(1.) > 0.
             });
+            doc.scene
+                .woodland
+                .retain(|id, _| plants.iter().any(|p| &p.asset == id));
             return Ok(doc);
         }
         if self.asset.is_empty() {
@@ -113,7 +118,7 @@ impl PlantBrush {
                     }
                     return Err(invalid("保護範囲・水中・間隔を確認してください"));
                 }
-                if plants.len() >= 4096 {
+                if plants.len() >= sashiko_terrain::TerrainLayout::PLANT_CAPACITY {
                     return Err(invalid("植生の配置上限です"));
                 }
                 id = id

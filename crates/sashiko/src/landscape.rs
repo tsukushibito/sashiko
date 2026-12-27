@@ -13,6 +13,8 @@ use crate::{
     physics::{Bodies, CapsuleMotor, PhysicsWorld, PreparedStaticMesh},
 };
 pub use atlas::AtlasTerrain;
+mod climate;
+pub use climate::Climate;
 #[cfg(feature = "physics")]
 pub use collision::stream::{CollisionStats, CollisionStream};
 use std::sync::Arc;
@@ -35,6 +37,7 @@ pub struct TerrainPhysics {
     highest_rock: f32,
     world: PhysicsWorld,
     walking: Option<PhysicsWorld>,
+    trunks: Option<PreparedStaticMesh>,
     motor: CapsuleMotor,
 }
 #[cfg(feature = "physics")]
@@ -77,7 +80,7 @@ impl TerrainPhysics {
         world.synchronize();
         // Picking and walking share both the detailed bed and the solid
         // outcrops. Only the walking and camera world adds tree trunks.
-        let walking = if scene.plants.iter().any(|p| p.trunk > 0.) {
+        let (walking, trunks) = if scene.plants.iter().any(|p| p.trunk > 0.) {
             let mut solid = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
             for part in &parts {
                 part.install(&mut solid)?;
@@ -89,13 +92,15 @@ impl TerrainPhysics {
             let mut triangles = Vec::new();
             for tree in scene.plants.iter().filter(|p| p.trunk > 0.) {
                 let [x, z] = tree.xz;
-                let y = detail.height(tree.xz).ok_or("missing tree support")?;
                 if let Some(grove) = &scene.grove
                     && grove.asset == tree.asset
                 {
+                    let y = crate::terrain::TreeGrove::foundation(detail, tree)
+                        .ok_or("missing tree support")?;
                     collision::stem(tree, y, &grove.stem, &mut vertices, &mut triangles);
                     continue;
                 }
+                let y = detail.height(tree.xz).ok_or("missing tree support")?;
                 let base = vertices.len() as u32;
                 let radius = (tree.trunk * tree.scale).max(0.025);
                 for i in 0..12 {
@@ -108,11 +113,12 @@ impl TerrainPhysics {
                     triangles.extend([[a, a + 1, b], [b, a + 1, b + 1]]);
                 }
             }
-            PreparedStaticMesh::new(Pose3::IDENTITY, &vertices, &triangles)?.install(&mut solid)?;
+            let trunks = PreparedStaticMesh::new(Pose3::IDENTITY, &vertices, &triangles)?;
+            trunks.install(&mut solid)?;
             solid.synchronize();
-            Some(solid)
+            (Some(solid), Some(trunks))
         } else {
-            None
+            (None, None)
         };
         let motor = CapsuleMotor::new(0.26, 1.74, 0.28, 0.91, 0.23)?;
 
@@ -128,6 +134,7 @@ impl TerrainPhysics {
             rock_colliders,
             world,
             walking,
+            trunks,
             motor,
         })
     }
@@ -412,7 +419,7 @@ impl TerrainRuntime {
             {
                 return feet;
             }
-            &local.world
+            local.walking()
         } else {
             self.physics.walking.as_ref().unwrap_or(&self.physics.world)
         };

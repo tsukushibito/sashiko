@@ -3,13 +3,13 @@ mod scan;
 #[cfg(test)]
 mod tests;
 use crate::{Result, texture::Maps};
-use sashiko_vegetation_cook::Recipe;
 use sashiko_vegetation_cook::cook::{TreeSource, cook_tree};
 use sashiko_vegetation_cook::{
     Mesh, cooked,
     herb::{self, HerbAsset, HerbDesign},
-    tree::{Design, GENERATOR_VERSION, Preset, TreeAsset, build_asset_with_shadow, grow},
+    tree::{GENERATOR_VERSION, Preset, TreeAsset, build_asset_with_shadow, grow},
 };
+use sashiko_vegetation_cook::{Recipe, tree::woodland::Specimen};
 use serde_json::json;
 use std::{fs, path::Path};
 
@@ -54,7 +54,7 @@ pub fn pine(
         parts,
         &textures,
         &json!(materials),
-        &model.shoots,
+        Instances::Pine(&model.shoots),
     )?;
     let expanded_bytes = model
         .surfaces()
@@ -103,7 +103,13 @@ fn json_file(path: &Path, value: &impl serde::Serialize) -> Result<()> {
 
 /// All three files describe a single independently importable static mesh.
 /// Extra streams stay in sidecars so strict glTF importers see standard attributes.
-pub fn gltf(out: &Path, d: &Design, asset: &TreeAsset, maps: &Maps) -> Result<()> {
+pub fn gltf(
+    out: &Path,
+    d: &impl serde::Serialize,
+    asset: &TreeAsset,
+    maps: &Maps,
+    specimen: Option<&Specimen>,
+) -> Result<()> {
     fs::create_dir_all(out)?;
     let textures = [
         "bark.png",
@@ -129,7 +135,7 @@ pub fn gltf(out: &Path, d: &Design, asset: &TreeAsset, maps: &Maps) -> Result<()
       {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":cooked::BARK_NORMAL_SCALE}},
       foliage("Twigs",3)
     ]);
-    let levels = write_levels(
+    let mut levels = write_levels(
         out,
         "tree",
         asset
@@ -140,13 +146,74 @@ pub fn gltf(out: &Path, d: &Design, asset: &TreeAsset, maps: &Maps) -> Result<()
         &materials,
     )?;
     let cooked = cook_tree(TreeSource::Generated(asset, maps.surfaces()))?;
-    fs::write(out.join("model.tree"), cooked.encode())?;
+    let bytes = match specimen {
+        Some(s) => cooked.encode_woodland(&s.library)?,
+        None => cooked.encode(),
+    };
+    fs::write(out.join("model.tree"), bytes)?;
+    let mut triangles = asset.lods.each_ref().map(|l| l.triangles()).to_vec();
+    if let Some(s) = specimen {
+        let parts = std::iter::once((0, asset.lods[0].wood.as_ref()))
+            .chain(s.detail.iter().map(|m| (1, m)));
+        write_primitives(
+            out,
+            "master",
+            parts,
+            &textures,
+            &materials,
+            Instances::Woodland(s),
+        )?;
+        let mut keys = b"SBL1".to_vec();
+        keys.extend((s.leaf_controls.len() as u32).to_le_bytes());
+        for form in &s.leaf_controls {
+            keys.extend((form.len() as u32).to_le_bytes());
+            for leaf in form {
+                floats(&mut keys, *leaf);
+            }
+        }
+        fs::write(out.join("tree-0.blades"), keys)?;
+        let l = &asset.lods[2];
+        let lobes = cooked::woodland::volume::build(&cooked.canopy, &l.wood, &l.foliage)?;
+        for mesh in &lobes {
+            let label = format!("tree-{}", levels.len());
+            levels.push(write_primitives(
+                out,
+                &label,
+                std::iter::once((1, mesh)),
+                &textures,
+                &materials,
+                Instances::Single,
+            )?);
+            triangles.push(mesh.indices.len() / 3);
+        }
+        let mut file = std::io::BufWriter::new(fs::File::create(out.join("model.foliage"))?);
+        for layer in maps.layers() {
+            std::io::Write::write_all(&mut file, &layer.mips())?;
+        }
+        std::io::Write::flush(&mut file)?;
+    }
     json_file(&out.join("preset.json"), d)?;
-    json_file(
-        &out.join("tree.json"),
-        &json!({"generator":GENERATOR_VERSION,"cooked":"model.tree","height_m":asset.height,
-        "collider":asset.collider,"wind_format":WIND_FORMAT,"levels":levels}),
-    )
+    let mut metadata = json!({"generator":GENERATOR_VERSION,"cooked":"model.tree","height_m":asset.height,
+        "collider":asset.collider,"wind_format":WIND_FORMAT,"levels":levels});
+    if let Some(s) = specimen {
+        metadata["woodland"] = json!({
+            "materials":"model.foliage",
+            "maps":cooked::TreeMap::ALL.map(|m|json!({"role":m.suffix(),"side":m.side(),"bytes":m.mip_bytes()})),
+            "original_leaves":s.leaves,
+            "original":"master.gltf",
+            "leaf_controls":"tree-0.blades",
+            "original_triangles":s.triangles()+asset.lods[0].wood.indices.len()/3,
+            "branchlets":s.library.branches.iter().map(|b|b.placements.len()).sum::<usize>(),
+            "forms":s.library.branches.len(),
+            "coverage":"hashed",
+            "representations":["individual","thinned","reduced leaves","crown lobes","coarse lobes"],
+            "triangles":triangles,
+            "shadow_views":sashiko_vegetation_cook::cook::VIEW_COUNT,
+            "shadow_crown_triangles":cooked::woodland::facets::TRIANGLES,
+            "errors_m":cooked::woodland::facets::errors(&cooked.canopy, &asset.lods[2].foliage),
+        });
+    }
+    json_file(&out.join("tree.json"), &metadata)
 }
 
 fn write_levels<const N: usize>(
@@ -175,8 +242,14 @@ pub(crate) fn write_level(
         level.iter().copied().enumerate(),
         textures,
         materials,
-        &[],
+        Instances::Single,
     )
+}
+
+enum Instances<'a> {
+    Single,
+    Pine(&'a [sashiko_vegetation_cook::tree::pine::Shoot]),
+    Woodland(&'a Specimen),
 }
 
 fn write_primitives<'a>(
@@ -185,9 +258,10 @@ fn write_primitives<'a>(
     parts: impl Iterator<Item = (usize, &'a Mesh)>,
     textures: &[&str],
     materials: &serde_json::Value,
-    shoots: &[sashiko_vegetation_cook::tree::pine::Shoot],
+    layout: Instances<'_>,
 ) -> Result<serde_json::Value> {
     let mut buffer = Vec::new();
+    let single = matches!(layout, Instances::Single);
     let mut wind = Vec::new();
     let mut primitives = Vec::new();
     let mut views = Vec::new();
@@ -205,7 +279,7 @@ fn write_primitives<'a>(
                 lo[i] = lo[i].min(vertex.position[i]);
                 hi[i] = hi[i].max(vertex.position[i]);
             }
-            if shoots.is_empty() {
+            if single {
                 floats(&mut wind, vertex.wind);
             }
         }
@@ -221,7 +295,7 @@ fn write_primitives<'a>(
         let index_start = buffer.len();
         // The all-ones index is reserved by glTF. Keep existing game
         // exports in their native u32 format and retain f32 attributes.
-        let component = if !shoots.is_empty() && m.vertices.len() <= u16::MAX as usize {
+        let component = if !single && m.vertices.len() <= u16::MAX as usize {
             buffer.extend(m.indices.iter().flat_map(|&i| (i as u16).to_le_bytes()));
             5123
         } else {
@@ -247,21 +321,45 @@ fn write_primitives<'a>(
     let weights = format!("{basename}.wind");
     // Repeated glTF nodes reference one mesh each. Plain glTF 2.0 readers
     // can load every needle without needing a vendor instancing extension.
-    let main = primitives.len() - shoots.iter().map(|s| s.parts.len()).sum::<usize>();
+    let extra = match layout {
+        Instances::Single => 0,
+        Instances::Pine(shoots) => shoots.iter().map(|s| s.parts.len()).sum::<usize>(),
+        Instances::Woodland(s) => s.detail.len(),
+    };
+    let main = primitives.len() - extra;
     let mut parts = primitives.into_iter();
     let mut nodes = vec![json!({"mesh":0})];
     let mut meshes = vec![json!({"primitives":parts.by_ref().take(main).collect::<Vec<_>>()})];
-    for shoot in shoots {
-        let mesh = meshes.len();
-        meshes
-            .push(json!({"primitives":parts.by_ref().take(shoot.parts.len()).collect::<Vec<_>>()}));
-        for p in &shoot.placements {
-            nodes.push(json!({"mesh":mesh,"matrix":p.columns().as_flattened()}));
+    let mut roots = vec![0];
+    match layout {
+        Instances::Single => {}
+        Instances::Pine(shoots) => {
+            for shoot in shoots {
+                let mesh = meshes.len();
+                meshes.push(json!({"primitives":parts.by_ref().take(shoot.parts.len()).collect::<Vec<_>>()}));
+                for p in &shoot.placements {
+                    roots.push(nodes.len());
+                    nodes.push(json!({"mesh":mesh,"matrix":p.columns().as_flattened()}));
+                }
+            }
+        }
+        Instances::Woodland(s) => {
+            // The common height adjustment belongs on a parent node. All
+            // branchlet matrices remain ordinary glTF TRS transforms.
+            for (primitive, b) in parts.zip(&s.library.branches) {
+                let mesh = meshes.len();
+                meshes.push(json!({"primitives":[primitive]}));
+                for p in &b.placements {
+                    nodes.push(json!({"mesh":mesh,"matrix":p.columns().as_flattened()}));
+                }
+            }
+            roots.push(nodes.len());
+            nodes.push(json!({"scale":[1.,s.library.scale_y,1.],"children":(1..nodes.len()).collect::<Vec<_>>()}));
         }
     }
     let mut doc = json!({
         "asset":{"version":"2.0","generator":"Sashiko Vegetation"},
-        "scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,
+        "scene":0,"scenes":[{"nodes":roots}],"nodes":nodes,
         "meshes":meshes,
         "buffers":[{"uri":data,"byteLength":buffer.len()}],
         "bufferViews":views,"accessors":accessors,
@@ -281,14 +379,14 @@ fn write_primitives<'a>(
         );
     }
     fs::write(out.join(&data), buffer)?;
-    if shoots.is_empty() {
+    if single {
         fs::write(out.join(&weights), wind)?;
         json_file(&out.join(&file), &doc)?;
     } else {
         fs::write(out.join(&file), serde_json::to_vec(&doc)?)?;
     }
     let mut result = json!({"file":file,"vertices":counts});
-    if shoots.is_empty() {
+    if single {
         result["weights"] = json!(weights);
     }
     Ok(result)

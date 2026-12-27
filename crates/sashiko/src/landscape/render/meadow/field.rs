@@ -115,7 +115,7 @@ fn habitat(h: [f32; 5], brush: GrassOverride, rand: u32, growth: Growth) -> (usi
         let margin = p - (0.41 + 0.35 * shelter);
         // Shorter grasses colonise the open edge of a tall patch.
         let verge = (1. + margin / 0.14).clamp(0., 1.) * (wild + green + dry);
-        if margin + 0.08 * (choice - 0.5) > 0. {
+        if margin + 0.08 * (choice - 0.5) > 0. && woods < 0.6 {
             // A few lower tussocks soften the boundary. The mature core
             // retains the full silhouette even after the flower heads appear.
             stature = 0.54 + 0.54 * (margin / 0.17).clamp(0., 1.);
@@ -138,6 +138,7 @@ fn habitat(h: [f32; 5], brush: GrassOverride, rand: u32, growth: Growth) -> (usi
     let jitter = ((rand >> 8) & 255) as f32 / 255. - 0.5;
     let height = (1. + green * 0.14 - dry * 0.25 - woods * 0.38)
         * (0.73 + 0.54 * growth.vigour + 0.105 * jitter)
+        * brush.stature.map_or(1., |v| f32::from(v) * 0.01)
         * stature
         * (0.54 + 0.46 * density);
     let fill = if brush.density.is_some() {
@@ -354,6 +355,10 @@ impl Field {
         }
         let [w, h] = texture_size(grid);
         let step = grid.spacing() / textures::COVER_RATE as f32;
+        // Bounds are shared by the 16 sites within a square metre. Avoid
+        // sampling all the detailed footpath splines across an entire ridge.
+        let strokes: Vec<_> = spec.strokes.iter().map(|s| (s.bounds(), s)).collect();
+        let mut here = Vec::with_capacity(strokes.len());
         // Project only dirty square metres onto the existing habitat chart.
         // The source already incorporates the road, ruts and capillary band.
         for (i, _) in dirty.iter().enumerate().filter(|(_, v)| **v) {
@@ -362,6 +367,10 @@ impl Field {
             let turn = random((x / 4) as i32, (z / 4) as i32, spec.seed ^ 0x352a) as usize % 4;
             let mut cell = Cell::default();
             if let Some(q) = ground.query(p).filter(|q| q.slope_rad < 1.05) {
+                here.clear();
+                here.extend(strokes.iter().filter_map(|&([lo, hi], s)| {
+                    ((0..2).all(|k| p[k] + 0.5 >= lo[k] && p[k] - 0.5 <= hi[k])).then_some(s)
+                }));
                 let n = q.normal;
                 let sites = std::array::from_fn(|j| {
                     let px = x * 4 + j % 4;
@@ -381,7 +390,10 @@ impl Field {
                         };
                         f32::from(v) / 255.
                     });
-                    let brush = spec.at(point);
+                    let mut brush = GrassOverride::default();
+                    for s in &here {
+                        s.sample(point, &mut brush);
+                    }
                     if brush.excluded
                         || baked.cover[k + 1] > 210
                         || baked.cover[k] > 180
@@ -591,6 +603,7 @@ mod tests {
         let mut v = GrassOverride {
             density: Some(100),
             cogon: Some(0),
+            stature: None,
             excluded: false,
         };
         for i in 0..256 {

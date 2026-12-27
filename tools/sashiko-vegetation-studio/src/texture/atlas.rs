@@ -84,6 +84,23 @@ impl Image {
     }
 
     pub(super) fn preserve_coverage<const CELLS: usize>(&mut self, parent: &Image, columns: usize) {
+        self.fit_alpha::<CELLS>(parent, columns, None);
+    }
+
+    /// The first eight woodland cells contain individual blades,
+    /// including needles with an entirely geometric silhouette. The
+    /// remaining cells contain area-filtered sprays. Ordinary cutout
+    /// atlases (including grass) always use the same quantile fit.
+    pub(super) fn preserve_woodland(&mut self, parent: &Image) {
+        self.fit_alpha::<16>(parent, 4, Some(8));
+    }
+
+    fn fit_alpha<const CELLS: usize>(
+        &mut self,
+        parent: &Image,
+        columns: usize,
+        mixed: Option<usize>,
+    ) {
         // Each quadrant represents a different twig. Counting them as one
         // mask favours dense sprays at the expense of finer silhouettes.
         let cell = |i: usize, n: usize| (i / (n * n / columns)) * columns + (i % n) / (n / columns);
@@ -97,7 +114,11 @@ impl Image {
         }
         let factors: [f32; CELLS] = std::array::from_fn(|k| {
             let target = (wanted[k] + 2) / 4;
-            if target == 0 {
+            if target == 0
+                || mixed.is_some_and(|cutouts| {
+                    k >= cutouts || histogram[k][255] == (self.side / columns).pow(2)
+                })
+            {
                 return 1.;
             }
             let mut sum = 0;
@@ -126,6 +147,42 @@ impl Image {
 mod tests {
     use super::*;
     use sashiko_material_cook::mip::Filter;
+    #[test]
+    fn opaque_cells_in_grass_keep_the_same_cutout_scale_as_their_neighbours() {
+        let parent = Image::build(64, |x, y| {
+            [32, 81, 35, if x < 16 || y < 8 { 255 } else { 0 }]
+        });
+        let mut next = parent.half(Filter::Cutout);
+        next.preserve_coverage::<16>(&parent, 4);
+        assert!(next.pixels[0][3] < 255);
+        assert_eq!(next.pixels[0], next.pixels[9]);
+    }
+    #[test]
+    fn a_solid_needle_remains_solid_under_minification() {
+        let mut parent = Image::build(64, |_, y| [32, 81, 35, if y < 32 { 255 } else { 0 }]);
+        while parent.side > 4 {
+            let mut next = parent.half(Filter::Cutout);
+            next.preserve_woodland(&parent);
+            assert!(
+                next.pixels[..next.pixels.len() / 2]
+                    .iter()
+                    .all(|p| p[3] == 255)
+            );
+            parent = next;
+        }
+    }
+    #[test]
+    fn unresolved_sprays_keep_projected_area_instead_of_a_threshold() {
+        let parent = Image::build(64, |x, y| {
+            [87, 95, 48, if (x + y) % 2 == 0 { 208 } else { 0 }]
+        });
+        let mut next = parent.half(Filter::Cutout);
+        next.preserve_woodland(&parent);
+        for row in next.pixels.chunks_exact(next.side).skip(next.side / 2) {
+            assert!(row.iter().all(|v| v[3] == 104));
+        }
+        assert_ne!(next.pixels[0][3], 104);
+    }
     #[test]
     fn offset_stems_meet_the_card_base_in_each_atlas_cell() {
         let image = Image::build(512, |x, y| {

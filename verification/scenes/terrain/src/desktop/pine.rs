@@ -12,6 +12,8 @@ pub(super) enum Mode {
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub(super) enum View {
+    #[value(skip)]
+    Woodland(satoyama::View),
     Meadow,
     Whole,
     Bark,
@@ -49,6 +51,7 @@ impl View {
         let phase = (tick - 1) as f32 * std::f32::consts::TAU / 600.;
         let u = 0.5 - 0.5 * phase.cos();
         let (eye, at) = match self {
+            Self::Woodland(view) => return view.lens(ground, tick),
             Self::Meadow => (
                 Vec3::new(3., floor(3., 22.)? + 1.74, 22.),
                 base + Vec3::new(11.8, 2.48, 0.),
@@ -110,14 +113,42 @@ impl View {
     }
 }
 
+const DIGITS: [KeyCode; 10] = {
+    use KeyCode::*;
+    [
+        Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
+    ]
+};
+// Visit the original cedar shoots before returning to the canopy for
+// the movement check. The ten gallery frames and their timing stay fixed.
+const WOODLAND_KEYS: [KeyCode; 11] = {
+    use KeyCode::*;
+    [
+        Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, KeyT, Digit0,
+    ]
+};
+const PINE_STATIONS: [View; 10] = [
+    View::Meadow,
+    View::Whole,
+    View::Bark,
+    View::Rake,
+    View::Roots,
+    View::Crown,
+    View::Woods,
+    View::Collar,
+    View::Needles,
+    View::Canopy,
+];
+
 /// Replay the same key actions as the viewer. Hold each position long
 /// enough to finish both five-frame fades before sampling draw counts.
-fn exercise(input: &mut Controls, frame: u32) -> bool {
+fn exercise(input: &mut Controls, frame: u32, woodland: bool) -> bool {
     use KeyCode::*;
     let keys = [
         Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit8, KeyB, KeyB, Digit9,
         KeyN, KeyN, Digit0, Digit7,
     ];
+    let keys: &[KeyCode] = if woodland { &WOODLAND_KEYS } else { &keys };
     let step = (frame - 1) / 18;
     if let Some(&k) = keys.get(step as usize) {
         if (frame - 1).is_multiple_of(18) {
@@ -152,16 +183,30 @@ pub(super) fn run(
     if options.profile.max_fps.is_none() {
         host.set_max_fps(std::num::NonZeroU16::new(60));
     }
+    let checking = options.pine_check || options.satoyama_check;
+    let mut visited = [false; 5];
     for frame in 1.. {
         host.pump_frame();
         if host.closed() {
-            if options.pine_check {
-                return Err("pine check was interrupted".into());
+            if checking {
+                return Err("tree check was interrupted".into());
             }
             break;
         }
         let input = host.input();
-        if options.pine_check && exercise(input, frame) {
+        if checking && exercise(input, frame, options.satoyama_check) {
+            if options.satoyama_check {
+                let eye = View::Woodland(satoyama::View::Canopy)
+                    .lens(&stage.rt.ground, 1)?
+                    .eye;
+                if (stage.rt.lens.eye - eye).length() < 0.5 || !visited.into_iter().all(|v| v) {
+                    return Err(format!("missing camera motion or tree LODs {visited:?}").into());
+                }
+                println!(
+                    "satoyama check: ten stations, cedar shoots, five crown levels, shadows and movement passed"
+                );
+                break;
+            }
             if (stage.rt.lens.eye - View::Woods.lens(&stage.rt.ground, 1)?.eye).length() < 0.5 {
                 return Err("pine free flight did not move".into());
             }
@@ -173,30 +218,29 @@ pub(super) fn run(
         for e in input.events.drain(..) {
             if let controls::Input::Key(k, false) = e {
                 use KeyCode::*;
-                let view = match k {
-                    Digit1 => View::Meadow,
-                    Digit2 => View::Whole,
-                    Digit3 => View::Bark,
-                    Digit4 => View::Rake,
-                    Digit5 => View::Roots,
-                    Digit6 => View::Crown,
-                    Digit7 => View::Woods,
-                    Digit8 => View::Collar,
-                    Digit9 => View::Needles,
-                    Digit0 => View::Canopy,
+                match k {
                     KeyN => {
                         stage.rt.grove.cards_only = !stage.rt.grove.cards_only;
                         continue;
                     }
-                    KeyB => {
-                        stage.rt.grove.hide_relief = !stage.rt.grove.hide_relief;
-                        cut = true;
-                        continue;
+                    KeyB => stage.rt.grove.hide_relief = !stage.rt.grove.hide_relief,
+                    KeyT if options.satoyama.is_some() => {
+                        lens =
+                            View::Woodland(satoyama::View::CedarTip).lens(&stage.rt.ground, 1)?;
                     }
                     Escape => return stage.finish(renderer),
-                    _ => continue,
-                };
-                lens = view.lens(&stage.rt.ground, 1)?;
+                    _ => {
+                        let Some(i) = DIGITS.iter().position(|&key| k == key) else {
+                            continue;
+                        };
+                        let view = if options.satoyama.is_some() {
+                            View::Woodland(satoyama::STATIONS[i])
+                        } else {
+                            PINE_STATIONS[i]
+                        };
+                        lens = view.lens(&stage.rt.ground, 1)?;
+                    }
+                }
                 cut = true;
             }
         }
@@ -214,15 +258,36 @@ pub(super) fn run(
         }
         stage.free = Some(lens);
         if cut {
-            if let Some(p) = &mut stage.rt.probes {
-                p.cut();
-            }
-            renderer.cut_camera(lens.view(stage.rt.extent)?)?;
+            stage.rt.cut_camera(&mut renderer, lens)?;
         }
         stage.update(&mut renderer, frame, false)?;
         support::present(&mut host, &mut renderer, &mut stage, frame, None, |_, _| {
             Ok(())
         })?;
+        if options.satoyama_check && frame.is_multiple_of(18) {
+            let c = stage.rt.woodland.counts;
+            for (seen, n) in visited.iter_mut().zip(c.levels) {
+                *seen |= n > 0;
+            }
+            let key = WOODLAND_KEYS.get((frame / 18 - 1) as usize);
+            if key == Some(&KeyCode::KeyT)
+                && (c.shoots == 0 || c.levels[0] == 0 || c.branch_shadows == 0)
+            {
+                return Err(format!(
+                    "missing original cedar shoots or nearby shadows at frame {frame}: {c:?}"
+                )
+                .into());
+            }
+            if c.total == 0
+                || c.triangles == 0
+                || c.casters > c.caster_limit
+                || c.caster_limit >= c.total
+                || (frame == 18
+                    && (stage.rt.grove.counts.triangles == 0 || c.shadow_triangles == 0))
+            {
+                return Err(format!("missing mixed forest at frame {frame}: {c:?}").into());
+            }
+        }
         if options.pine_check && frame.is_multiple_of(18) {
             let c = stage.rt.grove.counts;
             let step = frame / 18;

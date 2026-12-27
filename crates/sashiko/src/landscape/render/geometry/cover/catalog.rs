@@ -40,6 +40,7 @@ impl Models {
                 .iter()
                 .filter(|p| (p.trunk > 0.) == tree)
                 .filter(|p| Some(p.asset.as_str()) != separate)
+                .filter(|p| !ground.scene.woodland.contains_key(&p.asset))
                 .map(|p| p.asset.clone())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
@@ -76,6 +77,7 @@ impl Models {
         }
         Ok(Self {
             sample: None,
+            woodland: woodland::Source::load(ground, load)?,
             grove: separate
                 .map(|id| {
                     grove::Source::new(
@@ -131,7 +133,9 @@ impl Catalog {
         }
         let mut triangles = 0;
         for plant in &surface.scene.plants {
-            if self.separate.as_deref() == Some(plant.asset.as_str()) {
+            if self.separate.as_deref() == Some(plant.asset.as_str())
+                || surface.scene.woodland.contains_key(&plant.asset)
+            {
                 continue;
             }
             let [x, z] = plant.xz;

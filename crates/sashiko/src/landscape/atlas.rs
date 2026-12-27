@@ -38,16 +38,74 @@ fn resident_bed(atlas: &TerrainAtlas) -> Result<(TerrainSnapshot, Option<Bedrock
 /// A reader runs outside this value so queries stay shareable.
 pub struct AtlasTerrain {
     source: TerrainAtlas,
+    resident_fields: bool,
     #[cfg(feature = "physics")]
     pub(super) collision: Option<collision::stream::Local>,
 }
 impl AtlasTerrain {
+    pub fn resident_fields(&self) -> bool {
+        self.resident_fields
+    }
     pub fn source(&self) -> &TerrainAtlas {
         &self.source
     }
 }
 
 impl TerrainRuntime {
+    /// Pair a solved, resident landscape with its mesh and rock sectors.
+    /// This keeps the native grass anchors, drainage and VT inputs of the
+    /// published landscape. It does not allocate a second 50 cm heightfield.
+    pub fn with_sectors(
+        mut self,
+        atlas: TerrainAtlas,
+        document: crate::asset::Digest,
+    ) -> Result<Self> {
+        let index = atlas.index();
+        if !self.scene.rocks.is_empty()
+            || self.scene.plants.iter().any(|p| {
+                !self.scene.woodland.contains_key(&p.asset)
+                    && self.scene.grove.as_ref().is_none_or(|g| p.asset != g.asset)
+            })
+        {
+            return Err("sector landscapes require rock fields and instanced plant models".into());
+        }
+        if self.atlas.is_some()
+            || index.document() != Some(document)
+            || index.layout().grid().bounds() != self.detail.base().grid().bounds()
+        {
+            return Err("terrain sector source does not match the landscape".into());
+        }
+        // Placement pages address the resident prototypes by index. A
+        // re-cook changing their order but not their count must not bind
+        // different render, collision or indirect meshes. Compare one at
+        // a time at attachment, never while walking across a sector.
+        match (&self.rocks, index.rocks()) {
+            (None, None) => {}
+            (Some(r), Some(c))
+                if r.mineral_surface == c.mineral_surface
+                    && r.library.prototypes.len() == c.prototypes.len() =>
+            {
+                let m = &r.library.material;
+                let maps = [&m.color, &m.relief, &m.weather].map(|b| crate::asset::BlobRef::of(b));
+                if m.edge != c.edge || m.period_m != c.period_m || maps != c.maps {
+                    return Err("terrain sector rock material mismatch".into());
+                }
+                for (p, source) in r.library.prototypes.iter().zip(&c.prototypes) {
+                    if p != &source.load(atlas.store())? {
+                        return Err("terrain sector rock prototype mismatch".into());
+                    }
+                }
+            }
+            _ => return Err("terrain sector rock library mismatch".into()),
+        }
+        self.atlas = Some(AtlasTerrain {
+            source: atlas,
+            resident_fields: true,
+            #[cfg(feature = "physics")]
+            collision: None,
+        });
+        Ok(self)
+    }
     /// Bind a published revision to a game's layout and cover palette.
     /// The coarse snapshot also provides height and runoff outside the
     /// moving window. The catalog is loaded only once for all sectors.
@@ -95,6 +153,7 @@ impl TerrainRuntime {
         let mut runtime = Self::build(detail, scene, palette, pools, bedrock, rocks, None)?;
         runtime.atlas = Some(AtlasTerrain {
             source: atlas,
+            resident_fields: false,
             #[cfg(feature = "physics")]
             collision: None,
         });

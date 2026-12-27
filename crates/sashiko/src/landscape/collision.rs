@@ -24,7 +24,7 @@ pub(super) fn stem(
         let y = if h == 0. {
             ground - 0.32
         } else {
-            ground + (h - crate::terrain::TreeGrove::INSET) * k
+            ground + h * k
         };
         let center = Vec3::new(x + k * (c * u - s * v), y, z + k * (s * u + c * v));
         let base = vertices.len() as u32;
@@ -178,7 +178,7 @@ impl TerrainRuntime {
             if !local.covers(origin, target, radius) {
                 return origin;
             }
-            &local.world
+            local.walking()
         } else {
             self.physics.walking.as_ref().unwrap_or(&self.physics.world)
         };

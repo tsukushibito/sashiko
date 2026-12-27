@@ -33,7 +33,8 @@ impl Mode {
         }
         match self {
             Self::Skeleton => !matches!(preview, Preview::Imported(_)),
-            Self::Bare | Self::Exposure => matches!(preview, Preview::Tree(_)),
+            Self::Bare => matches!(preview, Preview::Tree(_)) || preview.lobes().is_some(),
+            Self::Exposure => matches!(preview, Preview::Tree(_)),
             Self::Proxy => matches!(preview,Preview::Herb(h) if h.asset.shadow.is_some()),
             _ => true,
         }
@@ -79,6 +80,7 @@ impl Lighting {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Master,
+    Woodland(sashiko_vegetation_cook::tree::woodland::Species),
     MeadowPine,
     CookPine,
     Frame(Framing),
@@ -137,16 +139,22 @@ impl Orbit {
         }
         self.framing = Framing::Whole;
         self.fixed_patch = false;
+        // Use identical framing for an exported and an editable tree,
+        // even though the archive does not contain the growth skeleton.
+        let woodland = preview.canopy().filter(|_| preview.lobes().is_some());
         self.meters = match preview {
             Preview::Pine(_) => unreachable!(),
             Preview::Grass(g) => g.mesh.height.max(g.mesh.span) * 1.16,
+            // Fit the padded crown into a 4:3 area inside the viewport.
+            // A square fit leaves wide oaks much smaller than conifers.
+            _ if let Some(c) = woodland => (0.75 * c.size[0]).max(c.size[1]) * 0.90,
             Preview::Tree(t) => {
                 let size = t.tree.segments().iter().fold(t.asset.height, |a, s| {
                     a.max(s.tip.x().hypot(s.tip.z()) * 1.8)
                 });
-                size + t.design.species.leaf_span_m * 0.7
+                size + t.shoot_span() * 0.7
             }
-            Preview::Imported(t) => t.canopy.size[0].max(t.canopy.size[1]),
+            Preview::Imported(t) => t.model.canopy.size[0].max(t.model.canopy.size[1]),
             Preview::Herb(h) => h.asset.lods[0]
                 .vertices
                 .iter()
@@ -171,7 +179,8 @@ impl Orbit {
         if matches!(preview,Preview::Grass(g) if g.design.single().is_some()) {
             self.zoom = 1.92;
         }
-        self.pan = [0., preview.height() * 0.5 / self.meters];
+        let middle = woodland.map_or(preview.height() * 0.5, |c| c.center.y());
+        self.pan = [0., middle / self.meters];
     }
 
     pub fn axes(&self) -> (Vec3, Vec3, Vec3) {
@@ -251,7 +260,11 @@ impl Editor {
             return 0;
         }
         if self.mode == Mode::Tree && self.shown().canopy().is_some() {
-            self.lod
+            if self.lod == 6 && self.shown().tree().is_none_or(|t| !t.maps.woodland) {
+                0
+            } else {
+                self.lod
+            }
         } else {
             self.lod.min(2)
         }
@@ -335,6 +348,12 @@ impl Editor {
             return Err("編集側 B に戻してください".into());
         }
         match action {
+            Woodland(species) => {
+                let mut preset = species.design();
+                preset.seed = d.seed();
+                self.tab = self::Tab::Form;
+                self.change(Document::Woodland(preset), false, true)?;
+            }
             Master | MeadowPine => {
                 use sashiko_vegetation_cook::tree::pine::Design;
                 let preset = if action == MeadowPine {
@@ -423,7 +442,9 @@ impl Editor {
                 let imported = matches!(self.studio.reference.as_ref(), Preview::Imported(_));
                 let before = framing(self.shown());
                 self.comparing = !self.comparing;
-                if imported
+                if (imported
+                    && !(self.studio.preview.lobes().is_some()
+                        && self.studio.reference.lobes().is_some()))
                     || matches!(self.studio.reference.as_ref(), Preview::Pine(_))
                         != matches!(self.studio.preview.as_ref(), Preview::Pine(_))
                     || before != framing(self.shown())
@@ -434,6 +455,9 @@ impl Editor {
                     self.orbit.fit(&p);
                     self.mode = Default::default();
                 } else {
+                    if !self.mode.available(self.shown()) {
+                        self.mode = Default::default();
+                    }
                     self.follow_patch();
                 }
             }
@@ -691,6 +715,7 @@ impl Editor {
             (false, KeyN) => Next,
             (false, KeyL) => Light(self.lighting.next()),
             (false, Digit1) => Lod(0),
+            (false, Digit7) if self.shown().tree().is_some_and(|t| t.maps.woodland) => Lod(6),
             (false, Digit2) => Lod(1),
             (false, Digit3) => Lod(2),
             (false, Digit4) if self.shown().canopy().is_some() => Lod(3),
@@ -918,6 +943,87 @@ mod tests {
     }
 
     #[test]
+    fn imported_woodland_keeps_the_five_volumes_and_never_substitutes_a_card() -> Result<()> {
+        use sashiko_vegetation_cook::{
+            cook::{TreeSource, cook_tree},
+            tree::woodland::Species,
+        };
+        let root = std::env::temp_dir().join(format!(
+            "woodland-reader-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&root)?;
+        let design = Document::Woodland(Species::Yamatsutsuji.design());
+        let mut e = Editor::new(Studio::new(design, PathBuf::new())?, root.clone());
+        let original = e.studio.preview.clone();
+        let specimen = original.tree().unwrap();
+        let tree = cook_tree(TreeSource::Generated(
+            &specimen.asset,
+            specimen.maps.surfaces(),
+        ))?;
+        let file = root.join("yama-42.tree");
+        fs::write(
+            &file,
+            tree.encode_woodland(&specimen.tree.specimen().unwrap().library)?,
+        )?;
+        let bank = specimen
+            .maps
+            .layers()
+            .into_iter()
+            .flat_map(|map| map.mips())
+            .collect::<Vec<_>>();
+        assert!(e.open(file.clone()).is_err());
+        assert!(Arc::ptr_eq(e.shown(), &original));
+        fs::write(root.join("yama.foliage"), &bank)?;
+        e.open(file.clone())?;
+        assert!(e.shown().lobes().is_some());
+        assert_eq!(e.shown().lobes(), original.lobes());
+        assert_eq!(e.shown().canopy(), original.canopy());
+        let archive = e.shown().clone();
+        let mut comparison = Orbit::default();
+        comparison.fit(&original);
+        assert_eq!(e.orbit.meters, comparison.meters);
+        assert_eq!(e.orbit.pan, comparison.pan);
+        for (i, code) in [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            e.key(code, false, "")?;
+            assert_eq!(e.display_lod(), i);
+        }
+        e.key(KeyCode::Digit7, false, "")?;
+        assert_eq!(e.display_lod(), 5);
+        e.orbit.zoom = 2.;
+        e.orbit.yaw = 1.27;
+        press(&mut e, Action::Compare)?;
+        assert!(Arc::ptr_eq(e.shown(), &original));
+        assert_eq!((e.orbit.zoom, e.orbit.yaw), (2., 1.27));
+        e.key(KeyCode::Digit7, false, "")?;
+        assert_eq!(e.display_lod(), 6);
+        press(&mut e, Action::Mode(Mode::Skeleton))?;
+        assert_eq!(e.mode, Mode::Skeleton);
+        press(&mut e, Action::Compare)?;
+        assert_eq!(e.mode, Mode::Tree);
+        assert!(Arc::ptr_eq(e.shown(), &archive));
+        assert_eq!(e.display_lod(), 0);
+        fs::write(file.with_extension("foliage"), b"short")?;
+        assert!(e.open(file).is_err());
+        assert!(Arc::ptr_eq(e.shown(), &archive));
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn imported_snapshot_and_extended_lods_leave_the_editable_document_untouched() -> Result<()> {
         let mut e = Editor::new(fixture()?, PathBuf::new());
         let path =
@@ -928,7 +1034,9 @@ mod tests {
         let cooked = cook_tree(TreeSource::Generated(&t.asset, t.maps.surfaces()))?;
         fs::write(&path, cooked.encode())?;
         e.open(path.clone())?;
-        assert!(matches!(e.shown().as_ref(), Preview::Imported(t) if **t == cooked));
+        assert!(
+            matches!(e.shown().as_ref(), Preview::Imported(t) if t.model == cooked && t.woodland.is_none())
+        );
         assert!(press(&mut e, Action::Save).is_err());
         for (i, key) in [KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6]
             .into_iter()
@@ -1038,10 +1146,10 @@ mod tests {
         press(&mut e, Action::Pin)?;
         press(&mut e, Action::Next)?;
         settle(&mut e.studio)?;
-        assert_eq!(e.shown().tree().unwrap().design.growth.seed, 0);
+        assert_eq!(e.shown().tree().unwrap().design.seed(), 0);
         let camera = (e.orbit.yaw, e.orbit.pan, e.orbit.meters);
         press(&mut e, Action::Compare)?;
-        assert_eq!(e.shown().tree().unwrap().design.growth.seed, u64::MAX);
+        assert_eq!(e.shown().tree().unwrap().design.seed(), u64::MAX);
         assert_eq!((e.orbit.yaw, e.orbit.pan, e.orbit.meters), camera);
         assert!(press(&mut e, Action::Save).is_err());
         assert!(press(&mut e, Action::Export).is_err());

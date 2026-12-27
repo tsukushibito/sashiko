@@ -1,0 +1,94 @@
+{
+  "plot": "stand",
+  "seed": 42,
+  "plants": [
+    {
+      "id": "noshiba",
+      "revision": 1,
+      "seed": 42,
+      "fibre": "b231877c0e8c3eb6006102f3178cb506b84c5e8b8f002dc5ed66954c879431ca",
+      "length": 0.098,
+      "width": 0.0035,
+      "arch": 0.38,
+      "twist": 0.47,
+      "fold": 0.38,
+      "internode": 0.024,
+      "nodes": 4,
+      "stiffness": 0.78,
+      "maturity": 0.83,
+      "straw": 0.25,
+      "injury": 0.24,
+      "bloom": 0,
+      "plume": 0.134,
+      "silk": 0.8,
+      "pigment": 1.12,
+      "veins": 0.62,
+      "transmission": 0.61,
+      "roughness": 0.57,
+      "fresh": 0.37
+    },
+    {
+      "id": "chigaya",
+      "revision": 1,
+      "seed": 42,
+      "fibre": "b231877c0e8c3eb6006102f3178cb506b84c5e8b8f002dc5ed66954c879431ca",
+      "length": 0.749,
+      "width": 0.0098,
+      "arch": 0.799,
+      "twist": 0.402,
+      "fold": 0.39,
+      "internode": 0.031,
+      "nodes": 4,
+      "stiffness": 0.171,
+      "maturity": 0.815,
+      "straw": 0.182,
+      "injury": 0.123,
+      "bloom": 0.212,
+      "plume": 0.184,
+      "silk": 0.854,
+      "pigment": 1.297,
+      "veins": 0.72,
+      "transmission": 0.586,
+      "roughness": 0.58,
+      "loft": 0.86,
+      "fresh": 0.183
+    }
+  ],
+  "stand": {
+    "side": 2,
+    "density": 1.49,
+    "ratio": 0.967,
+    "scale": 1.27,
+    "edge": 0.34,
+    "gaps": 0.051,
+    "variation": 0.613,
+    "track": 0,
+    "offset": 0,
+    "direction": 21,
+    "pressure": 0.84
+  },
+  "lod": [
+    {
+      "end": 1.28
+    },
+    {
+      "retention": 0.972,
+      "end": 4.6,
+      "detail": 1.17
+    },
+    {
+      "retention": 0.879,
+      "detail": 1.32,
+      "end": 10.4
+    },
+    {
+      "retention": 0.966
+    },
+    {
+      "retention": 0.78
+    },
+    {
+      "retention": 0.8
+    }
+  ]
+}

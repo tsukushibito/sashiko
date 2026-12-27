@@ -3,6 +3,8 @@
 [Terrain Walk](../../examples/terrain-walk/src/main.rs) はクック済みの渓谷を歩く小さな Windows 用ゲームです。
 [Terrain Lab](terrain-lab.md) と同じ地形、接地、川、水たまり、VSM と DDGI を使います。
 制作時に必要な原本と素材はプロジェクトに残し、ゲームには選択した版と描画プログラムだけを渡します。
+[初夏の里山の配布例](../../verification/scenes/terrain/README.md#satoyama)では、
+アカマツと四種の樹木、立体草、岩峰を含む地形を読み、幹の周りや踏み跡を歩けます。
 
 ## 最初の起動
 

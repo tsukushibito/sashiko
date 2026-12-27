@@ -1,4 +1,54 @@
 use super::*;
+
+#[test]
+fn editable_woodland_cooks_share_an_atlas_and_reject_mismatches() -> Result<()> {
+    use crate::document::Document;
+    use sashiko_vegetation_cook::{cook::CookedTree, cooked::woodland as bank, tree::woodland};
+    let mut design = woodland::Species::Konara.design();
+    design.seed = 67;
+    design.crown_m *= 0.88;
+    let restored: Document = serde_json::from_slice(&serde_json::to_vec(&design)?)?;
+    assert_eq!(restored, Document::Woodland(design.clone()));
+    let maps = Maps::woodland(design.species);
+    let model = woodland::grow(&design, || false)?;
+    let first = cook_tree(TreeSource::Generated(&model.asset, maps.surfaces()))?;
+    let compressed = first.encode_woodland(&model.specimen.library)?;
+    let tree = CookedTree::decode(&compressed)?;
+    assert!(compressed.len() * 2 < first.encode().len());
+    for (source, decoded) in first.parts.iter().zip(&tree.parts) {
+        assert!(source.levels == decoded.levels);
+    }
+    assert!(CookedTree::decode(&compressed[..compressed.len() / 2]).is_err());
+    let mut bytes = maps
+        .layers()
+        .into_iter()
+        .flat_map(|l| l.mips())
+        .collect::<Vec<_>>();
+    bank::check(&tree, &bytes)?;
+    let earlier = woodland::grow(&woodland::Design { seed: 42, ..design }, || false)?;
+    bank::check(
+        &cook_tree(TreeSource::Generated(&earlier.asset, maps.surfaces()))?,
+        &bytes,
+    )?;
+    assert!(bank::check(&tree, &bytes[..bytes.len() - 1]).is_err());
+    bytes[0] ^= 1;
+    assert!(bank::check(&tree, &bytes).is_err());
+    let c = &tree.canopy;
+    assert_eq!(
+        bank::facets::foliage(c).map(|m| m.len()),
+        [c.color.len(); 2]
+    );
+    for i in 0..sashiko_vegetation_cook::cook::VIEW_COUNT {
+        let view = bank::facets::surface(c, i);
+        assert_eq!(view.indices.len(), bank::facets::TRIANGLES * 3);
+        assert!(
+            view.vertices
+                .iter()
+                .all(|v| v.position.to_array().iter().all(|a| a.is_finite()))
+        );
+    }
+    Ok(())
+}
 use sashiko_vegetation_cook::{
     Vec3, Vertex,
     tree::pine::{Part, Placement, Shoot, Surface},
@@ -47,7 +97,7 @@ fn master_shares_mesh_indices_between_nodes_and_aligns_the_next_primitive() -> R
         parts.into_iter(),
         &[],
         &json!([{}]),
-        std::slice::from_ref(&shoot),
+        Instances::Pine(std::slice::from_ref(&shoot)),
     )?;
     let json: serde_json::Value = serde_json::from_slice(&fs::read(out.join("pine.gltf"))?)?;
     let bin = fs::read(out.join("pine.bin"))?;

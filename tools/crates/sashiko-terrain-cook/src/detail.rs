@@ -140,12 +140,12 @@ impl TerrainDocument {
                     continue;
                 }
                 for (path, s) in &l.strokes {
-                    if matches!(s.effect, Road { .. } | Lower { .. })
+                    if matches!(s.effect, Road { .. } | Lower { .. } | Footpath { .. })
                         && path.project(center, pad).is_some()
                     {
                         // The visible edge of a shallow sheet is a geometric
                         // contour. Reserve the finest spacing for shorelines.
-                        if matches!(s.effect, Lower { .. }) {
+                        if matches!(s.effect, Lower { .. } | Footpath { .. }) {
                             return DetailLevel::Eighth;
                         }
                         resolution = DetailLevel::Quarter;
@@ -202,6 +202,17 @@ impl TerrainDocument {
                             continue;
                         }
                         Road { .. } => wheels(hit, s.area.radius, [broad, grain]),
+                        Footpath { depth_m } => {
+                            let across = (hit.distance / s.area.radius).clamp(0., 1.);
+                            let pressed =
+                                (1. - across * across * 0.7 + 0.17 * grain + 0.13 * broad)
+                                    .clamp(0., 1.);
+                            Track {
+                                height: -depth_m * pressed * (0.97 + 0.20 * grain),
+                                compaction: pressed,
+                                ..state
+                            }
+                        }
                         River { .. } => Track {
                             height: (0.028 * broad + 0.042 * grain)
                                 * (hit.distance / s.area.radius).min(1.),

@@ -6,10 +6,12 @@
 #include "sampling.hlsli"
 
 static const uint NEEDLE_CARD = 7u;
+static const uint BRANCH_CARD = 8u;
+static const uint CROWN_VIEW = 9u;
 
 // Anchor the sample to the fan, including under wind and camera motion.
 // Jittered projections resample the pattern without a per-frame noise seed.
-float needle_rank(float2 uv, float scale) {
+float card_rank(float2 uv, float scale) {
     uint2 cell = uint2(floor(uv * scale));
     uint h = (cell.x * 0x9e3779b9u) ^ (cell.y * 0x85ebca6bu) ^ (uint(scale) * 0xc2b2ae35u);
     h ^= h >> 16u;
@@ -21,9 +23,10 @@ float needle_rank(float2 uv, float scale) {
 }
 
 bool material_covered(float alpha, float cutoff, uint kind, UvGradient g) {
-    // Use the baked alpha as a probability for the lower half of the
-    // pine atlas (middle and far). Folded near cards keep their cutoff.
-    if (kind != NEEDLE_CARD || g.uv.y < 0.50) return saturate(alpha) >= cutoff;
+    // Both atlases reserve the lower half for unresolved shoots. Their
+    // alpha records projected area. Individual leaves keep their cutoff.
+    if (kind != CROWN_VIEW && ((kind != NEEDLE_CARD && kind != BRANCH_CARD) || g.uv.y < 0.50))
+        return saturate(alpha) >= cutoff;
     if (alpha <= 0.0 || alpha >= 1.0) return alpha >= 1.0;
 
     // Blend adjacent texel grids continuously as the footprint changes.
@@ -31,7 +34,7 @@ bool material_covered(float alpha, float cutoff, uint kind, UvGradient g) {
     float level = clamp(1.0 - 0.5 * log2(max(footprint2, 1e-10)), 4.0, 11.0);
     float scale = exp2(floor(level));
     float t = frac(level);
-    float v = lerp(needle_rank(g.uv, scale), needle_rank(g.uv, 2.0 * scale), t);
+    float v = lerp(card_rank(g.uv, scale), card_rank(g.uv, 2.0 * scale), t);
 
     // CDF of the weighted sum of two uniform ranks. A plain lerp would
     // bias the test towards 0.5 (losing thin tips between mip levels).
@@ -182,6 +185,16 @@ MaterialSample sample_material(
             float4 axes = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad);
             result.surface.needle = float4(axes.xyz*2.-1.,axes.w);
             result.surface.roughness = .68;
+        } else if (material.flags.w == BRANCH_CARD || material.flags.w == CROWN_VIEW) {
+            float film = material.metallic_roughness_occlusion_cutoff.x;
+            bool stand = material.flags.w == CROWN_VIEW;
+            result.surface.woodland = stand ? 2u : 1u;
+            // Lignified stems transmit almost no light. Their rougher
+            // rind retains more relief under a water film than a leaf.
+            float leafiness = smoothstep(.016, .092, detail.w);
+            float spray = lerp(lerp(.88, .60, film), lerp(.73, .34, film), leafiness);
+            result.surface.roughness = stand ? lerp(.84, .60, film) : spray;
+            mapped.xy *= 1.0 - (stand ? .07 : .17) * film;
         } else if (material.flags.w != 0u) {
             float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
             float wet = saturate(material.metallic_roughness_occlusion_cutoff.x * orm.b);
@@ -202,7 +215,8 @@ MaterialSample sample_material(
     result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
     float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides.
-    result.surface.normal = (front_facing || (result.surface.leaf_cluster && material.flags.w == 0u)) ? n : -n;
+    bool crown = material.flags.w == 0u || result.surface.woodland != 0u;
+    result.surface.normal = (front_facing || (result.surface.leaf_cluster && crown)) ? n : -n;
     if (leaf && material.flags.w == NEEDLE_CARD) {
         // The card TBN is the bake frame, independent of its crease.
         // Use the branch envelope for low frequencies, never specularly
@@ -211,7 +225,7 @@ MaterialSample sample_material(
         result.surface.needle.xyz = frame.t*d.x + frame.b*d.y + frame.n*d.z;
         float3 envelope = float3(0.,.80,0.) - frame.b*.52 + frame.n*.17;
         result.surface.normal = unit_or(envelope + frame.t*mapped.x + frame.b*mapped.y, n);
-    } else if (leaf && material.flags.w >= 2u) {
+    } else if (leaf && material.flags.w >= 2u && material.flags.w <= 6u) {
         float3 debug_color = result.surface.base_color;
         if (material.flags.w == 3u) debug_color = result.surface.normal * 0.5 + 0.5;
         if (material.flags.w == 4u) debug_color = result.surface.roughness.xxx;

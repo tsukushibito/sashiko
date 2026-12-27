@@ -22,6 +22,8 @@ struct Surface {
     // Local only. A zero kind preserves the outward-facing tree canopy.
     uint grass_kind;
     float overhead;
+    // 1 for a resolved spray, 2 for a filtered view of a whole crown.
+    uint woodland;
     // Visible mean fibre vector (length = coherence), needle coverage
     // within the cutout. Zero for non-conifer materials.
     float4 needle;

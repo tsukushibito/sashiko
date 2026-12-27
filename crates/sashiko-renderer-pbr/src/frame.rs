@@ -783,8 +783,13 @@ impl Renderer {
                 .min(assets.draws)
                 > limits.max_lightmapped_draws
             || materials.len() > limits.max_materials
-            || assets.instance_count(transforms.min(assets.draws))? > limits.max_transforms
-            || assets.instance_count(casters.min(assets.draws))? > limits.max_shadow_casters
+            || assets.transform_count(
+                transforms.min(assets.draws),
+                self.config.shadows.is_some()
+                    && self.config.virtual_shadows.is_some()
+                    && limits.max_shadowed_rect_lights == 0,
+            )? > limits.max_transforms
+            || assets.caster_count(casters.min(assets.draws))? > limits.max_shadow_casters
             || assets.lights.as_slice().len() > limits.max_local_lights
             || assets.lights.shadowed_rect_count() > limits.max_shadowed_rect_lights
         {
@@ -1499,7 +1504,7 @@ impl Frame<'_> {
 
     fn submit(self) -> PipelineResult<FrameSubmission> {
         let submission = self.recording.submit()?;
-        self.meadow.accept(&submission)?;
+        self.meadow.accept(&submission, !self.film_capture)?;
         if let Some(world) = self.world {
             world.accept(&submission, !self.film_capture)?;
         }

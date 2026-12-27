@@ -8,6 +8,10 @@ mod crown;
 pub use chart::{Chart, RootChart, RootSample};
 mod relief;
 mod shadow;
+#[cfg(test)]
+pub(super) fn projected_area(tree: &Game) -> [f32; 2] {
+    shadow::audit(tree)
+}
 mod shafts;
 pub use crown::Atlas;
 pub use sashiko_vegetation::model::relief::{Bark, Shadow, Skin, TreeDetail};
@@ -136,7 +140,7 @@ pub fn build(design: &Design) -> Result<Game, Error> {
     let ([roots, bole, limbs], axes) = shafts::build(&model);
     let (leaves, atlas, shoots) = crown::build(&model, &axes);
     let bark = relief::build(&model)?;
-    let shadow = shadow::build(&model);
+    let shadow = shadow::build(&model, &leaves[2], &atlas);
     Ok(Game {
         shoots,
         height: model.height(),

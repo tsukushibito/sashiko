@@ -1,13 +1,16 @@
 //! World-space project data shared by editing, publication and the game.
 use crate::TerrainGrid;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TerrainLayout {
     pub start: Option<[f32; 2]>,
     pub cameras: Vec<CameraSite>,
+    /// Geographic site and fair-weather conditions for an authored view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daylight: Option<Daylight>,
     pub probes: Option<ProbeSite>,
     pub rocks: Vec<Boulder>,
     pub plants: Vec<Plant>,
@@ -15,6 +18,11 @@ pub struct TerrainLayout {
     /// Other plants share the static terrain atlas.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grove: Option<TreeGrove>,
+    /// Instanced woodland prototypes, keyed by tree asset. Different
+    /// seeds can share a single material bank. A zero trunk here denotes
+    /// a passable shrub. It still has wood and foliage in the renderer.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub woodland: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meadow: Option<crate::Meadow>,
 }
@@ -31,6 +39,28 @@ pub struct TreeGrove {
 impl TreeGrove {
     /// Embed the root flare in the terrain, in unscaled metres.
     pub const INSET: f32 = 0.02;
+
+    /// Seat the rigid root flare on the downhill side of the actual ground
+    /// triangles. The collision sweep, shadows, GI and colour must agree.
+    /// Small irregularities are already covered by the buried root tips.
+    pub fn foundation(terrain: &crate::TerrainDetail, tree: &Plant) -> Option<f32> {
+        let [x, z] = tree.xz;
+        let radius = tree.trunk * tree.scale;
+        if !radius.is_finite() || radius <= 0. || tree.scale <= 0. {
+            return None;
+        }
+        let y = terrain.height(tree.xz)?;
+        let mut low = y;
+        for i in 0..8 {
+            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            if let Some(h) = terrain.height([x + 1.72 * radius * c, z + 1.72 * radius * s]) {
+                low = low.min(h);
+            }
+        }
+        // Keep a visible buttress even when a sample falls off a ledge.
+        let drop = (y - low - 0.11 * radius).clamp(0., 1.65 * radius);
+        Some(y - drop - Self::INSET * tree.scale)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +68,45 @@ impl TreeGrove {
 pub struct CameraSite {
     pub eye: [f32; 3],
     pub target: [f32; 3],
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Daylight {
+    pub latitude_deg: f32,
+    /// North rotates from -Z towards +X.
+    pub north_deg: f32,
+    /// One-based day of the solar year.
+    pub day: u16,
+    pub minute: u16,
+    pub cloud_cover: f32,
+    pub cloud_base_m: f32,
+    /// Thickness of the participating cloud slab.
+    pub cloud_depth_m: f32,
+    /// Vertical optical thickness of the full-density cloud slab before rain.
+    pub cloud_optical_depth: f32,
+    /// Prevailing fair-weather wind before gusts. May be overridden by the viewer.
+    pub wind_mps: f32,
+    pub haze_per_km: f32,
+    /// Vertical e-folding distance for mist above local datum.
+    pub haze_height_m: f32,
+    /// Bias in exposure stops. Does not change the adaptation range.
+    pub compensation_ev: f32,
+}
+impl Daylight {
+    pub fn valid(self) -> bool {
+        (-90.0..=90.).contains(&self.latitude_deg)
+            && self.north_deg.is_finite()
+            && (1..=365).contains(&self.day)
+            && self.minute < 1440
+            && (0.0..=1.).contains(&self.cloud_cover)
+            && (1.0..=20000.).contains(&self.cloud_base_m)
+            && (1.0..=20000.).contains(&self.cloud_depth_m)
+            && (0.0..=128.).contains(&self.cloud_optical_depth)
+            && (0.0..=15.).contains(&self.wind_mps)
+            && (0.0..=100.).contains(&self.haze_per_km)
+            && (1.0..=10000.).contains(&self.haze_height_m)
+            && (-4.0..=4.).contains(&self.compensation_ev)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +136,11 @@ pub struct Plant {
 }
 impl TerrainLayout {
     pub const GROVE_CAPACITY: usize = 128;
+    /// Keep the previous limit for vegetation baked into static pages.
+    /// Instanced meshes and their materials are shared across placements.
+    pub const PLANT_CAPACITY: usize = 12_288;
+    pub const STATIC_CAPACITY: usize = 4_096;
+    pub const WOODLAND_TYPES: usize = 16;
 
     pub fn empty(&self) -> bool {
         self == &Self::default()
@@ -79,6 +153,9 @@ impl TerrainLayout {
         ])
     }
     pub fn validate(&self, g: TerrainGrid) -> Result<(), &'static str> {
+        if self.daylight.is_some_and(|site| !site.valid()) {
+            return Err("invalid landscape daylight");
+        }
         if let Some(m) = &self.meadow {
             m.validate(g)?;
         }
@@ -112,7 +189,13 @@ impl TerrainLayout {
             return Err("invalid rock placement");
         }
         let mut ids = BTreeSet::new();
-        if self.plants.len() > 4096
+        if self.plants.len() > Self::PLANT_CAPACITY
+            || self
+                .plants
+                .iter()
+                .filter(|p| !self.woodland.contains_key(&p.asset))
+                .count()
+                > Self::STATIC_CAPACITY
             || self.plants.iter().any(|p| {
                 !ids.insert(p.id)
                     || p.id == 0
@@ -124,6 +207,16 @@ impl TerrainLayout {
             })
         {
             return Err("invalid vegetation placement or capacity");
+        }
+        if self.woodland.len() > Self::WOODLAND_TYPES
+            || self.woodland.iter().any(|(id, bank)| {
+                !valid_asset_id(id)
+                    || !valid_asset_id(bank)
+                    || self.grove.as_ref().is_some_and(|g| &g.asset == id)
+                    || !self.plants.iter().any(|p| &p.asset == id)
+            })
+        {
+            return Err("invalid or unused woodland prototype");
         }
         if let Some(grove) = &self.grove {
             let rings = &grove.stem;

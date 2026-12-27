@@ -177,6 +177,9 @@ BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
     float4 axis=asfloat(transform_table.Load4(address+48));
     float4 meta=asfloat(transform_table.Load4(address+64));
     float4 state=asfloat(transform_table.Load4(address+80));
+    // The upper bytes of the exact integer carry wind for the camera.
+    // Depth, shadow and forward rendering all use the same low byte.
+    meta.y=float(uint(meta.y)&255u);
     uint rings=uint(meta.x);
     float n=max(float(rings&31u),1.);
     float i=min(n,grid.y);

@@ -137,7 +137,7 @@ impl Inspection {
                     }
                 }
                 Preview::Imported(tree) => {
-                    for part in &tree.parts {
+                    for part in &tree.model.parts {
                         inspect(&part.levels[lod])?;
                     }
                 }

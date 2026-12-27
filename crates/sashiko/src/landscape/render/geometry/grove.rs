@@ -83,12 +83,10 @@ impl Source {
                 return Err("invalid tree stand or too many instances".into());
             }
             let [x, z] = p.xz;
-            let y = ground
-                .detail
-                .height(p.xz)
+            let y = crate::terrain::TreeGrove::foundation(&ground.detail, p)
                 .ok_or("tree outside the terrain")?;
             let k = p.scale;
-            let root = Vec3::new(x, y - crate::terrain::TreeGrove::INSET * k, z);
+            let root = Vec3::new(x, y, z);
             let (s, c) = p.yaw.sin_cos();
             let pose = Transform::new([
                 [k * c, 0., -k * s, x],
@@ -244,7 +242,7 @@ fn shadow_groups(mesh: &Buffer) -> Vec<u32> {
     labels
 }
 
-fn caster_mesh(buf: &Buffer) -> Result<MeshData> {
+pub(super) fn caster_mesh(buf: &Buffer) -> Result<MeshData> {
     let groups = shadow_groups(buf);
     Ok(MeshData::surface_with_shadow_meshlets(
         &buf.vertices,
@@ -275,6 +273,13 @@ fn contact_mesh(mesh: &crate::vegetation::Mesh, chart: &[[f32; 2]]) -> Result<Me
 }
 
 impl Grove {
+    pub(in crate::landscape::render) fn cut(&mut self) {
+        if let Some(p) = &mut self.prepared {
+            for s in &mut p.sites {
+                s.history = Default::default();
+            }
+        }
+    }
     // Include the one additional UV1 template in the initial pipeline
     // budget, before the renderer exists and images can be uploaded.
     pub(in crate::landscape::render) fn reserve_contact(
@@ -485,6 +490,11 @@ impl Grove {
         })
     }
 
+    pub(in crate::landscape::render) fn draw_capacity(&self, rocks: &Outcrops) -> usize {
+        self.prepared
+            .as_ref()
+            .map_or_else(|| rocks.draw_capacity(), |p| p.visible.capacity())
+    }
     pub(in crate::landscape::render) fn register(&self, scene: &mut SceneAssets<'_>) -> usize {
         let Some(g) = &self.prepared else { return 0 };
         for part in g.levels.iter().flatten() {

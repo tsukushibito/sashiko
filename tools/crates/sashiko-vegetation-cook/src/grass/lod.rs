@@ -157,7 +157,13 @@ fn spine(a: &Axis) -> bool {
                 0.0029
             }
 }
-fn reduced(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usize, usize))> {
+fn reduced(
+    a: &Axis,
+    l: usize,
+    s: Settings,
+    susuki: bool,
+    loft: f32,
+) -> Option<(Axis, (usize, usize))> {
     let mut b = *a;
     let keep = Retention.value(s, l);
     let plume = Plumes.value(s, l);
@@ -187,8 +193,10 @@ fn reduced(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usiz
             } else if spine(a) {
                 b.width = if l == 1 { 0.0065 } else { 0.012 };
                 (2, 1)
-            } else if unit(a.seed, 91) < if l == 1 { 0.14 } else { 0.048 } {
-                b.width *= if l == 1 { 2.4 } else { 4. };
+            } else if unit(a.seed, 91) < if l == 1 { 0.14 + 0.166 * loft } else { 0.048 } {
+                // An open head retains more distinct, thinner hairs. L2
+                // always keeps a subset of the same L1 fibres.
+                b.width *= if l == 1 { 2.4 - 0.79 * loft } else { 4. };
                 (1, 1)
             } else {
                 return None;
@@ -285,12 +293,24 @@ fn distant(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usiz
 /// The exact subset and topology for both reference meshes and runtime skeletons.
 pub fn strip(d: &GrassDesign, a: &Axis, l: usize) -> Option<(Axis, (usize, usize))> {
     let settings = *d.lod.get(l)?;
-    match l {
+    let loft = d.plants[1].loft;
+    let (mut axis, mut grid) = match l {
         0 => fine(a, true, settings).map(|v| (*a, v)),
-        1 | 2 => reduced(a, l, settings, d.season().is_some()),
+        1 | 2 => reduced(a, l, settings, d.season().is_some(), loft),
         3 | 4 => distant(a, l, settings, d.season().is_some()),
         _ => None,
+    }?;
+    if l > 0 && spine(a) && d.season().is_none() {
+        // Integrate the lost fibres into their own parent. Keep an open
+        // head below the full diameter of the silk envelope for the
+        // nearest reductions, and taper off compensation in the distance.
+        let openness = loft * (0.76 + 0.24 * unit(a.plant, 34));
+        axis.width += openness * [0., 0.00155, 0.016, 0.012, 0.004][l];
+        if l <= 2 && loft > 0. {
+            grid.0 = 3;
+        }
     }
+    Some((axis, grid))
 }
 /// Rigid metre patches for the moving view. The reference view keeps its
 /// original per-organ skinning. All shoots of one runner stay in the same cell.

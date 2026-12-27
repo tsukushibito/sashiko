@@ -650,6 +650,9 @@ fn modify(
             s.hardness = *hardness;
             s.permeability = *permeability;
         }
+        // The narrow depression and loss of live cover both use the
+        // compacted fine mesh. Do not stamp a whole drainage cell.
+        Footpath { .. } => {}
         Road { elevations, .. } => {
             s.elevation = hit.level(elevations);
             s.cover = [0; 5];

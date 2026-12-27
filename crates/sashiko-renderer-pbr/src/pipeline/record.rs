@@ -1,4 +1,6 @@
 //! Resolve scene bindings and record classified geometry in submission order.
+mod receivers;
+
 use super::*;
 use crate::core::graph::{RasterBindings, RasterDraw, RasterParameters};
 use crate::{
@@ -450,9 +452,15 @@ impl StandardPipeline {
                     "character surfaces do not use baked lightmaps",
                 ));
             }
+            // VSM carries its pose directly on the surface. In particular,
+            // a shadow-only proxy needs no second model-table entry.
+            let vsm_only = !visible
+                && self.virtual_shadows.is_some()
+                && rect_lights.shadowed_rect_count() == 0;
             let transform = draw
                 .transform
                 .or_else(|| character.then_some(Transform::IDENTITY))
+                .filter(|_| !vsm_only)
                 .map(|t| {
                     self.transform_index(if character {
                         t.without_terrain_morph()
@@ -506,8 +514,8 @@ impl StandardPipeline {
                     let slot = state.surface(
                         mesh,
                         draw.transform.unwrap_or(Transform::IDENTITY),
-                        self.materials[material],
-                        visible,
+                        (material, self.materials[material]),
+                        visible && receivers::in_range(view, bounds),
                         draw.casts_shadow,
                         meshlets,
                     )?;

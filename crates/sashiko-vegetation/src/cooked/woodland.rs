@@ -1,0 +1,45 @@
+//! Five complete mip chains in TreeMap order. Mesh seeds share the bank,
+//! but a different UV atlas or swapped species must fail before upload.
+use super::{ALPHA_CUTOFF, TreeMap};
+use crate::{Error, model::CookedTree};
+pub mod branch;
+pub mod facets;
+pub mod volume;
+
+pub fn layers(bytes: &[u8]) -> Result<[&[u8]; 5], Error> {
+    if bytes.len()
+        != TreeMap::ALL
+            .into_iter()
+            .map(TreeMap::mip_bytes)
+            .sum::<usize>()
+    {
+        return Err(Error::Invalid("woodland material length"));
+    }
+    let mut offset = 0;
+    Ok(TreeMap::ALL.map(|m| {
+        let from = offset;
+        offset += m.mip_bytes();
+        &bytes[from..offset]
+    }))
+}
+
+pub fn check(tree: &CookedTree, bytes: &[u8]) -> Result<(), Error> {
+    let maps = layers(bytes)?;
+    if tree.parts.len() != 2 {
+        return Err(Error::Invalid("expected bark and sprays"));
+    }
+    for (p, (map, mask)) in tree.parts.iter().zip([
+        (TreeMap::Bark, None),
+        (TreeMap::Twigs, Some(ALPHA_CUTOFF as f32)),
+    ]) {
+        let s = &p.surface;
+        if s.extent != [map.side() as u32; 2]
+            || s.factor != [1.; 4]
+            || s.cutoff != mask
+            || !maps[map as usize].starts_with(&s.rgba)
+        {
+            return Err(Error::Invalid("woodland atlas does not match the tree"));
+        }
+    }
+    Ok(())
+}

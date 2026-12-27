@@ -13,6 +13,8 @@ use sashiko_terrain::{
 };
 use std::collections::BTreeSet;
 mod floor;
+mod landscape;
+pub use landscape::LandscapeSectors;
 mod generated;
 pub use generated::GeneratedSectors;
 

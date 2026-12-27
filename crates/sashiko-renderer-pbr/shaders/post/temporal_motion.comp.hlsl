@@ -5,6 +5,7 @@
 Texture2D<float4> firmament : register(t4, space0);
 #include "celestial.hlsli"
 Texture2D<float4> scene : register(t2, space0);
+Texture2D<float4> meadow : register(t5, space0);
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
 [[vk::ext_decorate(25)]]
@@ -95,6 +96,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (sky) old = float4(previous_sky(ray),0.);
     float4 previous=old_clip[0]*old.x+old_clip[1]*old.y+old_clip[2]*old.z+old_clip[3]*old.w;
     float2 delta=(previous.xy/max(previous.w,0.0001)-clip)*float2(w,h)*0.5;
+    // Optional split meadow surface, before the equal-depth water and
+    // rigid-object overrides. Its negative tail holds projected bend only.
+    if (bodies[23].w > 0. && !sky && z < 24.) {
+        uint mw,mh;
+        meadow.GetDimensions(mw,mh);
+        float motion = meadow.Load(int3(min(p,uint2(mw,mh)-1),0)).w;
+        if (motion < 0.) {
+            uint code = f32tof16(-motion) - 0x1000u;
+            float2 v = (float2(code & 127u, (code >> 7u) & 127u) - 63.) / 512.;
+            delta += v * abs(v) * float2(w,h);
+        }
+    }
     bool use_history=options.x>0. && previous.w>0 && all(abs(delta)<65504.)
         && (sky || (d<1 && previous.z>=0 && previous.z<=previous.w));
     // A distinct far-depth sentinel permits rotation-only sky reprojection.

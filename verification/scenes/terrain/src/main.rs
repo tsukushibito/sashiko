@@ -30,6 +30,12 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Generate the editable mixed woodland, ridge, exposed granite and trail.
+    SatoyamaSource { output: PathBuf },
+    /// Check model bindings, track, walking, camera and optional published seams.
+    SatoyamaInspect { sectors: Option<PathBuf> },
+    /// Sample the solved landscape on a seamless grid of 64 m mesh sectors.
+    LandscapeSectors { output: PathBuf },
     /// Save the fixed red pine meadow as a new terrain document for publication.
     PineSource { output: PathBuf },
     /// Cook the immutable VT source file for an atlas without opening a graphics device.
@@ -42,6 +48,16 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(Command::SatoyamaSource { output }) = &args.command {
+        let doc = lab::satoyama::document()?;
+        println!(
+            "{} plants in {} m",
+            doc.scene.plants.len(),
+            doc.recipe.grid.spacing() * (doc.recipe.grid.dimensions()[0] - 1) as f32
+        );
+        serde_json::to_writer_pretty(std::fs::File::create_new(output)?, &doc)?;
+        return Ok(());
+    }
     if let Some(Command::PineSource { output }) = &args.command {
         let mut doc = lab::ravine();
         lab::pine::plant(&mut doc, true);
@@ -57,6 +73,21 @@ fn main() -> Result<()> {
             >(&std::fs::read(path)?)?)
         })
         .transpose()?;
+    if let Some(Command::SatoyamaInspect { sectors }) = &args.command {
+        return verify::satoyama(source, sectors.as_deref());
+    }
+    if let Some(Command::LandscapeSectors { output }) = &args.command {
+        let doc = source.ok_or("landscape-sectors requires --source FILE")?;
+        let cook = sashiko_world_cook::terrain::TerrainCook::new(doc)?;
+        let result = sashiko_world_review_core::terrain_store::atlas::publish_landscape(
+            output, None, &cook,
+        )?;
+        println!(
+            "{} ({} new sector objects, {} bytes)",
+            result.revision, result.written, result.bytes
+        );
+        return Ok(());
+    }
     #[cfg(all(windows, feature = "native"))]
     if let Some(Command::BakeGround { atlas, output }) = &args.command {
         use sashiko::landscape::{TerrainAtlas, TerrainRuntime};
@@ -81,6 +112,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if args.headless {
+        if args.scene.as_deref() == Some("terrain-satoyama") {
+            return verify::satoyama(source, None);
+        }
         return verify::run(args.scene.as_deref());
     }
     #[cfg(all(windows, feature = "native"))]

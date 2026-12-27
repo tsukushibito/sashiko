@@ -22,6 +22,7 @@ pub use sashiko_vegetation_cook::cooked::ALPHA_CUTOFF as TWIG_CUTOFF;
 pub const TWIG_ALPHA: u8 = (TWIG_CUTOFF * 255.).ceil() as u8;
 
 pub struct Maps {
+    pub woodland: bool,
     pub bark: Image,
     pub twigs: Image,
     pub detail: Image,
@@ -198,6 +199,22 @@ impl Maps {
         })
     }
 
+    pub fn woodland(species: sashiko_vegetation_cook::tree::woodland::Species) -> Self {
+        let bank = sashiko_vegetation_cook::tree::woodland::surface::bake(species);
+        let layer = |kind: TreeMap, pixels| Image {
+            side: kind.side(),
+            pixels,
+        };
+        Self {
+            woodland: true,
+            bark: layer(TreeMap::Bark, bank.bark),
+            normal: layer(TreeMap::BarkNormal, bank.normal),
+            orm: layer(TreeMap::BarkOrm, bank.orm),
+            twigs: layer(TreeMap::Twigs, bank.twigs),
+            detail: layer(TreeMap::TwigDetail, bank.detail),
+        }
+    }
+
     pub fn load(dir: &Path, key: &str) -> Result<Self> {
         let mut bark =
             Image::source(dir, &format!("{key}_bark.png"), false)?.tiled(TreeMap::Bark.side());
@@ -208,6 +225,7 @@ impl Maps {
             bark::weather_cedar(&mut bark);
         }
         Ok(Self {
+            woodland: false,
             detail: leaf::bake(&twigs, relief::Atlas::Sprays),
             bark,
             twigs,
@@ -269,6 +287,24 @@ impl Layer<'_> {
         match self.kind {
             TreeMap::BarkNormal => bark::mips(self.image()),
             TreeMap::TwigDetail => leaf::mips(self.image(), &self.maps.twigs),
+            TreeMap::Twigs if self.maps.woodland => {
+                let mut chain = Vec::with_capacity(self.kind.mip_bytes());
+                let mut top = self.image();
+                let mut stored;
+                loop {
+                    chain.extend_from_slice(top.pixels.as_flattened());
+                    if top.side == 1 {
+                        break;
+                    }
+                    let mut next = top.half(Filter::Cutout);
+                    if next.side >= 4 {
+                        next.preserve_woodland(top);
+                    }
+                    stored = next;
+                    top = &stored;
+                }
+                chain
+            }
             TreeMap::Twigs => self.image().mips(Filter::Cutout),
             TreeMap::Bark => self.image().mips(Filter::Color),
             TreeMap::BarkOrm => self.image().mips(Filter::Linear),

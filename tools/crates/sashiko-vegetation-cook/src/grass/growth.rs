@@ -240,13 +240,28 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant, ambient: f32) {
             });
         }
         if cogon && p.bloom > 0. && (!g.stand || unit(id, 13) < p.bloom) {
-            let top = foot + Vec3::Y * length * 1.14 + axis * (length * 0.16);
+            let loft = p.loft * (0.60 + 0.40 * unit(id, 31));
+            // A mature, open head weighs on a flexible stalk. Some of
+            // the earlier, shorter shoots barely clear the upper leaves.
+            let bow = loft * (0.37 + 0.63 * unit(id, 76));
+            let top = foot
+                + Vec3::Y * length * (1.14 + loft * (0.36 * unit(id, 73) - 0.16))
+                + axis * (length * (0.16 + bow * 0.3));
             let mut stalk = stem(foot, top, 0.0021);
+            stalk.curve[1] = stalk.curve[1] - axis * (length * bow * 0.21);
             stalk.tile = 11;
             stalk.part = Part::Culm;
             g.axes.push(stalk);
-            let end = top + (Vec3::Y + axis * 0.22) * (p.plume * size);
+            let end = top
+                + (Vec3::Y * (1. - 0.24 * bow) + axis * (0.22 + 0.82 * bow))
+                    * (p.plume * size * (1. + loft * (unit(id, 75) - 0.55) * 0.42));
             let mut spike = stem(top, end, 0.003);
+            if loft > 0. {
+                spike.curve[1] += (Vec3::Y * 0.09 - axis * 0.21) * (p.plume * size * bow);
+                // Avoid four identical edge-on spines on rotated tiles.
+                spike.side = direction(yaw + unit(id, 34) * 1.9);
+                spike.twist = loft * (0.31 + unit(id, 35) * 0.82);
+            }
             spike.root = foot;
             spike.tile = 15;
             spike.part = Part::Silk;
@@ -257,14 +272,25 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant, ambient: f32) {
                 (64. + p.silk * 180.) as u64
             };
             for k in 0..n {
-                let origin = top + (end - top) * (k as f32 / n as f32);
-                let dir = direction(yaw + k as f32 * 2.4 + unit(id, k + 103) * 0.7);
                 let frac = k as f32 / n as f32;
+                let origin = top
+                    + (end - top) * frac
+                    + (spike.curve[1] - (top + end) * 0.5) * (2. * frac * (1. - frac));
+                let dir = direction(yaw + k as f32 * 2.4 + unit(id, k + 103) * 0.7);
                 let r = (0.004 + 0.010 * unit(id, k))
+                    * (1. + loft * 0.45)
                     * (0.35 + 0.65 * (frac * std::f32::consts::PI).sin().sqrt());
-                let b = origin + (dir + Vec3::Y * (1.35 + 1.8 * unit(id, k + 200))) * r;
+                // The silky hairs follow the bent rachis, not world up.
+                // Spread the attachments around the shaft then curve up
+                // into a narrow tuft. Keep each hair rooted on the axis.
+                let tangent = (spike.curve[1] - top) * (1. - frac) + (end - spike.curve[1]) * frac;
+                let along = tangent.normalize_or_zero();
+                let radial = (dir - along * along.dot(dir)).normalize_or_zero();
+                let side = dir + (radial - dir) * loft;
+                let lift = Vec3::Y + (along - Vec3::Y) * loft;
+                let b = origin + (side + lift * (1.35 + 1.8 * unit(id, k + 200))) * r;
                 let mut silk = spike;
-                silk.curve = [origin, origin + dir * r * 0.75 + Vec3::Y * 0.004, b];
+                silk.curve = [origin, origin + side * r * 0.75 + lift * 0.004, b];
                 silk.side = dir.cross(Vec3::Y);
                 silk.width = 0.00088 + unit(id, k + 600) * 0.0011;
                 silk.seed = mix(id ^ mix(930 + k));

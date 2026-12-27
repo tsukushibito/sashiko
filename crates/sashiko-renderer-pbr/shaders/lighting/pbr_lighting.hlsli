@@ -199,6 +199,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 f0 = brdf_inputs.f0;
     float3 diffuse_color = brdf_inputs.diffuse_color;
     float roughness = surface.roughness;
+    float f90 = 1.;
 #ifdef SASHIKO_LEAF_CARDS
     float needle_through = 0.;
     if (surface.needle.w > 0.) {
@@ -218,10 +219,35 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float phase = lerp(.30+.20*dot(v,l),projected,coherence);
         float back = lerp(saturate(-dot(v,l)),radial*saturate(-cosine),coherence);
         nl = lerp(nl,phase*(1.-.30*surface.transmission),surface.needle.w);
+        // The mean visible arc of a cylindrical needle is front facing
+        // even if the baked normal of its ribbon is nearly tangential.
+        // Integrate N.V over that arc for the grazing specular response.
+        float section = sqrt(saturate(1.-dot(v,axis)*dot(v,axis)));
+        nv = lerp(nv, max(nv, lerp(.58, .7854*section, coherence)), surface.needle.w);
         needle_through = surface.transmission*back*(.38+.42*back);
     }
     bool blade = surface.grass_kind != 0u;
     bool plume = surface.grass_kind == GRASS_PLUME;
+    if (surface.woodland != 0u) {
+        // Average projected area over a lobe of leaf inclinations. A
+        // canopy normal can be beyond the silhouette of the visible
+        // leaf. Its N.V must not create an unbounded grazing highlight.
+        bool clump = surface.woodland == 2u;
+        float cone = clump ? .47 : .36;
+        nv = sqrt(lerp(cone * cone, 1., saturate(nv * nv)));
+        float cosine = dot(n, l);
+        nl = .5 * (cosine + sqrt(cosine * cosine + cone * cone));
+        diffuse_color *= 1. - .24 * surface.transmission;
+        // The cavity term accounts for light lost inside each lobe,
+        // not the visibility of a particular sun direction.
+        float pore = lerp(.21, 1., surface.occlusion);
+        nl *= clump ? pore : lerp(1., pore, .6);
+        // Fresnel tends to unity on a smooth sheet at grazing
+        // incidence. Only a fraction of a spray can reflect in that
+        // direction. Wet individual leaves keep the sharper response.
+        f90 = lerp(1., clump ? .12 : .22, smoothstep(.28,.73,roughness));
+        f0 *= (clump ? .51 : .79) * lerp(.47, 1., surface.occlusion);
+    }
     if (blade) {
         // A waxy blade transmits part of its diffuse response. A panicle
         // has air gaps and scatters through several layers of pale fibres.
@@ -230,18 +256,32 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         // At grazing angles a filtered canopy normal can point away from
         // the eye. Integrate over a small cone instead of using N.V = 0
         // as the GGX visibility and the prefiltered environment lookup.
-        float cone = plume ? .22 : .12;
+        // Include the narrow bend around the midrib. The two halves
+        // of a folded blade do not go dark at the same angle.
+        float tilt = dot(n,l);
+        if (!plume) nl = .49 * (tilt + sqrt(tilt*tilt + .255*.255));
+        float cone = plume ? .36 : .235;
+        f90=lerp(1., plume ? .17 : .42, smoothstep(.24,.57,roughness));
         nv = sqrt(lerp(cone * cone, 1., saturate(nv * nv)));
     }
 #endif
 #ifndef SASHIKO_GRAPH_LIGHTING
-    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, 1.0, diffuse_color, roughness, surface.diffuse_model, surface.diffuse_roughness);
+    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, f90, diffuse_color, roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
     float environment_strength = max(camera.environment.x, 0.0);
     float3 indirect = 0.0;
     [branch]
     if (camera.shadow_bias.w != 18.0 && (environment_strength > 0.0 || camera.shadow_bias.w >= 1.0 || abs(camera.environment.w) >= 2.0)) {
         float3 irradiance;
+        float3 ambient_n = n;
+#ifdef SASHIKO_LEAF_CARDS
+        if ((blade && !plume) || surface.woodland != 0u) {
+            // A translucent ribbon gathers diffuse sky light on both
+            // sides. Use a single upward-weighted irradiance lookup for
+            // the average. Keep the geometric bias and specular lobe.
+            ambient_n = unit_or(lerp(n, float3(0.,1.,0.), .67 * surface.transmission), n);
+        }
+#endif
         float3 reflected = reflect(-v, n);
         float4 scene_reflection = 0.0;
         bool ddgi = camera.shadow_bias.w == 16.0 || camera.shadow_bias.w == 17.0;
@@ -250,13 +290,13 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
 #ifdef SASHIKO_DIAG_NO_DDGI
             irradiance = 0.;
 #else
-            irradiance = PI * ddgi_lighting(position, n, surface.geometric_normal,
+            irradiance = PI * ddgi_lighting(position, ambient_n, surface.geometric_normal,
                                             environment_sampler, reflected, roughness, scene_reflection);
 #endif
         } else if (camera.shadow_bias.w >= 1.0) {
-            irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, surface.geometric_normal, baked_blend()) : 0.0;
+            irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, ambient_n, surface.geometric_normal, baked_blend()) : 0.0;
         } else {
-            irradiance = irradiance_image.SampleLevel(environment_sampler, environment_uv(n), 0.0).rgb;
+            irradiance = irradiance_image.SampleLevel(environment_sampler, environment_uv(ambient_n), 0.0).rgb;
         }
         float reflection_lod = roughness * max(camera.environment.z, 0.0);
         float3 prefiltered = reflection_image.SampleLevel(
@@ -273,7 +313,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
 #ifdef SASHIKO_GRAPH_LIGHTING
         float3 split_sum = f0 * brdf.x + material_projection().f90 * brdf.y;
 #else
-        float3 split_sum = f0 * brdf.x + brdf.y;
+        float3 split_sum = f0 * brdf.x + f90 * brdf.y;
 #endif
 #ifdef SASHIKO_LEAF_CARDS
         if (blade) split_sum *= 1. - .36 * surface.overhead;
@@ -350,7 +390,7 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
             // forward lobe follows the sun, including on an edge-on ribbon.
             // Unresolved silk gathers light from many fibre orientations.
             float projected = plume ? .18 + .65 * wrap : saturate((.12 - dot(n, l)) / 1.12);
-            float phase = plume ? .26 + 1.68 * aligned * aligned : .45 + .91 * aligned * aligned;
+            float phase = plume ? .26 + 1.68 * aligned * aligned : .78 + .68 * aligned * aligned;
             through = surface.transmission * projected * phase;
             // Forward scattering from pale fibres retains more of the
             // illuminant's colour than light passing through a green blade.
@@ -360,8 +400,8 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
             // VSM resolves the local shadow near the camera. Account for
             // the missing fine foliage and fade in the full estimate as
             // the individual shadow proxies leave the neighbourhood.
-            float unresolved = smoothstep(2.5, 6., length(camera.eye.xyz - position));
-            float loss = lerp(.27, .56, unresolved) * surface.overhead;
+            float unresolved = smoothstep(3.75, 10., length(camera.eye.xyz - position));
+            float loss = lerp(.055, .78, unresolved) * surface.overhead;
             direct *= 1. - loss;
         } else
 #endif
@@ -370,6 +410,11 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
             direct += diffuse_color * camera.light_color.rgb * (through / PI);
         }
     }
+#ifdef SASHIKO_LEAF_CARDS
+    // This component is zero where the full shadow is resolved. A
+    // distant cluster still receives light through neighbouring gaps.
+    if (surface.woodland != 0u) direct *= 1. - .89*surface.overhead;
+#endif
     // Reflected and transmitted sunlight share one visibility query.
     float shadow_visibility = 1.0;
 #ifndef SASHIKO_DIAG_NO_SHADOW

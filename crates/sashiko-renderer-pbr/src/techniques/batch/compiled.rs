@@ -53,6 +53,67 @@ type Programs = HashMap<(RasterMaterialKey, bool, Pass), ManagedRasterProgram>;
 #[derive(Clone, Default)]
 pub(in crate::techniques) struct CompiledPrograms(Option<Arc<Programs>>);
 
+/// Per-stage excess over the non-specialised material already budgeted
+/// by the scene. Each set binds exactly one of the two layouts.
+#[derive(Default)]
+struct ProjectionSlots {
+    camera: usize,
+    depth: usize,
+    shadow: usize,
+    chart: usize,
+}
+impl ProjectionSlots {
+    fn note(&mut self, pass: Pass, ordinary: usize, projected: usize) {
+        let delta = match pass {
+            Pass::Color { .. } => &mut self.camera,
+            Pass::Lightmap { .. } => &mut self.chart,
+            Pass::Depth => &mut self.depth,
+            Pass::Shadow => &mut self.shadow,
+        };
+        *delta = (*delta).max(projected.saturating_sub(ordinary));
+    }
+
+    fn additional(
+        &self,
+        config: &PbrConfig,
+        limits: SceneLimits,
+        tier: Option<InstanceTier>,
+    ) -> Result<usize, GraphError> {
+        let many = || GraphError::invalid_input("material projection capacity overflow");
+        let sets = crate::techniques::scene::camera_sets(config, limits, tier);
+        let mut slots = self.camera.checked_mul(sets).ok_or_else(many)?;
+        // Chart variants have independent lookup images and may render
+        // again for indirect shadow receivers. Keep both complete layouts.
+        for (width, count, repeats) in [
+            (self.chart, limits.max_lightmapped_draws, 2),
+            (
+                self.depth,
+                limits.max_draws,
+                1 + usize::from(config.shader_assets.two_pass_occlusion),
+            ),
+            (
+                self.shadow,
+                limits.max_shadow_casters,
+                usize::from(config.shadows.is_some()) * crate::pbr::CASCADE_COUNT,
+            ),
+            (
+                self.shadow,
+                limits.max_shadow_casters,
+                limits
+                    .max_shadowed_rect_lights
+                    .saturating_mul(crate::pbr::rect_shadows::FACES),
+            ),
+        ] {
+            let n = width
+                .checked_mul(count)
+                .and_then(|v| v.checked_mul(repeats))
+                .ok_or_else(many)?;
+            slots = slots.checked_add(n).ok_or_else(many)?;
+        }
+        Ok(slots)
+    }
+}
+
 impl CompiledPrograms {
     pub(in crate::techniques) fn prepare(
         config: &PbrConfig,
@@ -70,16 +131,23 @@ impl CompiledPrograms {
         let mut programs = Programs::new();
         let mut requests = Vec::new();
         let mut max_maps = 0;
-        let mut max_slots = 0;
+        let mut extra = ProjectionSlots::default();
         for t in assets.material_templates() {
             let layout = ArgumentLayout::for_template(t, MaterialProjection::Surface)?;
             max_maps = max_maps.max(layout.maps);
             let transparent = t.coverage().mode == AlphaMode::Blend;
             for model in std::iter::once(None).chain(tier.map(Some)) {
-                let mut add = |pass: Pass, base, sample_count| {
+                let mut add = |pass: Pass, base: ManagedRasterProgram, sample_count| {
+                    // Projection *replaces* the ordinary program. Compare
+                    // resolved layouts, including enablement of GI, fog etc.
+                    let ordinary = if matches!(pass, Pass::Lightmap { .. }) {
+                        0
+                    } else {
+                        assets.resolve(base.clone())?.bindings().len()
+                    };
                     let program =
                         assets.material_program(t, base, pass.material_pass(model.is_some()))?;
-                    max_slots = max_slots.max(program.bindings().len());
+                    extra.note(pass, ordinary, program.bindings().len());
                     // All templates in this pass share the same material/page
                     // caches. Charge each compatible layout once per pass.
                     let shared = programs.iter().any(|((_, transformed, stage), previous)| {
@@ -177,14 +245,7 @@ impl CompiledPrograms {
                 .ok_or_else(|| GraphError::invalid_input("material capacity overflow"))
         };
         let images = product(mats, max_maps)?;
-        // The standard recipe already reserves camera/depth/shadow reads.
-        let extra = product(
-            max_slots,
-            limits
-                .max_draws
-                .checked_add(limits.max_lightmapped_draws)
-                .ok_or_else(|| GraphError::invalid_input("material draw capacity overflow"))?,
-        )?;
+        let extra = extra.additional(config, limits, tier)?;
         let bindings = extra
             .checked_add(product(images, 2)?)
             .ok_or_else(|| GraphError::invalid_input("material binding capacity overflow"))?;
@@ -301,5 +362,60 @@ impl Command {
             },
             other => other,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::techniques::CameraStorage;
+
+    #[test]
+    fn specialised_materials_replace_standard_sets_and_charge_wider_layouts() {
+        let mut config = PbrConfig {
+            shader_assets: Default::default(),
+            extent: [1920, 1080],
+            clear_color: [0., 0., 0., 1.],
+            shadows: None,
+            output: None,
+            samples: SampleCount::X1,
+            depth_prepass: true,
+            camera_storage: CameraStorage::Transient,
+        };
+        let mut limits = SceneLimits {
+            frames_in_flight: std::num::NonZeroUsize::MIN,
+            max_draws: 3000,
+            max_visibility_groups: None,
+            max_materials: 12,
+            max_transforms: 1025,
+            max_character_draws: 0,
+            max_lightmapped_draws: 0,
+            max_indirect_shadow_capsules: 0,
+            max_shadowed_rect_lights: 1,
+            max_shadow_casters: 200,
+            max_local_lights: 1,
+        };
+        let tier = InstanceTier::for_limit(limits.max_transforms).unwrap();
+        let mut slots = ProjectionSlots::default();
+        slots.note(Pass::Color { local: false }, 28, 28);
+        slots.note(Pass::Color { local: true }, 31, 27);
+        assert_eq!(slots.additional(&config, limits, tier).unwrap(), 0);
+        slots.note(Pass::Color { local: true }, 31, 33);
+        slots.note(Pass::Color { local: false }, 28, 29);
+        slots.note(Pass::Shadow, 3, 5);
+        slots.note(Pass::Depth, 4, 5);
+        let colour = 2 * 12 * (1 + 2) * 2;
+        let sunless = 2 * 200 * crate::pbr::rect_shadows::FACES;
+        assert_eq!(
+            slots.additional(&config, limits, tier).unwrap(),
+            colour + sunless + 3000
+        );
+        config.shader_assets.two_pass_occlusion = true;
+        assert_eq!(
+            slots.additional(&config, limits, tier).unwrap(),
+            2 * 12 * (1 + 3) * 2 + sunless + 6000
+        );
+        limits.max_draws = usize::MAX;
+        assert!(slots.additional(&config, limits, tier).is_err());
     }
 }

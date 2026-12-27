@@ -18,28 +18,45 @@ const SURFACE_END: usize = 10;
 const MATERIAL_PAIRS: usize = 4;
 pub(crate) const LIGHT_BINDINGS: usize = 17;
 
-pub(crate) fn surface(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, GraphError> {
-    static SURFACE: RasterProgramDescriptor = RasterProgramDescriptor {
-        parameters: NO_PARAMETERS,
-        vertex_attributes: &[OPAQUE.vertex_attributes[0]],
-        color_outputs: &[Rg32Uint, Rg32Uint, Rgba16Float, Rg32Uint],
-        bindings: &appended::<_, 11>(
-            OPAQUE.bindings.split_at(SURFACE_END).0,
-            full::FORWARD.bindings[OPAQUE.bindings.len()],
-        ),
-        binding_bytes: &appended::<_, 11>(
-            OPAQUE.binding_bytes.split_at(SURFACE_END).0,
-            full::FORWARD.binding_bytes[OPAQUE.binding_bytes.len()],
-        ),
-        sampling_pairs: OPAQUE.sampling_pairs.split_at(MATERIAL_PAIRS).0,
+static SURFACE: RasterProgramDescriptor = RasterProgramDescriptor {
+    parameters: NO_PARAMETERS,
+    vertex_attributes: &[OPAQUE.vertex_attributes[0]],
+    color_outputs: &[Rg32Uint, Rg32Uint, Rgba16Float, Rg32Uint],
+    bindings: &appended::<_, 11>(
+        OPAQUE.bindings.split_at(SURFACE_END).0,
+        full::FORWARD.bindings[OPAQUE.bindings.len()],
+    ),
+    binding_bytes: &appended::<_, 11>(
+        OPAQUE.binding_bytes.split_at(SURFACE_END).0,
+        full::FORWARD.binding_bytes[OPAQUE.binding_bytes.len()],
+    ),
+    sampling_pairs: OPAQUE.sampling_pairs.split_at(MATERIAL_PAIRS).0,
+    shaders: super::raster_assets!(
+        raster: ("meadow_surface.vert", "meadow_surface.frag"),
+        inline_constants: None,
+        nonfiltering: &[],
+    ),
+    depth: loaded(CompareOp::LessEqual),
+    ..full::FORWARD
+};
+pub(crate) fn crowns(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, GraphError> {
+    static CROWNS: RasterProgramDescriptor = RasterProgramDescriptor {
+        parameters: full::FORWARD.parameters,
+        vertex_attributes: full::FORWARD.vertex_attributes,
         shaders: super::raster_assets!(
-            raster: ("meadow_surface.vert", "meadow_surface.frag"),
-            inline_constants: None,
+            raster: ("pbr_transformed.vert", "meadow_surface.frag"),
+            inline_constants: Some(D3D12InlineConstantBinding { register: 7, space: 0 }),
             nonfiltering: &[],
         ),
-        depth: loaded(CompareOp::LessEqual),
-        ..full::FORWARD
+        ..SURFACE
     };
+    // SAFETY: Full-tier instances use the same vertex layout, first
+    // transform and bounded page as forward PBR. The camera, typed
+    // material and output attachments are identical to SURFACE.
+    assets.resolve(unsafe { ManagedRasterProgram::from_trusted_descriptor(&CROWNS) })
+}
+
+pub(crate) fn surface(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, GraphError> {
     // SAFETY: Only position is fetched, at the usual stride. The pinned
     // vertex module clamps instance IDs to a full transform page. The
     // fragment uses the camera and typed material prefix and emits

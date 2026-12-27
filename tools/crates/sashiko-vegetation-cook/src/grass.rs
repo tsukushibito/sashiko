@@ -63,11 +63,21 @@ pub struct Plant {
     pub injury: f32,
     pub bloom: f32,
     pub plume: f32,
+    /// Lateral opening of the silk on a mature cogon spike.
+    #[serde(default, skip_serializing_if = "neutral")]
+    pub loft: f32,
     pub silk: f32,
     pub pigment: f32,
+    /// Yellow-green colour of new growth. Does not recolour dry blades,
+    /// pale basal tissue, stems or seed heads.
+    #[serde(default, skip_serializing_if = "neutral")]
+    pub fresh: f32,
     pub veins: f32,
     pub transmission: f32,
     pub roughness: f32,
+}
+fn neutral(x: &f32) -> bool {
+    *x == 0.
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,8 +152,10 @@ impl GrassDesign {
                 injury: 0.24,
                 bloom: if c && name == "plumes" { 0.33 } else { 0. },
                 plume: 0.134,
+                loft: 0.,
                 silk: 0.8,
                 pigment: 1.,
+                fresh: 0.,
                 veins: 0.62,
                 transmission: 0.61,
                 roughness: 0.57,
@@ -290,8 +302,10 @@ controls! {
  Injury injury "葉先の傷み" [0.;2],[1.;2],2;
  Bloom bloom "出穂率" [0.;2],[1.;2],2;
  Plume plume "穂の長さ  m" [0.06;2],[0.22;2],3;
+ Loft loft "穂の膨らみ" [0.;2],[1.;2],2;
  Silk silk "綿毛の密度" [0.;2],[1.;2],2;
  Pigment pigment "色の濃さ" [0.6;2],[1.4;2],2;
+ Fresh fresh "若草色" [0.;2],[1.;2],2;
  Veins veins "葉脈の強さ" [0.;2],[1.;2],2;
  Transmission transmission "透過" [0.;2],[1.;2],2;
  Roughness roughness "粗さ" [0.22;2],[0.95;2],2;

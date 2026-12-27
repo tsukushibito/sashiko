@@ -28,6 +28,8 @@ use std::{
 mod build;
 pub use build::RendererBuild;
 mod candidate;
+#[cfg(test)]
+mod tests;
 pub(crate) use candidate::AssetTarget;
 pub(super) use candidate::Transfers;
 pub use candidate::{AssetCandidate, AssetPreparation, RetireAssets, UploadBudget};
@@ -61,6 +63,8 @@ pub struct SceneAssets<'a> {
     pub(crate) preloaded_pairs: usize,
     pub(crate) streaming_slots: usize,
     instances: usize,
+    camera_only: usize,
+    shadow_only: usize,
     repeated: bool,
     pub(crate) extra_meshes: Cow<'a, [MeshHandle]>,
     pub(crate) extra_materials: Cow<'a, [MaterialHandle]>,
@@ -104,6 +108,8 @@ impl<'a> SceneAssets<'a> {
             preloaded_pairs: 0,
             streaming_slots: 0,
             instances: 0,
+            camera_only: 0,
+            shadow_only: 0,
             repeated: false,
             extra_meshes: Cow::Borrowed(&[]),
             extra_materials: Cow::Borrowed(&[]),
@@ -116,8 +122,7 @@ impl<'a> SceneAssets<'a> {
     /// and shadow caster for each without reserving more material registrations.
     /// Lightmaps and indirect shadow capsules require their own model entries.
     pub fn reserve_pbr_instances(&mut self, count: usize) {
-        self.instances = count;
-        self.repeated = false;
+        self.reserve_pbr_instances_by_pass(count, count, count);
     }
 
     /// Like [Self::reserve_pbr_instances], for copies of registered rigid
@@ -125,8 +130,19 @@ impl<'a> SceneAssets<'a> {
     /// share one shading dispatch per pair and transform page across copies.
     /// Use the unrestricted reservation for independent ranges or poses.
     pub fn reserve_repeated_pbr_instances(&mut self, count: usize) {
-        self.instances = count;
+        self.reserve_pbr_instances(count);
         self.repeated = true;
+    }
+
+    /// Reserve the overall number of extra direct PBR draws, including
+    /// independent ranges, and the maximum number participating in each
+    /// pass. A draw used by both passes counts in both limits, but only
+    /// once towards the total. Registered materials are separate.
+    pub fn reserve_pbr_instances_by_pass(&mut self, count: usize, camera: usize, casters: usize) {
+        self.instances = count;
+        self.camera_only = count.saturating_sub(casters);
+        self.shadow_only = count.saturating_sub(camera);
+        self.repeated = false;
     }
 
     /// Reserve additional draw and material registrations for streamed replacements.
@@ -146,6 +162,17 @@ impl<'a> SceneAssets<'a> {
                 })
             })
             .ok_or_else(|| "instance count overflow".into())
+    }
+
+    // Only VSM owns a separate pose per caster. Keep the shared transform
+    // table intact if another sun path or rectangle faces also consume it.
+    pub(crate) fn transform_count(&self, base: usize, vsm_only: bool) -> PipelineResult<usize> {
+        let n = self.instance_count(base)?;
+        Ok(if vsm_only { n - self.shadow_only } else { n })
+    }
+
+    pub(crate) fn caster_count(&self, base: usize) -> PipelineResult<usize> {
+        Ok(self.instance_count(base)? - self.camera_only)
     }
 
     pub(crate) fn reserve_poses(&self, preparation: &mut Preparation) -> Result<(), GraphError> {
@@ -301,6 +328,8 @@ impl<'a> SceneAssets<'a> {
             preloaded_pairs: self.preloaded_pairs,
             streaming_slots: self.streaming_slots,
             instances: self.instances,
+            camera_only: self.camera_only,
+            shadow_only: self.shadow_only,
             repeated: self.repeated,
             extra_meshes: Cow::Borrowed(&self.extra_meshes),
             extra_materials: Cow::Borrowed(&self.extra_materials),
@@ -540,7 +569,11 @@ impl RendererSetup {
         };
         let instances =
             |count: usize| -> PipelineResult<usize> { Ok(room(assets.instance_count(count)?)?) };
-        let max_transforms = instances(pbr_objects.min(assets.draws))?;
+        let separate = self.groups.iter().all(|g| g.virtual_sun)
+            && assets.lights.shadowed_rect_count() == 0
+            && self.additional_shadowed_rect_lights == 0;
+        let max_transforms =
+            room(assets.transform_count(pbr_objects.min(assets.draws), separate)?)?;
         let max_visibility_groups = if assets.repeated {
             // Count the original draws (including independent charts and
             // streamed replacements) separately. Copies may also use a
@@ -574,7 +607,7 @@ impl RendererSetup {
             max_draws: instances(assets.draws)?,
             max_materials: room(materials.len())?,
             max_transforms,
-            max_shadow_casters: instances(casters.min(assets.draws))?,
+            max_shadow_casters: room(assets.caster_count(casters.min(assets.draws))?)?,
             max_shadowed_rect_lights: assets
                 .lights
                 .shadowed_rect_count()

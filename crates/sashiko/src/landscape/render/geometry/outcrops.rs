@@ -15,6 +15,19 @@ mod shadow;
 const LEVELS: usize = 4;
 const PIXEL_ERROR: f32 = 4.;
 const HULL_DIAMETER: f32 = 16.;
+/// Large parent outcrops in an authored landscape are skyline landmarks.
+/// The resident field already owns their poses. Keep screen-error LOD on
+/// them across sector boundaries instead of thinning to one hull per cell.
+pub(super) fn landmark(r: &RockInstance) -> bool {
+    r.parent.is_none() && r.kind == RockKind::Wall && r.pose.size.y() >= 6.
+}
+fn stream_rock_capacity(total: usize, landmarks: usize) -> usize {
+    if total == 0 {
+        4096
+    } else {
+        landmarks + (total - landmarks).min(4096)
+    }
+}
 #[cfg(test)]
 mod tests;
 
@@ -76,8 +89,8 @@ impl Site {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Camera {
-    pub(super) eye: Vec3,
+pub(in crate::landscape::render) struct Camera {
+    pub(in crate::landscape::render) eye: Vec3,
     axes: [Vec3; 3],
     slopes: [f32; 2],
     norms: [f32; 2],
@@ -86,7 +99,7 @@ pub(super) struct Camera {
     fixed: Option<usize>,
 }
 impl Camera {
-    pub(super) fn new(
+    pub(in crate::landscape::render) fn new(
         lens: Lens,
         [width, height]: [u32; 2],
         sun: Option<Vec3>,
@@ -122,7 +135,7 @@ impl Camera {
     // the eye. Sweep the caster toward those receivers along the sunlight.
     // First intersect the range sphere, then clip that interval against
     // each frustum half-space expanded by the caster and filter footprint.
-    pub(super) fn casts(&self, p: Vec3, radius: f32) -> bool {
+    pub(in crate::landscape::render) fn casts(&self, p: Vec3, radius: f32) -> bool {
         let Some(sun) = self.sun else {
             return false;
         };
@@ -245,6 +258,9 @@ impl Library {
         let [lo, hi] = bed.grid().bounds();
         if let Some(f) = &self.field {
             for r in rocks {
+                if !f.instances.is_empty() && landmark(r) {
+                    continue;
+                }
                 let family = r.prototype as usize;
                 let p = &f.library.prototypes[family];
                 let site = Site::new(r, p, self.extents[family], f.mineral_surface, self.quality)?;
@@ -418,7 +434,15 @@ impl Outcrops {
             }
             return Ok(Self::default());
         };
-        let n = if stream { 4096 } else { field.instances.len() };
+        let n = if stream {
+            // A resident document already lists every rock, each owned
+            // by one sector or by the landmark set. A standalone atlas
+            // supplies only the prototype library at registration.
+            let parents = field.instances.iter().filter(|r| landmark(r)).count();
+            stream_rock_capacity(field.instances.len(), parents)
+        } else {
+            field.instances.len()
+        };
         let limit = n.checked_mul(2).ok_or("rock instance capacity")?;
         let mut set = Self {
             library: Arc::downgrade(&field.library),
@@ -456,7 +480,7 @@ impl Outcrops {
             let mut rocks = field
                 .instances
                 .iter()
-                .filter(|r| r.prototype as usize == id)
+                .filter(|r| r.prototype as usize == id && (!stream || landmark(r)))
                 .peekable();
             if !stream && rocks.peek().is_none() {
                 continue;
@@ -553,18 +577,19 @@ impl Outcrops {
     }
     /// The grass caster copies and all rock instances share one reservation.
     pub fn register(&self, scene: &mut SceneAssets<'_>, grass: &meadow::Grass) {
-        self.register_with(scene, grass, 0);
+        self.register_with(scene, grass, 0, [0; 2]);
     }
     pub(in crate::landscape::render) fn register_with(
         &self,
         scene: &mut SceneAssets<'_>,
         grass: &meadow::Grass,
         trees: usize,
+        crowns: [usize; 2],
     ) {
         for level in self.families.iter().flat_map(|group| group.levels.iter()) {
             scene.preload_pair(level.template.mesh, level.template.material);
         }
-        grass.register(scene, self.limit + trees);
+        grass.register(scene, self.limit + trees, crowns);
     }
     pub(super) fn draw_capacity(&self) -> usize {
         self.visible
@@ -628,6 +653,11 @@ impl Outcrops {
             counts: &mut self.counts,
             output: &mut self.output,
         };
+        for (id, family) in self.families.iter_mut().enumerate() {
+            for site in &mut family.sites {
+                select.site(id, &family.levels, site, 255, 0.);
+            }
+        }
         region.render(camera, &mut self.visible, |sites, weights, fade| {
             for p in &mut sites.0 {
                 if select.output.draws.len() + 2 > self.limit {
@@ -635,10 +665,7 @@ impl Outcrops {
                     continue;
                 }
                 let k = p.family;
-                let [x, z] = p.local;
-                let [a, b, c, d] = weights.map(|w| f32::from(w) / 31.);
-                let lod = (a + (b - a) * x) * (1. - z) + (c + (d - c) * x) * z;
-                let lift = p.lift * (1. - lod.clamp(0., 1.));
+                let lift = p.lift * (1. - super::region::blend(weights, p.local));
                 select.site(k, &self.families[k].levels, &mut p.site, fade, lift);
             }
         })?;

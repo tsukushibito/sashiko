@@ -112,6 +112,9 @@ pub struct TerrainSettings {
     pub extent: [u32; 2],
     pub light: Light,
     pub virtual_shadows: bool,
+    /// Select VSM detail independently of the colour LOD. None uses
+    /// the display footprint in mixed stands and the full grid elsewhere.
+    pub virtual_lod_bias: Option<i8>,
     pub screen_reflections: bool,
     pub moonlit: bool,
     pub automatic_exposure: bool,
@@ -130,6 +133,7 @@ impl Default for TerrainSettings {
             extent: [1280, 720],
             light: Light::Ibl,
             virtual_shadows: true,
+            virtual_lod_bias: None,
             screen_reflections: true,
             moonlit: true,
             automatic_exposure: true,
@@ -146,6 +150,7 @@ pub struct TerrainRenderer {
     collision: Option<super::CollisionStream>,
     pub grass: meadow::Grass,
     pub grove: geometry::Grove,
+    pub woodland: geometry::Woodland,
     pub rocks: geometry::Outcrops,
     rock_shadows: bool,
     pub models: Option<Models>,
@@ -188,6 +193,17 @@ pub struct TerrainScene<'a> {
     pub models: Option<Models>,
 }
 impl TerrainRenderer {
+    /// A discontinuous inspection jump has no outgoing foliage or
+    /// lighting history. Keep the resident terrain and water state.
+    pub fn cut_camera(&mut self, renderer: &mut WindowRenderer, lens: Lens) -> Result<()> {
+        self.grove.cut();
+        self.woodland.cut();
+        if let Some(p) = &mut self.probes {
+            p.cut();
+        }
+        renderer.cut_camera(lens.view(self.extent)?)?;
+        Ok(())
+    }
     pub fn open(
         window: std::sync::Arc<winit::window::Window>,
         assets: &Path,
@@ -210,6 +226,7 @@ impl TerrainRenderer {
             extent,
             light,
             virtual_shadows,
+            virtual_lod_bias,
             screen_reflections,
             moonlit,
             automatic_exposure,
@@ -220,8 +237,17 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
-        if ground.atlas.is_some() && ground_source_cache.is_none() {
+        let streamed_fields = ground.atlas.as_ref().is_some_and(|a| !a.resident_fields());
+        if streamed_fields && ground_source_cache.is_none() {
             return Err("terrain atlas requires streamed ground sources".into());
+        }
+        if ground.atlas.as_ref().is_some_and(|a| a.resident_fields())
+            && (ground_source_cache.is_some()
+                || ground_texels_per_metre != Some(960)
+                || ground_hybrid
+                || interactive)
+        {
+            return Err("resident landscape sectors require fixed VT 960".into());
         }
         if ground_source_cache.is_some()
             && (ground_texels_per_metre != Some(960)
@@ -244,6 +270,15 @@ impl TerrainRenderer {
         };
         let stone_normals = source.stone_normals()?;
         let uptake = source.uptake()?;
+        let grove_source = models.as_mut().and_then(|m| m.grove.take());
+        let woodland_source = models.as_mut().and_then(|m| m.woodland.take());
+        if (grove_source.is_some() || woodland_source.is_some()) && (interactive || streamed_fields)
+        {
+            return Err("an instanced grove requires resident terrain fields".into());
+        }
+        if let Some(woodland) = &woodland_source {
+            woodland.forest_floor(&mut ground);
+        }
         let mut geo = Geometry::build(
             &ground,
             models.as_ref(),
@@ -251,14 +286,14 @@ impl TerrainRenderer {
             light != Light::Ibl,
             &stone_normals,
         )?;
-        let grove_source = models.as_mut().and_then(|m| m.grove.take());
-        if grove_source.is_some() && (interactive || ground.atlas.is_some()) {
-            return Err("an instanced grove requires a fixed terrain window".into());
-        }
         if let (Some(src), Some(rays)) = (&grove_source, &mut geo.rays) {
             src.rays(rays);
         }
-        let tree_slots = usize::from(grove_source.is_some()) * geometry::Grove::MESHES;
+        if let (Some(src), Some(rays)) = (&woodland_source, &mut geo.rays) {
+            src.rays(rays);
+        }
+        let tree_slots = usize::from(grove_source.is_some()) * geometry::Grove::MESHES
+            + woodland_source.as_ref().map_or(0, |s| s.meshes());
         let grass_slots = if interactive || ground.scene.meadow.is_some() {
             meadow::MESHES
         } else {
@@ -346,8 +381,15 @@ impl TerrainRenderer {
                         handles[geometry::SOIL],
                         outcrop.unwrap_or(handles[geometry::ROCK]),
                     ],
-                    quality,
-                    light != Light::Ibl,
+                    geometry::RegionOptions {
+                        quality,
+                        gi: light != Light::Ibl,
+                        forest: woodland_source
+                            .as_ref()
+                            .map(|s| s.districts(a.source().index().layout()))
+                            .transpose()?
+                            .unwrap_or_default(),
+                    },
                 )
             })
             .transpose()?;
@@ -395,7 +437,7 @@ impl TerrainRenderer {
         let settings = PostProcessSettings {
             quality: sashiko_renderer_pbr::passes::post::PostProcessQuality::High,
             auto_exposure: automatic_exposure,
-            compensation_ev: -0.33,
+            compensation_ev: ground.scene.daylight.map_or(-0.33, |d| d.compensation_ev),
             sharpen: 0.12,
             adaptation: [-15.75, MAX_EXPOSURE_EV, 3., 1.5],
             gtao: 0.5,
@@ -432,7 +474,9 @@ impl TerrainRenderer {
                 fmt,
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
-                objects.len().max(1) + grove_source.as_ref().map_or(0, |s| s.motion_slots()),
+                objects.len().max(1)
+                    + grove_source.as_ref().map_or(0, |s| s.motion_slots())
+                    + woodland_source.as_ref().map_or(0, |s| s.motion_slots()),
                 &[],
             )?
         };
@@ -476,6 +520,21 @@ impl TerrainRenderer {
         config.fxaa = false;
         config.shadows = virtual_shadows.then_some(ShadowSettings {
             distance: SHADOW_DISTANCE,
+            virtual_lod_bias: virtual_lod_bias.unwrap_or_else(|| {
+                // A level ends at 1.28 * 2^n metres and covers 3200 /
+                // 2^n texels per metre. At 1080p that resolves 2..4
+                // shadow texels per pixel. Target about one per pixel
+                // for wind-driven meadow casters in a forest.
+                if woodland_source.is_some() && ground.scene.meadow.is_some() {
+                    match extent[1] {
+                        ..=1200 => 2,
+                        1201..=2400 => 1,
+                        _ => 0,
+                    }
+                } else {
+                    0
+                }
+            }),
             ..Default::default()
         });
         if virtual_shadows {
@@ -514,6 +573,17 @@ impl TerrainRenderer {
         } else {
             None
         };
+        let woodland_source = if let Some(source) = woodland_source {
+            let handles = source.reserve(
+                &mut materials,
+                graphs
+                    .get("bark_contact")
+                    .ok_or("missing forest bark material")?,
+            )?;
+            Some((source, handles))
+        } else {
+            None
+        };
         let mut scene_assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
             .with_pbr_shaders(pbr)
             .with_output_programs(programs)
@@ -532,6 +602,9 @@ impl TerrainRenderer {
             )?)
             .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
         rocks.register(&mut scene_assets, &meadow::Grass::default());
+        if let Some((_, handles)) = &woodland_source {
+            handles.preload(&mut scene_assets);
+        }
         if let Some((_, contact)) = &grove_source {
             for &h in contact.iter().flatten() {
                 scene_assets.preload_material(h);
@@ -633,9 +706,17 @@ impl TerrainRenderer {
         } else {
             geometry::Grove::default()
         };
+        let woodland = geometry::Woodland::prepare(
+            woodland_source,
+            &mut renderer,
+            &mut meshes,
+            &mut materials,
+            grove.draw_capacity(&rocks),
+        )?;
         let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
         let trees = grove.register(&mut ready);
-        rocks.register_with(&mut ready, &grass, trees);
+        let crowns = woodland.register(&mut ready);
+        rocks.register_with(&mut ready, &grass, trees, crowns);
         if let Some(r) = &region {
             r.register(&mut ready);
         }
@@ -653,6 +734,7 @@ impl TerrainRenderer {
             collision,
             grass,
             grove,
+            woodland,
             rocks,
             rock_shadows: virtual_shadows,
             models,
@@ -701,7 +783,9 @@ impl TerrainRenderer {
         }
         let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
         let trees = self.grove.register(&mut assets);
-        self.rocks.register_with(&mut assets, &self.grass, trees);
+        let crowns = self.woodland.register(&mut assets);
+        self.rocks
+            .register_with(&mut assets, &self.grass, trees, crowns);
         if let Some(r) = &self.region {
             r.register(&mut assets);
         }
@@ -842,7 +926,9 @@ impl TerrainRenderer {
             (self.lens, moving),
             (&mut self.materials, self.handles, self.outcrop),
         )?;
-        if self.models.as_ref().is_some_and(Models::is_project) {
+        // Regional draws carry their own vegetation transforms. No legacy
+        // combined cover meshes are allocated for this path.
+        if self.region.is_none() && self.models.as_ref().is_some_and(Models::is_project) {
             let pivots = self.cover.pivots();
             let phase = (self.snapshot.time.wind as f64 / crate::environment::SECOND as f64) as f32;
             let w = self.snapshot.background.wind;
@@ -871,10 +957,15 @@ impl TerrainRenderer {
         let eye = frame.scene_view().camera.eye();
         let mut post = self.post.camera(eye);
         let night = ((-self.sky.sun.direction.y() - 0.105) / 0.204).clamp(0., 1.);
-        if !post.settings().auto_exposure || night > 0. {
+        if !post.settings().auto_exposure || night > 0. || self.ground.scene.daylight.is_some() {
             let mut settings = post.settings();
             if !settings.auto_exposure {
                 settings.exposure_ev = survey_ev(&self.sky);
+            } else if self.ground.scene.daylight.is_some() {
+                // A patch of deep shade should not bleach the sunlit
+                // forest behind it. Meter relative to the incident sky.
+                settings.adaptation[1] = (survey_ev(&self.sky) + 1.02)
+                    .clamp(settings.adaptation[0] + 0.1, MAX_EXPOSURE_EV);
             }
             // Dither the dark ramp to reduce quantisation of the SDR output.
             settings.grain = NIGHT_GRAIN * night;
@@ -896,14 +987,14 @@ impl TerrainRenderer {
         };
         frame.set_atmosphere(temporal::Atmosphere::new(
             extinction,
-            28.,
+            self.ground.scene.daylight.map_or(28., |d| d.haze_height_m),
             [0.91, 0.955, 1.],
         )?);
         frame.set_clouds(
             temporal::CloudLayer::new(
                 [w.cloud_base_m, w.cloud_base_m + w.cloud_depth_m],
                 w.cloud_cover,
-                0.048,
+                super::Climate(self.ground.scene.daylight).cloud_extinction(w.rain_mm_h),
             )?
             .with_front(self.snapshot.front),
             self.snapshot.cloud_offset_m.to_array(),
@@ -914,6 +1005,27 @@ impl TerrainRenderer {
             .then(|| Vec3::from(self.sun.direction()).normalize_or_zero());
         let mut crowns = Default::default();
         if !self.terrain_only {
+            #[cfg(all(
+                feature = "frame-profiling",
+                any(feature = "vulkan", feature = "d3d12")
+            ))]
+            let trees = crate::profiling::zone("terrain_woodland");
+            self.woodland.plan(
+                self.lens,
+                self.extent,
+                sun,
+                &self.snapshot,
+                self.weather.foliage_wetness(),
+                self.region.as_ref(),
+            )?;
+            #[cfg(all(
+                feature = "frame-profiling",
+                any(feature = "vulkan", feature = "d3d12")
+            ))]
+            let _pine = {
+                drop(trees);
+                crate::profiling::zone("terrain_pine")
+            };
             self.grove.plan(
                 self.lens,
                 self.extent,
@@ -934,7 +1046,7 @@ impl TerrainRenderer {
             let _zone = crate::profiling::zone("terrain_grass");
             let (objects, draw) = self.grass.draw(
                 (&self.maps.surface.field, &self.ground),
-                self.lens,
+                (self.lens, sun),
                 &self.snapshot,
                 &self.objects,
                 crowns,
@@ -946,6 +1058,11 @@ impl TerrainRenderer {
             &self.objects[..]
         };
 
+        #[cfg(all(
+            feature = "frame-profiling",
+            any(feature = "vulkan", feature = "d3d12")
+        ))]
+        let assemble = crate::profiling::zone("terrain_assemble");
         let objects = if let Some(region) = &mut self.region {
             self.rocks
                 .draw_region(self.lens, self.extent, sun, objects, region)?
@@ -955,8 +1072,13 @@ impl TerrainRenderer {
         let objects = if self.terrain_only {
             objects
         } else {
-            self.grove.draw(objects)
+            self.woodland.draw(self.grove.draw(objects))
         };
+        #[cfg(all(
+            feature = "frame-profiling",
+            any(feature = "vulkan", feature = "d3d12")
+        ))]
+        drop(assemble);
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);

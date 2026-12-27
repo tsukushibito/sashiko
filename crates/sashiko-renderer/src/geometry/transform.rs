@@ -159,16 +159,29 @@ impl Transform {
     /// use [Self::with_virtual_shadow_coverage] for an independent VSM fade.
     #[must_use]
     pub fn with_lod_coverage(mut self, fine: u8, coarse: bool) -> Self {
-        self.normal[1][3] = if (!coarse && fine == 255) || (coarse && fine == 0) {
-            0.
-        } else if !coarse && fine == 0 {
+        let higher = self.normal[1][3] as u32 & !1023;
+        let low = match (coarse, fine) {
+            (false, 255) | (true, 0) => 0,
             // Nonzero transition with a zero threshold rejects every fragment.
-            512.
-        } else if coarse {
-            256. + fine as f32
-        } else {
-            fine as f32
+            (false, 0) => 512,
+            (true, n) => 256 | u32::from(n),
+            (false, n) => u32::from(n),
         };
+        self.normal[1][3] = (higher | low) as f32;
+        self
+    }
+
+    /// Fraction of the sky dome and direct beam intercepted by adjacent
+    /// foliage (0..255, rounded to seven bits each). Use only on spray and
+    /// crown-view camera draws. Custom graph materials and character stages
+    /// reserve the entire word for LOD. The low ten bits retain their
+    /// control, including its empty-layer code. The complete 24-bit word
+    /// remains exactly representable in the existing instance row.
+    #[must_use]
+    pub fn with_foliage_occlusion(mut self, sky: u8, beam: u8) -> Self {
+        let quantize = |v: u8| (u32::from(v) * 127 + 127) / 255;
+        let low = self.normal[1][3] as u32 & 1023;
+        self.normal[1][3] = (low | (quantize(sky) << 10) | (quantize(beam) << 17)) as f32;
         self
     }
 
@@ -299,7 +312,7 @@ impl Transform {
     }
     #[cfg(feature = "quality-capture")]
     pub fn capture_coverage(&self) -> u8 {
-        let raw = self.normal[1][3] as u32;
+        let raw = self.normal[1][3] as u32 & 1023;
         if raw == 0 {
             255
         } else if raw & 256 != 0 {
@@ -397,6 +410,40 @@ mod tests {
                 0.0,
             ]
         );
+    }
+
+    #[test]
+    fn foliage_does_not_change_coverage_or_shadow_controls() {
+        let base = Transform::IDENTITY.with_virtual_shadow_coverage(183, false);
+        for (sky, beam) in [(0, 0), (12, 234), (255, 255), (107, 0)] {
+            let tree = base.with_foliage_occlusion(sky, beam);
+            assert_eq!(tree.shadow_controls(), base.shadow_controls());
+            assert_eq!(
+                tree.virtual_shadow_controls(),
+                base.virtual_shadow_controls()
+            );
+            assert_eq!(tree.with_foliage_occlusion(0, 0), base);
+            for (n, coarse) in [
+                (255, false),
+                (0, false),
+                (0, true),
+                (1, true),
+                (247, false),
+                (255, true),
+            ] {
+                let level = tree.with_lod_coverage(n, coarse);
+                let plain = base.with_lod_coverage(n, coarse);
+                assert_eq!(level, plain.with_foliage_occlusion(sky, beam));
+                assert_eq!(plain, level.with_foliage_occlusion(0, 0));
+                let w = level.normal[1][3] as u32;
+                for (channel, shift) in [(sky, 10), (beam, 17)] {
+                    let decoded = ((w >> shift) & 127u32) as f32 / 127.;
+                    assert!((decoded - f32::from(channel) / 255.).abs() <= 0.5 / 127.);
+                }
+                #[cfg(feature = "quality-capture")]
+                assert_eq!(level.capture_coverage(), plain.capture_coverage());
+            }
+        }
     }
 
     #[test]

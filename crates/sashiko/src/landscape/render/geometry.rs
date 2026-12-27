@@ -6,12 +6,15 @@ use sashiko_renderer_pbr::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
 mod grove;
+mod woodland;
 pub use grove::{Grove, GroveCounts};
+pub use woodland::{Woodland, WoodlandCounts};
 mod outcrops;
+pub(super) use outcrops::Camera;
 mod region;
 pub use outcrops::{Outcrops, RockDraws};
 pub use region::AtlasStats;
-pub(super) use region::Region;
+pub(super) use region::{Region, RegionOptions};
 pub(super) mod mineral;
 pub use cover::{Cover, Models};
 

@@ -1,3 +1,5 @@
+mod receivers;
+
 use super::{CasterBatch, PageRequests, VirtualSun};
 use crate::core::{
     capacity::Preparation,
@@ -14,6 +16,7 @@ struct Surface {
     mesh: Mesh,
     meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
     pose: Transform,
+    material_slot: usize,
     material: GraphMaterial,
     visible: bool,
     casts: bool,
@@ -32,6 +35,7 @@ pub(crate) struct SceneShadows {
     capacity: usize,
     surfaces: Vec<Surface>,
     receivers: Vec<super::ReceiverDraw>,
+    instances: receivers::Instances,
     casters: CasterBatch,
 }
 impl SceneShadows {
@@ -39,9 +43,14 @@ impl SceneShadows {
         prep: &mut Preparation,
         extent: [u32; 2],
         alternatives: &[[u32; 2]],
-        capacity: usize,
+        limits: crate::pbr::SceneLimits,
+        batch_instances: bool,
         programs: super::VirtualShadowPrograms,
     ) -> Result<Self, GraphError> {
+        // Keep every surface slot, including camera-only trees. Only
+        // direct casters can enter the atlas or require culling lists.
+        let capacity = limits.max_draws;
+        let casting = limits.max_shadow_casters.min(capacity);
         let sizes = std::iter::once(extent).chain(alternatives.iter().copied());
         let reservations = sizes
             .map(|size| {
@@ -51,9 +60,14 @@ impl SceneShadows {
             })
             .collect::<Result<Vec<_>, GraphError>>()?;
         prep.add_alternatives(&reservations.iter().collect::<Vec<_>>())?;
+        let instances = receivers::Instances::prepare(
+            prep,
+            &programs,
+            if batch_instances { capacity } else { 0 },
+        )?;
         programs.reserve_requests(prep)?;
         programs.reserve_table(prep)?;
-        programs.reserve_atlas(prep, capacity)?;
+        programs.reserve_atlas(prep, casting)?;
         programs.reserve_lighting(prep)?;
         programs.reserve_invalidation(prep)?;
         use crate::core::capacity::{GraphRequirements, ResourceClass, WorkingSet};
@@ -78,10 +92,11 @@ impl SceneShadows {
         Ok(Self {
             extent,
             capacity,
-            casters: CasterBatch::for_scene(capacity, &programs)?,
+            casters: CasterBatch::for_scene(casting, &programs)?,
             programs,
             surfaces: Vec::with_capacity(capacity),
             receivers: Vec::with_capacity(capacity),
+            instances,
         })
     }
     pub(crate) fn select_extent(&mut self, extent: [u32; 2]) {
@@ -97,7 +112,7 @@ impl SceneShadows {
         &mut self,
         mesh: Mesh,
         pose: Transform,
-        material: GraphMaterial,
+        (material_slot, material): (usize, GraphMaterial),
         visible: bool,
         casts: bool,
         meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
@@ -113,6 +128,7 @@ impl SceneShadows {
             mesh,
             meshlets,
             pose,
+            material_slot,
             material,
             visible,
             casts,
@@ -133,15 +149,13 @@ impl SceneShadows {
         extend_requests: impl FnOnce(&mut Graph, ImageView, PageRequests) -> Result<(), GraphError>,
     ) -> Result<VirtualSun, GraphError> {
         let camera = camera_matrix(graph, view)?;
-        for s in &self.surfaces {
-            if s.visible
-                && let Some(draw) = self
-                    .programs
-                    .bind_receiver(graph, camera, s.mesh, s.pose, s.material)?
-            {
-                self.receivers.push(draw);
-            }
-        }
+        self.instances.append(
+            graph,
+            &self.programs,
+            camera,
+            &self.surfaces,
+            &mut self.receivers,
+        )?;
         let depth = self
             .programs
             .draw_camera_depth(graph, self.extent, &self.receivers)?;

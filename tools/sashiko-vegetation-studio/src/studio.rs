@@ -8,7 +8,7 @@ use sashiko_authoring::EditHistory;
 use sashiko_vegetation_cook::{
     cook::{Canopy, CookedTree, TreeSource, cook_tree},
     herb::{self, HerbAsset, HerbSkeleton},
-    tree::{Design, TreeAsset, TreeBuilder, TreeSkeleton, pine},
+    tree::{Segment, TreeAsset, TreeBuilder, TreeSkeleton, pine, woodland},
 };
 use std::{
     fs,
@@ -21,12 +21,15 @@ use std::{
     thread,
 };
 
+mod imported;
+use imported::Imported;
+
 pub enum Preview {
     Pine(Box<PinePreview>),
     Grass(Box<crate::grass::Reference>),
     Tree(Box<TreePreview>),
     Herb(Box<HerbPreview>),
-    Imported(Box<CookedTree>),
+    Imported(Box<Imported>),
 }
 
 pub struct PinePreview {
@@ -35,11 +38,49 @@ pub struct PinePreview {
     pub maps: Arc<crate::texture::pine::Bank>,
 }
 pub struct TreePreview {
-    pub design: Design,
-    pub tree: TreeSkeleton,
+    pub design: Document,
+    pub tree: Skeleton,
     pub asset: TreeAsset,
     pub canopy: Canopy,
+    pub lobes: Option<[sashiko_vegetation_cook::Mesh; 2]>,
     pub maps: Arc<Maps>,
+}
+pub enum Skeleton {
+    Simulated(TreeSkeleton),
+    Woodland(Vec<Segment>, woodland::Specimen),
+}
+impl Skeleton {
+    pub fn specimen(&self) -> Option<&woodland::Specimen> {
+        match self {
+            Self::Simulated(_) => None,
+            Self::Woodland(_, s) => Some(s),
+        }
+    }
+    pub fn segments(&self) -> &[Segment] {
+        match self {
+            Self::Simulated(t) => t.segments(),
+            Self::Woodland(s, _) => s,
+        }
+    }
+    pub fn axes(&self) -> impl Iterator<Item = (sashiko_vegetation_cook::Vec3, &Segment)> {
+        let segments = self.segments();
+        segments.iter().map(|s| {
+            (
+                s.parent
+                    .map_or(sashiko_vegetation_cook::Vec3::ZERO, |i| segments[i].tip),
+                s,
+            )
+        })
+    }
+}
+impl TreePreview {
+    pub fn shoot_span(&self) -> f32 {
+        match &self.design {
+            Document::Tree(d) => d.species.leaf_span_m,
+            Document::Woodland(d) => d.shoot_span(),
+            _ => unreachable!(),
+        }
+    }
 }
 pub struct HerbPreview {
     pub plant: HerbSkeleton,
@@ -51,7 +92,7 @@ impl Preview {
         match (self, doc) {
             (Self::Pine(p), Document::Pine(d)) => &p.design == d,
             (Self::Grass(g), Document::Grass(d)) => &g.design == d.as_ref(),
-            (Self::Tree(t), Document::Tree(d)) => &t.design == d.as_ref(),
+            (Self::Tree(t), _) => &t.design == doc,
             (Self::Herb(h), Document::Herb(d)) => h.plant.design() == d,
             _ => false,
         }
@@ -62,14 +103,24 @@ impl Preview {
             Self::Grass(g) => g.mesh.height,
             Self::Tree(t) => t.asset.height,
             Self::Herb(h) => h.asset.height,
-            Self::Imported(t) => t.canopy.height(),
+            Self::Imported(t) => t.model.canopy.height(),
         }
     }
     pub fn canopy(&self) -> Option<&Canopy> {
         match self {
             Self::Tree(p) => Some(&p.canopy),
-            Self::Imported(p) => Some(&p.canopy),
+            Self::Imported(p) => Some(&p.model.canopy),
             Self::Herb(_) | Self::Grass(_) | Self::Pine(_) => None,
+        }
+    }
+
+    /// Only an editable specimen owns the original. Imported woodland
+    /// snapshots have the same game levels but no editing controls.
+    pub fn lobes(&self) -> Option<&[sashiko_vegetation_cook::Mesh; 2]> {
+        match self {
+            Self::Tree(t) => t.lobes.as_ref(),
+            Self::Imported(t) => t.woodland.as_ref().map(|w| &w.lobes),
+            _ => None,
         }
     }
 
@@ -84,6 +135,7 @@ impl Preview {
 
 #[derive(Default)]
 struct PreviewCache {
+    woodland: Option<(woodland::Species, Arc<Maps>)>,
     pine: Option<Arc<crate::texture::pine::Bank>>,
     grass: crate::grass::Cache,
     builder: TreeBuilder,
@@ -97,26 +149,42 @@ impl PreviewCache {
         materials: &Path,
         cancelled: impl Fn() -> bool,
     ) -> Result<Preview> {
-        let design = match design {
+        let (tree, asset, maps) = match &design {
+            Document::Woodland(d) => {
+                let model = woodland::grow(d, &cancelled)?;
+                let maps = match &self.woodland {
+                    Some((key, maps)) if *key == d.species => maps.clone(),
+                    _ => {
+                        let maps = Arc::new(Maps::woodland(d.species));
+                        self.woodland = Some((d.species, maps.clone()));
+                        maps
+                    }
+                };
+                (
+                    Skeleton::Woodland(model.skeleton, model.specimen),
+                    model.asset,
+                    maps,
+                )
+            }
             Document::Pine(design) => {
-                let model = pine::generate(&design, cancelled)?;
+                let model = pine::generate(design, cancelled)?;
                 if self.pine.is_none() {
                     self.pine = Some(Arc::new(crate::texture::pine::Bank::load(materials, true)?));
                 }
                 let maps = self.pine.as_ref().unwrap().clone();
                 return Ok(Preview::Pine(Box::new(PinePreview {
-                    design,
+                    design: design.clone(),
                     model,
                     maps,
                 })));
             }
             Document::Grass(g) => {
                 return Ok(Preview::Grass(Box::new(
-                    self.grass.build(&g, materials, cancelled)?,
+                    self.grass.build(g, materials, cancelled)?,
                 )));
             }
             Document::Herb(d) => {
-                let plant = herb::grow(&d)?;
+                let plant = herb::grow(d)?;
                 let asset = herb::build_asset(&plant)?;
                 if cancelled() {
                     return Err(sashiko_vegetation_cook::Error::Cancelled.into());
@@ -124,24 +192,38 @@ impl PreviewCache {
                 let maps = HerbMaps::bake(&[&asset]);
                 return Ok(Preview::Herb(Box::new(HerbPreview { plant, asset, maps })));
             }
-            Document::Tree(d) => *d,
+            Document::Tree(design) => {
+                let (tree, asset) = self.builder.build(design, &cancelled)?;
+                if cancelled() {
+                    return Err(sashiko_vegetation_cook::Error::Cancelled.into());
+                }
+                let key = &design.species.material;
+                let maps = match &self.maps {
+                    Some((name, maps)) if name == key => maps.clone(),
+                    _ => {
+                        let maps = Arc::new(Maps::load(materials, key)?);
+                        self.maps = Some((key.clone(), maps.clone()));
+                        maps
+                    }
+                };
+                (Skeleton::Simulated(tree), asset, maps)
+            }
         };
-        let (tree, asset) = self.builder.build(&design, &cancelled)?;
         if cancelled() {
             return Err(sashiko_vegetation_cook::Error::Cancelled.into());
         }
-        let key = &design.species.material;
-        let maps = match &self.maps {
-            Some((name, maps)) if name == key => maps.clone(),
-            _ => {
-                let maps = Arc::new(Maps::load(materials, key)?);
-                self.maps = Some((key.clone(), maps.clone()));
-                maps
-            }
-        };
         let canopy = cook_tree(TreeSource::Generated(&asset, maps.surfaces()))?.canopy;
+        let lobes = if maps.woodland {
+            let l = &asset.lods[2];
+            Some(sashiko_vegetation_cook::cooked::woodland::volume::build(
+                &canopy, &l.wood, &l.foliage,
+            )?)
+        } else {
+            None
+        };
         Ok(Preview::Tree(Box::new(TreePreview {
             canopy,
+            lobes,
             design,
             tree,
             asset,
@@ -241,11 +323,7 @@ impl Studio {
     /// A is a read-only snapshot. Loading or dropping another .tree never
     /// changes the editable B document or the undo stack.
     pub fn reference_tree(&mut self, path: &Path) -> Result<()> {
-        if fs::metadata(path)?.len() > 512 << 20 {
-            return Err("tree file exceeds 512 MiB".into());
-        }
-        let model = CookedTree::decode(&fs::read(path)?)?;
-        self.reference = Arc::new(Preview::Imported(Box::new(model)));
+        self.reference = Arc::new(Preview::Imported(Box::new(Imported::read(path)?)));
         Ok(())
     }
 
@@ -333,7 +411,9 @@ impl Studio {
             Preview::Pine(p) => crate::export::pine(&out, &p.design, &p.model, &p.maps),
             Preview::Grass(g) => g.export(&out),
             Preview::Imported(_) => Err("imported reference is read only".into()),
-            Preview::Tree(t) => crate::export::gltf(&out, &t.design, &t.asset, &t.maps),
+            Preview::Tree(t) => {
+                crate::export::gltf(&out, &t.design, &t.asset, &t.maps, t.tree.specimen())
+            }
             Preview::Herb(h) => crate::export::herb_gltf(&out, h.plant.design(), &h.asset, &h.maps),
         }
     }
@@ -349,6 +429,7 @@ impl Studio {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use sashiko_vegetation_cook::tree::Design;
 
     // UI state tests run on hosts without the Git LFS originals or a GPU.
     pub(crate) fn grass_fixture(d: sashiko_vegetation_cook::grass::GrassDesign) -> Result<Studio> {
@@ -362,6 +443,7 @@ pub(crate) mod tests {
     pub(crate) fn fixture() -> Result<Studio> {
         let image = || crate::texture::Image::build(4, |_, _| [255; 4]);
         let maps = Arc::new(Maps {
+            woodland: false,
             bark: image(),
             twigs: image(),
             detail: crate::texture::Image::build(2, |_, _| [128, 128, 255, 0]),
@@ -402,7 +484,10 @@ pub(crate) mod tests {
         assert!(s.change(Document::Tree(d.clone()), false)?);
         settle(&mut s)?;
         let next = s.current()?.tree().unwrap();
-        assert_eq!(next.tree.species(), &d.species);
+        let Skeleton::Simulated(growth) = &next.tree else {
+            unreachable!()
+        };
+        assert_eq!(growth.species(), &d.species);
         assert!(std::ptr::eq(original.tree.segments(), next.tree.segments()));
         assert!(Arc::ptr_eq(
             &original.asset.lods[0].wood,
@@ -429,7 +514,10 @@ pub(crate) mod tests {
         }
         assert!(s.current().is_err());
         settle(&mut s)?;
-        assert_eq!(s.current()?.tree().unwrap().tree.config().age, 15);
+        let Skeleton::Simulated(growth) = &s.current()?.tree().unwrap().tree else {
+            unreachable!()
+        };
+        assert_eq!(growth.config().age, 15);
         s.step(false)?;
         assert_eq!(s.document(), &initial);
         s.step(true)?;

@@ -271,6 +271,9 @@ pub(super) fn horizon(
             let r0 = masses.vertices.len();
             bed.sector([x as u16, z])?;
             for r in &group {
+                if field.is_some_and(|f| !f.instances.is_empty()) && outcrops::landmark(r) {
+                    continue;
+                }
                 hulls[r.prototype as usize].append(r, base, &mut masses, mineral)?;
             }
             offsets.push([

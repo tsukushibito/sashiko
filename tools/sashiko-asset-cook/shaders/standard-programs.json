@@ -1481,6 +1481,14 @@
       "group": "virtual_shadow",
       "inline_cb7": true
     },
+    "virtual_shadow/camera_instances.vert": {
+      "source": "shadow/virtual/camera_depth.vert.hlsl",
+      "defines": [
+        "SASHIKO_RECEIVER_INSTANCES=1"
+      ],
+      "group": "virtual_shadow",
+      "inline_cb7": true
+    },
     "output/tone_neutral.frag": {
       "source": "post/output/tone_neutral.frag.hlsl",
       "defines": [],

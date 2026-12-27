@@ -8,6 +8,7 @@ pub mod herb;
 #[cfg(feature = "renderer")]
 pub mod renderer;
 pub mod tree;
+pub mod woodland;
 
 /// Valley variants are ordered by seed in both catalogs.
 pub const SEEDS: [u64; 4] = [42, 43, 44, 45];

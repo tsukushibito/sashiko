@@ -99,6 +99,12 @@ impl Panel {
                 (Mode::Wire, "ワイヤ"),
                 (Mode::Skeleton, "骨格"),
             ],
+            Preview::Imported(t) if t.woodland.is_some() => &[
+                (Mode::Tree, "全体"),
+                (Mode::Bare, "枝幹"),
+                (Mode::Wire, "ワイヤ"),
+                (Mode::Normals, "法線"),
+            ],
             Preview::Imported(_) => &[
                 (Mode::Tree, "全体"),
                 (Mode::Wire, "ワイヤ"),
@@ -200,9 +206,19 @@ impl Panel {
         } else {
             let (left, width, labels): (_, _, &[&str]) = if tree {
                 (
-                    w - 423.,
+                    if shown.tree().is_some_and(|t| t.maps.woodland) {
+                        w - 474.
+                    } else {
+                        w - 423.
+                    },
                     51.,
-                    &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"],
+                    if shown.tree().is_some_and(|t| t.maps.woodland) {
+                        &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "自動", "原本"]
+                    } else if shown.lobes().is_some() {
+                        &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "自動"]
+                    } else {
+                        &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"]
+                    },
                 )
             } else {
                 (w - 334., 72., &["LOD 0", "LOD 1", "LOD 2"])
@@ -260,6 +276,7 @@ impl Panel {
             };
             self.label(rect(WIDTH + 123., 133., 256., 32.), &text, 14., GREEN, true)?;
         } else if let Preview::Tree(t) = shown
+            && let crate::Document::Tree(design) = &t.design
             && matches!(e.mode, Mode::Tree | Mode::Normals)
         {
             self.fill(rect(WIDTH + 18., 129., 372., 40.), DARK, 9.);
@@ -279,7 +296,7 @@ impl Panel {
                     rect(WIDTH + 96. + 73. * i as f32, 133., 69., 32.),
                     label,
                     Action::Transfer(n),
-                    t.design.species.leaf_normals == n,
+                    design.species.leaf_normals == n,
                 )?;
             }
         }
@@ -320,13 +337,14 @@ impl Panel {
             ),
             Preview::Imported(t) => {
                 let n: usize = t
+                    .model
                     .parts
                     .iter()
                     .map(|part| part.levels[lod.min(2)].indices.len() / 3)
                     .sum();
                 (
                     format!("取り込み木    {:.2} m", shown.height()),
-                    format!("{} パーツ    /    {} 三角形", t.parts.len(), n),
+                    format!("{} パーツ    /    {} 三角形", t.model.parts.len(), n),
                 )
             }
             Preview::Tree(t) => {
@@ -337,11 +355,22 @@ impl Panel {
                     _ => t.tree.segments().len() * 8,
                 };
                 (
-                    format!(
-                        "{}    {} 年    {:.2} m",
-                        t.design.species.name, t.design.growth.age, t.asset.height
-                    ),
-                    format!("{} 節    /    {} 三角形", t.tree.segments().len(), n),
+                    match &t.design {
+                        crate::Document::Tree(d) => format!(
+                            "{}    {} 年    {:.2} m",
+                            d.species.name, d.growth.age, t.asset.height
+                        ),
+                        _ => format!("{}    {:.2} m", t.design.name(), t.asset.height),
+                    },
+                    match t.tree.specimen() {
+                        Some(s) if lod == 6 => format!(
+                            "原本 {} 枚 / {} 三角形",
+                            s.leaves,
+                            s.triangles() + t.asset.lods[0].wood.indices.len() / 3
+                        ),
+                        Some(_) => format!("LOD {lod}    /    {n} 三角形"),
+                        None => format!("{} 節    /    {} 三角形", t.tree.segments().len(), n),
+                    },
                 )
             }
             Preview::Herb(h) => {
@@ -358,6 +387,13 @@ impl Panel {
             }
         };
         let stats = match (lod, shown.canopy()) {
+            (3 | 4, Some(_)) if let Some(shapes) = shown.lobes() => {
+                format!(
+                    "LOD {lod}    /    {} 三角形",
+                    shapes[lod - 3].indices.len() / 3
+                )
+            }
+            (5, Some(_)) if shown.lobes().is_some() => "自動    /    里山    LOD 0–4".into(),
             (3, Some(c)) => format!("LOD 3    /    {} 三角形", c.relief.indices.len() / 3),
             (4, Some(_)) => "Impostor    /    9 方向".into(),
             (5, Some(_)) => "自動    /    投影誤差 2 px".into(),

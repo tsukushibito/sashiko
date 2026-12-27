@@ -30,6 +30,10 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 ```
 
 標準は D3D12、表示は 1280×720 です。太陽の影には仮想シャドウマップ（VSM）を使います。
+`$assets` から [初夏の里山](../../verification/scenes/terrain/README.md#satoyama)を作ると、
+草原と混交林を自由に移動し、数字キーで十か所の定点に、T でスギの枝先に移動できます。
+里山、アカマツの観察、地形編集では `--frame-thread high-qos` を指定すると、
+自動計測と同じ[ゲームスレッド設定](../design/game-engine.md#frame-thread)を対話中も使います。
 `--vulkan`、`--width 1920`、`--mute` を選べます。
 幅は 640〜3840 の 16 の倍数で、縦横比は 16 対 9 です。
 `--workspace` に新しいディレクトリを指定すると[初期地形](../../verification/scenes/terrain/ravine.json)から始まります。

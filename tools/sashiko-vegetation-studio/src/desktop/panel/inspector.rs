@@ -134,15 +134,26 @@ impl Panel {
                 MUTED,
                 false,
             )?;
-            for (i, label) in ["LOD 0", "LOD 1", "LOD 2", "LOD 3", "Impostor"]
+            let last = if t.woodland.is_some() {
+                "LOD 4"
+            } else {
+                "Impostor"
+            };
+            for (i, label) in ["LOD 0", "LOD 1", "LOD 2", "LOD 3", last]
                 .iter()
                 .enumerate()
             {
                 let y = 186. + i as f32 * 39.;
                 let triangles = match i {
-                    3 => t.canopy.relief.indices.len() / 3,
+                    3 | 4 if let Some(w) = &t.woodland => w.lobes[i - 3].indices.len() / 3,
+                    3 => t.model.canopy.relief.indices.len() / 3,
                     4 => 2,
-                    _ => t.parts.iter().map(|p| p.levels[i].indices.len() / 3).sum(),
+                    _ => t
+                        .model
+                        .parts
+                        .iter()
+                        .map(|p| p.levels[i].indices.len() / 3)
+                        .sum(),
                 };
                 self.label(rect(20., y, 110., 30.), label, 15., GREEN, false)?;
                 self.label(
@@ -155,14 +166,22 @@ impl Panel {
             }
             self.label(
                 rect(20., 410., 290., 31.),
-                "水平方向 8 面 ＋ 上面",
+                if t.woodland.is_some() {
+                    "枝ごとの立体樹冠"
+                } else {
+                    "水平方向 8 面 ＋ 上面"
+                },
                 14.,
                 MUTED,
                 false,
             )?;
             self.label(
                 rect(20., 444., 290., 31.),
-                "色・透過率・法線・深度",
+                if t.woodland.is_some() {
+                    "樹皮と葉に共通の材質を適用"
+                } else {
+                    "色・透過率・法線・深度"
+                },
                 14.,
                 MUTED,
                 false,
@@ -176,19 +195,25 @@ impl Panel {
             return Ok(());
         }
         self.button(
-            rect(20., 70., 124., 29.),
+            rect(20., 70., 68., 29.),
             "草地",
             Action::Grass(super::super::meadow::Command::Preset(0)),
             false,
         )?;
         self.button(
-            rect(158., 70., 72., 29.),
+            rect(93., 70., 67., 29.),
             "樹木",
             Species(Preset::Sugi),
             matches!(d, Document::Tree(_) | Document::Pine(_)),
         )?;
         self.button(
-            rect(234., 70., 72., 29.),
+            rect(165., 70., 67., 29.),
+            "里山",
+            Woodland(sashiko_vegetation_cook::tree::woodland::Species::Konara),
+            matches!(d, Document::Woodland(_)),
+        )?;
+        self.button(
+            rect(237., 70., 69., 29.),
             "草花",
             Herb(HerbKind::Grass),
             matches!(d, Document::Herb(_)),
@@ -197,6 +222,33 @@ impl Panel {
         self.number(e, rect(80., 152., 168., 30.), None)?;
         self.button(rect(255., 152., 51., 30.), "+ 1", Next, false)?;
         match d {
+            Document::Woodland(d) => {
+                use sashiko_vegetation_cook::tree::woodland;
+                for (i, (s, name)) in woodland::Species::ALL
+                    .into_iter()
+                    .zip(["コナラ", "アラカシ", "スギ", "ツツジ"])
+                    .enumerate()
+                {
+                    self.button(
+                        rect(20. + i as f32 * 72., 106., 69., 34.),
+                        name,
+                        Woodland(s),
+                        d.species == s,
+                    )?;
+                }
+                self.fill(rect(0., 196., WIDTH, 42.), DARK, 0.);
+                self.label(
+                    rect(20., 201., 275., 30.),
+                    "里山の樹形と葉",
+                    15.,
+                    GREEN,
+                    false,
+                )?;
+                let row = ((h - 300.) / woodland::Control::ALL.len() as f32).min(72.);
+                for (i, k) in woodland::Control::ALL.into_iter().enumerate() {
+                    self.slider(e, Field::Woodland(k, d.species), 250. + row * i as f32)?;
+                }
+            }
             Document::Pine(_) => {
                 use sashiko_vegetation_cook::tree::pine::Parameter::*;
                 self.button(rect(20., 106., 90., 34.), "標準原木", Master, false)?;

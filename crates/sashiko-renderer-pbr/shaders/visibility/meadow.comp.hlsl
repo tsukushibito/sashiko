@@ -28,6 +28,7 @@ cbuffer Meadow : register(b0) {
     float4 reuse;
     float4 crownInfo;
     float4 treeRows[16];
+    WindField last_wind;
 };
 Texture2D<float4> field : register(t1);
 Texture2D<float4> atlas : register(t2);
@@ -432,7 +433,14 @@ uint placement_sample(uint base,uint header,uint n,uint2 k) {
 uint pixel_mask(uint lod,uint coverage) {
     return coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
 }
-void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,uint total,bool outgoing,uint lane,uint workers,float2 breeze,bool forced) {
+float2 patch_wind(WindField flow_field, float3 anchor, float seconds) {
+    float2 flow=wind_bend(flow_field,anchor);
+    float phase=seconds*5.648+anchor.x*12.+anchor.z*9.+2.97;
+    float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
+    return .69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
+}
+
+void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,uint total,bool outgoing,uint lane,uint workers,float2 breeze,float2 priorBreeze,bool forced) {
     if(lod>=5u || coverage==0u) return;
     uint n=lod==0u ? 4u : (lod<=2u ? 2u:1u);
     float weight=float(coverage)/float(total);
@@ -606,16 +614,22 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                 float drop=force.w;
                 float ribbon=lod==2u && v.p.w==1. ? collapse:0.;
                 float2 localShear=shear;
+                float2 priorShear=priorBreeze*info.y;
                 // A runner connects two ground nodes at equal height in the
                 // source plot. Upright sheaths share its stem tag, but must
                 // bend with the leaves attached along their centre line.
                 bool runner=v.p.w==2. && v.p.y==v.r.y;
                 {
                     float reach=saturate((8.-rangeM)*.2);
-                    float sway=sin(front_time.w*6.1+dot(foot.xz,float2(3.,2.)) + frac(more.w*.0001)*6.28);
+                    float2 sway=sin(front_time.w*6.1+dot(foot.xz,float2(3.,2.)) + frac(more.w*.0001)*6.28);
+                    sway.y=sin(reuse.z*6.1+dot(foot.xz,float2(3.,2.)) + frac(more.w*.0001)*6.28);
                     float response=(1.-.84*more.z)*(.78+.32*frac(more.w/16777216.));
-                    localShear=lerp(shear,breeze*response*(.78+.42*flex+.14*sway),reach);
+                    localShear=lerp(shear,breeze*response*(.78+.42*flex+.14*sway.x),reach);
+                    priorShear=lerp(priorShear,priorBreeze*response*(.78+.42*flex+.14*sway.y),reach);
                 }
+                // A common pivot and contact keep culms and attached leaves
+                // coherent. Do not carry motion through a discontinuity.
+                float2 delta=(priorShear-localShear)*(1.-.75*drop);
                 localShear*=1.-.75*drop;
                 float2 windSlope=localShear;
                 localShear=0.;
@@ -684,7 +698,15 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                         v.meta.w=float(12u-3u*turn);
                     }
                 }
-                if(!outside_view(v)) append_blade(kind,bin,v);
+                if(!outside_view(v)) {
+                    if(!runner && reuse.x!=0. && rangeM<19.) {
+                        // Two signed bytes above the 8-bit organ. FP32 holds
+                        // the full 24-bit integer without a larger instance.
+                        uint2 velocity=uint2(int2(round(clamp(delta*3072.,-127.,127.))))&255u;
+                        v.meta.y+=float((velocity.x<<8u)|(velocity.y<<16u));
+                    }
+                    append_blade(kind,bin,v);
+                }
             }
 #endif
         }
@@ -786,19 +808,17 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         uint fine=uint(round(ratio*total));
         if(total==0u) continue;
         decisions[slot]=level|(fine<<3)|(total<<11)|(uint(forced)<<19);
-        float2 bend=0.;
+        float2 bend=0.,oldBend=0.;
 #else
         uint level=previous&7u;
         uint fine=(previous>>3)&255u;
         uint total=(previous>>11)&255u;
         bool forced=(previous&(1u<<19))!=0u;
-        float2 flow=wind_bend(wind,head.xyz);
-        float phase=front_time.w*5.648+head.x*12.+head.z*9.+2.97;
-        float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
-        float2 bend=.69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
+        float2 bend=patch_wind(wind,head.xyz,front_time.w);
+        float2 oldBend=level<3u && reuse.x!=0. ? patch_wind(last_wind,head.xyz,reuse.z):bend;
 #endif
-        layer(uint2(cell),base,head.xyz,uint(head.w),level,fine,total,true,lane,workers,bend,forced);
-        layer(uint2(cell),base,head.xyz,uint(head.w),level+1u,total-fine,total,false,lane,workers,bend,forced);
+        layer(uint2(cell),base,head.xyz,uint(head.w),level,fine,total,true,lane,workers,bend,oldBend,forced);
+        layer(uint2(cell),base,head.xyz,uint(head.w),level+1u,total-fine,total,false,lane,workers,bend,oldBend,forced);
     }
 }
 #endif

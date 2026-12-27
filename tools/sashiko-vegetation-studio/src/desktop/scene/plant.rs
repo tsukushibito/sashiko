@@ -3,10 +3,12 @@
 use super::super::geometry;
 use super::{ManagedImage, Materials, Meshes, RenderObject, Result, WindowRenderer, upload};
 use crate::studio::Preview;
+use sashiko::vegetation::cooked::woodland::facets;
 use sashiko::vegetation::forest::{
     Canopy, Cards, Detail, History, Instance, Model, Prototype, View, ViewLayout,
 };
 use sashiko_renderer_pbr::material::{MaterialHandle, PbrMaterial};
+use sashiko_renderer_pbr::{model::LodFade, pbr::Transform};
 use sashiko_vegetation_cook::Vec3;
 use sashiko_vegetation_cook::{cooked, tree::TRIANGLE_BUDGETS};
 use std::sync::Arc;
@@ -18,23 +20,38 @@ pub(super) struct Plant {
     tree: Option<(Model, Prototype)>,
     placement: Option<sashiko::vegetation::forest::Placement>,
     history: History,
+    fade: LodFade<4>,
+    errors: [f32; 4],
+    crowns: Vec<RenderObject>,
+    shoots: Vec<(RenderObject, Vec<[[f32; 4]; 3]>)>,
     atlas: Vec<ManagedImage>,
     images: Vec<ManagedImage>,
     materials: [Option<MaterialHandle>; 2],
     levels: [[Option<RenderObject>; 2]; TRIANGLE_BUDGETS.len()],
 }
 
-fn parameters(images: &[ManagedImage]) -> Result<[PbrMaterial; 2]> {
+fn parameters(images: &[ManagedImage], woodland: bool) -> Result<[PbrMaterial; 2]> {
     let texture = |map: cooked::TreeMap| images[map as usize].snapshot().clone().into();
     // No sky probe in the isolated preview. Add fill independently of
     // the directional transmission response.
     let wood = cooked::renderer::bark_material(texture, [1.; 3], Some([0.18, 0.20, 0.24]))?;
     let mut leaves = cooked::renderer::foliage_material(cooked::TreeMap::FOLIAGE.map(texture));
     leaves.fill_nits = [0.46, 0.51, 0.44];
-    Ok([wood, leaves.material()?])
+    Ok([
+        wood,
+        if woodland {
+            leaves.sprays(0.)?
+        } else {
+            leaves.material()?
+        },
+    ])
 }
 
 impl Plant {
+    pub(super) fn additional(&self) -> usize {
+        self.shoots.iter().map(|(_, frames)| frames.len()).sum()
+    }
+
     pub(super) fn matches(&self, preview: &Arc<Preview>) -> bool {
         self.loaded
             .as_ref()
@@ -49,6 +66,13 @@ impl Plant {
         meshes: &mut Meshes,
         materials: &mut Materials,
     ) -> Result<()> {
+        for part in self.crowns.drain(..) {
+            meshes.remove(part.mesh)?;
+        }
+        for (part, _) in self.shoots.drain(..) {
+            meshes.remove(part.mesh)?;
+        }
+        self.fade = Default::default();
         if let Some((old, _)) = self.tree.take() {
             meshes.remove(old.relief.mesh)?;
             materials.remove(old.relief.material)?;
@@ -69,7 +93,7 @@ impl Plant {
             size: c.size,
             digest: sashiko::asset::Digest::of(&c.color),
         };
-        if self.cards.is_none() && preview.canopy().is_some() {
+        if self.cards.is_none() && preview.canopy().is_some() && preview.lobes().is_none() {
             self.cards = Some(Cards::register(meshes)?);
         }
         let mut texture = |desc, bytes: &[u8]| {
@@ -78,30 +102,31 @@ impl Plant {
             self.atlas.push(image);
             Ok(texture)
         };
-        if let Preview::Imported(tree) = preview.as_ref() {
+        if let Preview::Imported(tree) = preview.as_ref()
+            && tree.woodland.is_none()
+        {
             let model = self.cards.as_ref().unwrap().register_with_fill(
-                tree,
+                &tree.model,
                 meshes,
                 materials,
                 &mut texture,
                 Some([0.36, 0.40, 0.37]),
             )?;
-            self.tree = Some((model, bounds(&tree.canopy)));
+            self.tree = Some((model, bounds(&tree.model.canopy)));
             self.loaded = Some(preview.clone());
             return Ok(());
         }
-        let distant = if let Preview::Tree(t) = preview.as_ref() {
+        let distant = if let Preview::Tree(t) = preview.as_ref()
+            && !t.maps.woodland
+        {
             let c = &t.canopy;
             let [color, normal] = Canopy::descriptions();
             let params = Canopy::material(
                 [texture(color, &c.color)?, texture(normal, &c.normal_depth)?],
                 Some([0.36, 0.40, 0.37]),
             )?;
-            Some((
-                meshes.create(c.relief.render_mesh()?)?,
-                materials.insert_pbr(params),
-                bounds(c),
-            ))
+            let mat = materials.insert_pbr(params);
+            Some((meshes.create(c.relief.render_mesh()?)?, mat, bounds(c)))
         } else {
             None
         };
@@ -113,12 +138,20 @@ impl Plant {
             use cooked::TreeMap;
             let mut images = Vec::new();
             let params = match preview.as_ref() {
-                Preview::Pine(_) | Preview::Grass(_) | Preview::Imported(_) => unreachable!(),
+                Preview::Pine(_) | Preview::Grass(_) => unreachable!(),
+                Preview::Imported(t) => {
+                    let w = t.woodland.as_ref().ok_or("expected woodland material")?;
+                    let layers = cooked::woodland::layers(&w.bank)?;
+                    for (map, layer) in TreeMap::ALL.into_iter().zip(layers) {
+                        images.push(upload(renderer, map.description(), layer)?);
+                    }
+                    parameters(&images, true)?.map(Some)
+                }
                 Preview::Tree(t) => {
                     for (map, layer) in TreeMap::ALL.into_iter().zip(t.maps.layers()) {
                         images.push(upload(renderer, map.description(), &layer.mips())?);
                     }
-                    parameters(&images)?.map(Some)
+                    parameters(&images, t.maps.woodland)?.map(Some)
                 }
                 Preview::Herb(h) => {
                     for (map, bytes) in TreeMap::FOLIAGE
@@ -149,7 +182,8 @@ impl Plant {
         }
         for (i, slots) in self.levels.iter_mut().enumerate() {
             let parts = match preview.as_ref() {
-                Preview::Pine(_) | Preview::Grass(_) | Preview::Imported(_) => unreachable!(),
+                Preview::Pine(_) | Preview::Grass(_) => unreachable!(),
+                Preview::Imported(t) => [0, 1].map(|j| Some(&t.model.parts[j].levels[i])),
                 Preview::Tree(t) => {
                     let l = &t.asset.lods[i];
                     [Some(&l.wood), Some(&l.foliage)]
@@ -180,6 +214,35 @@ impl Plant {
                 }
             }
         }
+        if let Some(lobes) = preview.lobes() {
+            let c = preview.canopy().ok_or("woodland canopy missing")?;
+            let leaves = match preview.as_ref() {
+                Preview::Tree(tree) => &tree.asset.lods[2].foliage,
+                Preview::Imported(t) => &t.model.parts[1].levels[2],
+                _ => unreachable!(),
+            };
+            self.errors = facets::errors(c, leaves);
+            let mat = self.materials[1].ok_or("woodland leaf bank missing")?;
+            if let Some(master) = preview.tree().and_then(|t| t.tree.specimen()) {
+                for (mesh, branch) in master.detail.iter().zip(&master.library.branches) {
+                    let part = RenderObject::new(meshes.create(mesh.render_mesh()?)?, mat);
+                    let frames = branch
+                        .placements
+                        .iter()
+                        .map(|p| {
+                            let columns = p.columns();
+                            let [x, y, z] = [0, 1, 2].map(|j| columns.map(|v| v[j]));
+                            [x, y.map(|t| t * master.library.scale_y), z]
+                        })
+                        .collect();
+                    self.shoots.push((part, frames));
+                }
+            }
+            for shape in lobes {
+                self.crowns
+                    .push(RenderObject::new(meshes.create(shape.render_mesh()?)?, mat));
+            }
+        }
         if let Some((relief, atlas, prototype)) = distant {
             let levels = self.levels.map(|pair| pair.into_iter().flatten().collect());
             let layout = ViewLayout::for_size(prototype.size);
@@ -202,6 +265,8 @@ impl Plant {
             .copied()
             .filter(|_| self.tree.is_none())
             .chain(self.tree.iter().flat_map(|(model, _)| model.parts()))
+            .chain(self.crowns.iter().copied())
+            .chain(self.shoots.iter().map(|g| g.0))
     }
 
     pub(super) fn select(
@@ -215,6 +280,63 @@ impl Plant {
     ) -> Result<()> {
         let foliage = editor.mode != super::Mode::Bare;
         let lod = editor.display_lod();
+        if !self.crowns.is_empty() && foliage {
+            let canopy = editor.shown().canopy().ok_or("woodland canopy missing")?;
+            let direction = view.eye - root - canopy.center * scale;
+            let pose = Transform::new([
+                [scale, 0., 0., root.x()],
+                [0., scale, 0., root.y()],
+                [0., 0., scale, root.z()],
+            ])?;
+            let pose = if editor.wind && editor.mode == super::Mode::Tree {
+                pose.shear_xz(root.y(), [0.0115 * (2.22 * seconds).sin(), 0.])?
+            } else {
+                pose
+            };
+            if lod == 6 {
+                if let Some(stem) = self.levels[0][0] {
+                    draws.push(stem.with_transform(pose));
+                }
+                for (part, rows) in &self.shoots {
+                    for matrix in rows {
+                        let [x, y, z] = matrix.map(|row| row.map(|v| v * scale));
+                        let mut frame = Transform::new([x, y, z])?;
+                        if editor.wind {
+                            frame = frame.shear_xz(0., [0.0115 * (2.22 * seconds).sin(), 0.])?;
+                        }
+                        draws.push(part.with_transform(frame));
+                    }
+                }
+                return Ok(());
+            }
+            let mut emit = |level: usize, base| {
+                if level < 3 {
+                    draws.extend(
+                        self.levels[level]
+                            .iter()
+                            .flatten()
+                            .map(|part| part.with_transform(base)),
+                    );
+                    return;
+                }
+                draws.push(self.crowns[level - 3].with_transform(base));
+            };
+            if lod == 5 {
+                let height = canopy.height() * scale;
+                let errors = self.errors.map(|e| e * scale);
+                let depth = facets::distance(direction.length(), direction.y(), height);
+                for part in self
+                    .fade
+                    .select(errors, view.focal_pixels, depth, 1.)
+                    .layers(255)
+                {
+                    emit(part.level, part.transform(pose));
+                }
+            } else {
+                emit(lod, pose);
+            }
+            return Ok(());
+        }
         if let Some((model, prototype)) = &self.tree
             && foliage
         {

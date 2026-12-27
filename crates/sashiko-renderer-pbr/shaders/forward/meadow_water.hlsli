@@ -1,6 +1,16 @@
 // Both the split meadow pass and its forward fallback use this response.
 // Preserve the original material channels in the editor's inspection modes.
 void meadow_surface(inout Surface s, uint flags, float2 uv) {
+    if (s.woodland != 0u) {
+        // Ordinary tree instances carry two independent visibility losses.
+        // The crown cavity already describes self-occlusion. A protruding
+        // lobe still sees light across the top of a neighbouring tree.
+        float2 cover=float2((flags>>11u)&127u,(flags>>18u)&127u)/127.;
+        float interior = 1. - .62 * smoothstep(.61,1.,s.occlusion);
+        s.overhead=cover.y * interior;
+        s.occlusion*=1. - .59 * cover.x * interior;
+        return;
+    }
     // 10 in the upper pair is reserved for conifer shoots. Grass
     // always sets bit 30, ordinary instances set neither bit.
     if ((flags & 0xc0000000u)==0x80000000u) {
@@ -40,15 +50,19 @@ void meadow_surface(inout Surface s, uint flags, float2 uv) {
     // As the normal converges to the top of a stand, light the exposed
     // layer too. Applying the full understorey loss to an unresolved
     // ribbon makes a single dark pixel stand in for several lit leaves.
-    s.overhead *= 1. - .84 * canopy;
-    s.occlusion *= 1. - .48 * s.overhead;
+    // The disappearing shadow geometry also removes occlusion from
+    // the surrounding shoots. Keep the broad part of that loss.
+    // A visible tip is exposed, but unresolved gaps include
+    // shaded roots and the lower layer of the canopy.
+    s.overhead = lerp(s.overhead, .285 + .475 * s.overhead, canopy);
+    s.occlusion *= 1. - .29 * s.overhead;
     // Average the unresolved, two-sided foliage towards the upper
     // hemisphere. Keep the triangle normal for shadow bias and the actual
     // leaf colour, light sources and visibility for the lighting pass.
     if (canopy > 0.0) {
         float3 up = float3(0., 1., 0.);
         float3 hemisphere = float3(s.normal.x, abs(s.normal.y), s.normal.z);
-        float3 mean = unit_or(lerp(hemisphere, up, .66), up);
+        float3 mean = unit_or(lerp(hemisphere, up, .45), up);
         s.normal = unit_or(lerp(s.normal, mean, canopy), up);
     }
     float wet = float((flags >> 10) & 255u) / 255.0;

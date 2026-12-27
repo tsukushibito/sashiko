@@ -1,0 +1,18 @@
+{
+  "akamatsu_version": 1,
+  "seed": 42,
+  "height_m": 9.1,
+  "diameter_cm": 75,
+  "lean_m": 2.44,
+  "bend": 0.76,
+  "spread_m": 13.55,
+  "crown_base": 0.31,
+  "ramification": 1.31,
+  "density": 1.44,
+  "needle_cm": 11.9,
+  "old_fraction": 0.036,
+  "cones": 1,
+  "root_spread": 1,
+  "layering": 1,
+  "scaffold": 1
+}

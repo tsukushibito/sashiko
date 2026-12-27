@@ -43,6 +43,7 @@ pub(super) const MESHES: usize = 3 * 16 * (4 + 1);
 struct Part {
     object: RenderObject,
     triangles: usize,
+    bounds: Bounds,
 }
 pub(super) mod canopy;
 struct Stand {
@@ -78,13 +79,12 @@ impl Grass {
     pub fn active(&self) -> bool {
         !self.stands.is_empty()
     }
-    pub(super) fn register(&self, scene: &mut SceneAssets<'_>, repeated: usize) {
-        if self.stands.is_empty() {
-            if repeated > 0 {
-                scene.reserve_repeated_pbr_instances(repeated);
-            }
-            return;
-        }
+    pub(super) fn register(
+        &self,
+        scene: &mut SceneAssets<'_>,
+        shared: usize,
+        [camera, shadow]: [usize; 2],
+    ) {
         let mut registered = 0;
         for stand in &self.stands {
             for p in stand.casters.parts() {
@@ -97,7 +97,16 @@ impl Grass {
         }
         // add_object already reserves one PBR draw, transform and caster
         // per template. Only the copies beyond those slots are additional.
-        scene.reserve_repeated_pbr_instances(repeated + LIMIT.saturating_sub(registered));
+        let patches = if self.stands.is_empty() {
+            0
+        } else {
+            LIMIT.saturating_sub(registered)
+        };
+        // The camera may split a close crown or trunk into independent
+        // index ranges. Projection-only crowns and grass use the VSM
+        // caster list and do not need an entry in the colour table.
+        let casters = shared + shadow + patches;
+        scene.reserve_pbr_instances_by_pass(casters + camera, shared + camera, casters);
     }
     pub fn release(self, m: &mut Meshes, a: &mut Materials) -> Result<()> {
         for h in self.meshes {
@@ -244,7 +253,7 @@ impl Grass {
     pub(super) fn draw<'a>(
         &'a mut self,
         (field, ground): (&Field, &Ground),
-        lens: Lens,
+        (lens, sun): (Lens, Option<Vec3>),
         env: &Snapshot,
         base: &[RenderObject],
         crowns: gpu::Crowns,
@@ -294,7 +303,15 @@ impl Grass {
                     .response
             }),
         );
-        self.cast(field, ground, eye, env, seconds)?;
+        if sun.is_some() {
+            self.cast(
+                field,
+                ground,
+                geometry::Camera::new(lens, extent, sun, None),
+                env,
+                seconds,
+            )?;
+        }
         let draw = self
             .work
             .as_mut()

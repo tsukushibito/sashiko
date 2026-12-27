@@ -24,6 +24,10 @@ const ATLAS_VERSION: u32 = 2;
 #[serde(deny_unknown_fields)]
 pub struct AtlasIndex {
     version: u32,
+    /// When derived from a solved landscape, bind the sectors to its
+    /// exact document (including placement, grades and material palette).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<Digest>,
     layout: AtlasLayout,
     overview: BlobRef,
     floor: BlobRef,
@@ -66,6 +70,7 @@ impl AtlasIndex {
     ) -> io::Result<Self> {
         let index = Self {
             version: ATLAS_VERSION,
+            document: None,
             layout,
             overview,
             floor,
@@ -79,6 +84,14 @@ impl AtlasIndex {
     }
     pub fn layout(&self) -> AtlasLayout {
         self.layout
+    }
+    #[cfg(feature = "world-encode")]
+    pub fn with_document(mut self, document: Digest) -> Self {
+        self.document = Some(document);
+        self
+    }
+    pub fn document(&self) -> Option<Digest> {
+        self.document
     }
     pub fn revision(&self) -> Digest {
         Digest::of(&serde_json::to_vec(self).expect("validated terrain atlas"))

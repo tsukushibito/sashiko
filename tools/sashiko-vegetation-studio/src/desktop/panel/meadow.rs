@@ -274,7 +274,7 @@ impl Panel {
                     g.plants[1].bloom > 0.,
                 )?;
                 top += 46.;
-                &[Maturity, Straw, Injury, Bloom, Plume, Silk]
+                &[Maturity, Straw, Injury, Bloom, Plume, Loft, Silk]
             }
             2 => {
                 for (i, name) in ["通常", "色", "法線", "粗さ", "透過", "遮蔽"]
@@ -289,7 +289,7 @@ impl Panel {
                     )?;
                 }
                 top += 52.;
-                &[Pigment, Veins, Transmission, Roughness]
+                &[Pigment, Fresh, Veins, Transmission, Roughness]
             }
             3 if g.single().is_some() => {
                 self.button(

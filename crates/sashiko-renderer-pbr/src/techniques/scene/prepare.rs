@@ -171,7 +171,18 @@ fn prepare_depth(
     let slots = model.as_ref().unwrap_or(&world).bindings().len();
     let draws = limits.max_draws;
     let pages = camera_pages(config, limits, tier);
-    let pairs = limits.max_materials.saturating_mul(1 + pages).min(draws);
+    // Indirect ground cover and pine shoots each append their own
+    // table ranges after recording the shared material/page pairs.
+    let separate = if config.shader_assets.meadow {
+        crate::meadow::PAGES
+    } else {
+        0
+    };
+    let pairs = limits
+        .max_materials
+        .saturating_mul(1 + pages)
+        .saturating_add(separate)
+        .min(draws);
     let raster = std::iter::once(&world)
         .chain(&model)
         .enumerate()
@@ -193,7 +204,12 @@ fn prepare_depth(
         passes: 1,
         attachments: 1,
         draws,
-        accesses: checked(draws.checked_mul(slots + 3).and_then(|n| n.checked_add(1)))?,
+        accesses: checked(
+            draws
+                .checked_mul(3)
+                .and_then(|n| n.checked_add(pairs.checked_mul(slots)?))
+                .and_then(|n| n.checked_add(1)),
+        )?,
         bindings: checked(pairs.checked_mul(slots))?,
         raster_constant_words: if model.is_some() { draws } else { 0 },
         name_bytes: "scene_depth".len(),
@@ -243,6 +259,39 @@ pub(in crate::techniques) fn material_sets(
     }
 }
 
+/// A material binds once per world batch and per model table page in
+/// Batch::record. The graph registers the immutable shader reads once per
+/// raster pass. Count both colour queues even when they share a material.
+/// Character controls, baked charts and indirect grass tables are independent.
+/// This bound is for bindings only. Geometry reads still scale with commands.
+pub(in crate::techniques) fn camera_sets(
+    config: &PbrConfig,
+    limits: SceneLimits,
+    tier: Option<InstanceTier>,
+) -> usize {
+    let pages = camera_pages(config, limits, tier);
+    let draws = limits.max_draws;
+    let materials = limits.max_materials;
+    let forward = materials
+        .saturating_mul(pages.saturating_add(1))
+        .saturating_mul(2);
+    let foliage = if config.shader_assets.meadow {
+        // One extra material/page cache for depth-tested crowns. If
+        // deferred lighting is unavailable, the indirect grass commands
+        // can each have a separate range instead.
+        materials
+            .saturating_mul(pages)
+            .saturating_add(crate::meadow::PAGES)
+    } else {
+        0
+    };
+    forward
+        .saturating_add(foliage)
+        .saturating_add(limits.max_lightmapped_draws)
+        .saturating_add(limits.max_character_draws)
+        .min(draws)
+}
+
 fn camera_pages(config: &PbrConfig, limits: SceneLimits, tier: Option<InstanceTier>) -> usize {
     // Multiple surfaces can share an input transform. Compacted camera tables
     // address one record per object, independent of the original sharing.
@@ -289,7 +338,7 @@ impl PreparedScene {
             &mut preparation,
         )?;
         let prepass = prepare_depth(&mut preparation, &config, limits, tier)?;
-        let grass = meadow::Deferred::prepare(&mut preparation, &config)?;
+        let grass = meadow::Deferred::prepare(&mut preparation, &config, limits)?;
         let depth_draws = if prepass.is_some() {
             limits.max_draws
         } else {
@@ -442,7 +491,13 @@ impl PreparedScene {
             .bindings()
             .len()
             + 2;
-        let accesses = checked(limits.max_draws.checked_mul(scene_accesses))?;
+        // Keep per-command vertex, index, secondary and indirect reads.
+        // Only immutable descriptors benefit from the per-pass cache.
+        let sets = camera_sets(&config, limits, tier);
+        let accesses = checked(
+            sets.checked_mul(scene_accesses)
+                .and_then(|n| n.checked_add((limits.max_draws - sets).checked_mul(5)?)),
+        )?;
         let accesses =
             checked(accesses.checked_add(checked(shadow_draws.checked_mul(shadow_accesses))?))?;
         let material_bindings: usize = std::iter::once(&largest_programs.world)
@@ -597,5 +652,54 @@ fn pipeline(
         binding_sets: Some(sets),
         program,
         sample_count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_bindings_follow_material_cache_lifetimes() {
+        let mut config = PbrConfig {
+            shader_assets: Default::default(),
+            extent: [1920, 1080],
+            clear_color: [0., 0., 0., 1.],
+            shadows: None,
+            output: None,
+            samples: SampleCount::X1,
+            depth_prepass: true,
+            camera_storage: CameraStorage::Transient,
+        };
+        let mut limits = SceneLimits {
+            frames_in_flight: std::num::NonZeroUsize::MIN,
+            max_draws: 30_000,
+            max_visibility_groups: None,
+            max_materials: 61,
+            max_transforms: 1025,
+            max_character_draws: 3,
+            max_lightmapped_draws: 7,
+            max_indirect_shadow_capsules: 0,
+            max_shadowed_rect_lights: 0,
+            max_shadow_casters: 12_000,
+            max_local_lights: 0,
+        };
+        let tier = InstanceTier::for_limit(limits.max_transforms).unwrap();
+        // World and two table pages in each of the two colour queues.
+        assert_eq!(camera_sets(&config, limits, tier), 61 * 3 * 2 + 10);
+        config.shader_assets.meadow = true;
+        let pages = crate::meadow::PAGES;
+        let bound = camera_sets(&config, limits, tier);
+        assert_eq!(bound, 61 * 8 + 10 + pages);
+        assert!(bound < limits.max_draws / 10);
+        config.shader_assets.two_pass_occlusion = true;
+        assert_eq!(
+            camera_sets(&config, limits, tier),
+            61 * (31 * 2 + 30) + 10 + pages
+        );
+        limits.max_draws = 7;
+        assert_eq!(camera_sets(&config, limits, tier), 7);
+        limits.max_draws = 0;
+        assert_eq!(camera_sets(&config, limits, None), 0);
     }
 }

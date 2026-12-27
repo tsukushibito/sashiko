@@ -9,7 +9,7 @@ use crate::vegetation::{
     },
 };
 
-// One representative per 25 cm square and growth direction.
+// One representative per 12.5 cm (fine) or 25 cm (broad) square and growth direction.
 // Accumulate blade area, not plant count. A long, broad silhouette
 // contributes more to the envelope than short blades under the canopy.
 #[derive(Clone, Copy, Default)]
@@ -26,13 +26,15 @@ fn patch(p: Vec3) -> usize {
     index(p.x()) + 4 * index(p.z())
 }
 
-fn envelope(mesh: &mut Mesh, strips: &[Strip], axes: &[Axis], center: Vec3) {
+fn envelope(mesh: &mut Mesh, strips: &[Strip], axes: &[Axis], center: Vec3, fine: bool) {
+    let scale = if fine { 2. } else { 1. };
+    let dense = strips.len() >= if fine { 152 } else { 128 };
     let mut leaves = [Tuft::default(); PATCHES * DIRECTIONS];
     let mut heads = [None; PATCHES];
     for &s in strips {
         let axis = &axes[s.axis as usize];
         let [p, q, r] = axis.curve;
-        let at = patch(axis.origin - center);
+        let at = patch((axis.origin - center) * scale);
         if axis.part == Organ::Culm {
             let best: &mut Option<(f32, u64)> = &mut heads[at];
             if best.is_none_or(|(height, _)| height < r.y()) {
@@ -41,13 +43,16 @@ fn envelope(mesh: &mut Mesh, strips: &[Strip], axes: &[Axis], center: Vec3) {
         }
         // Retire the low canopy with the fine proxy, leaving its local
         // occlusion in the projected ground cover.
-        if axis.part != Organ::Leaf || q.y().max(r.y()) < 0.12 {
+        if axis.part != Organ::Leaf || (!fine && q.y().max(r.y()) < 0.12) {
             continue;
         }
         let delta = r - p;
+        // Long overlapping blades need only four azimuths in a dense
+        // cell. Keep the extra division where gaps are still visible.
+        let diagonal = !dense;
         let dir = usize::from(delta.x() < 0.)
             + 2 * usize::from(delta.z() < 0.)
-            + 4 * usize::from(delta.x().abs() > delta.z().abs());
+            + 4 * usize::from(diagonal && delta.x().abs() > delta.z().abs());
         let tuft = &mut leaves[at * DIRECTIONS + dir];
         let length = (q - p).length() + (r - q).length();
         let area = length * s.width;
@@ -64,8 +69,30 @@ fn envelope(mesh: &mut Mesh, strips: &[Strip], axes: &[Axis], center: Vec3) {
         let mut axis = axes[s.axis as usize];
         // Overlapping silhouettes do not add linearly. Preserve the
         // selected leaf's height, curvature and cutout. Bound widening.
-        axis.width = s.width * (tuft.area / tuft.max_area).sqrt().min(1.55);
-        let segments = if tuft.max_area > s.width * 0.45 { 4 } else { 2 };
+        let overlap = tuft.area / tuft.max_area;
+        let cap = if fine {
+            if dense { 1.34 } else { 1.18 }
+        } else {
+            1.49
+        };
+        axis.width = s.width * overlap.sqrt().min(cap);
+        let segments = if fine {
+            s.grid.0.min(
+                if dense && overlap > 1.55 && tuft.max_area < s.width * 0.77 {
+                    2
+                } else {
+                    3
+                },
+            )
+        } else if tuft.max_area > s.width * 0.45 {
+            if dense {
+                if tuft.max_area < s.width * 0.78 { 2 } else { 3 }
+            } else {
+                4
+            }
+        } else {
+            2
+        };
         axis.emit(mesh, (segments, 1));
     }
     for s in strips {
@@ -73,7 +100,9 @@ fn envelope(mesh: &mut Mesh, strips: &[Strip], axes: &[Axis], center: Vec3) {
         if !matches!(axis.part, Organ::Culm | Organ::Silk) {
             continue;
         }
-        if heads[patch(axis.origin - center)].is_some_and(|(_, plant)| plant == axis.plant) {
+        if heads[patch((axis.origin - center) * scale)]
+            .is_some_and(|(_, plant)| plant == axis.plant)
+        {
             axis.width = s.width;
             axis.emit(
                 mesh,
@@ -166,14 +195,14 @@ impl Casters {
                 }
                 let center = Vec3::new(off(id % width), 0., off(id / width));
                 let mut mesh = crate::vegetation::Mesh::default();
-                if level == 2 {
+                if level == 2 && cell.strips.len() < 96 {
                     for strip in &cell.strips {
                         let mut axis = proto.axes[strip.axis as usize];
                         axis.width = strip.width;
                         axis.emit(&mut mesh, strip.grid);
                     }
                 } else {
-                    envelope(&mut mesh, &cell.strips, &proto.axes, center);
+                    envelope(&mut mesh, &cell.strips, &proto.axes, center, level == 2);
                     if mesh.indices.is_empty() {
                         casters.push(None);
                         continue;
@@ -200,6 +229,7 @@ impl Casters {
                 casters.push(Some(Part {
                     object,
                     triangles: mesh.indices.len() / 3,
+                    bounds: meshes.source_bounds(h)?,
                 }));
             }
             Ok(casters)
@@ -216,12 +246,13 @@ impl Grass {
         &mut self,
         field: &Field,
         ground: &Ground,
-        eye: Vec3,
+        camera: geometry::Camera,
         env: &Snapshot,
         seconds: f32,
     ) -> Result<()> {
         // Include contributors behind the camera. The sun may project their
         // shadow onto a visible path, rock or leaf.
+        let eye = camera.eye;
         let x0 = (eye.x() - field.origin[0]).round() as i32;
         let z0 = (eye.z() - field.origin[1]).round() as i32;
         let [nx, nz] = field.dim;
@@ -300,6 +331,15 @@ impl Grass {
                         [-sin * scale, bend[1], cos * scale, anchor.z()],
                     ])?
                     .with_virtual_shadow_coverage(threshold, broad);
+                    // Sweep the actual proxy bounds along the light. This
+                    // includes the lean in wind and the current foot contact.
+                    if let Some(b) = shade.transform.bounds(part.bounds) {
+                        let center = Vec3::from(b.center());
+                        let radius = (Vec3::from(b.max()) - Vec3::from(b.min())).length() * 0.5;
+                        if !camera.casts(center, radius) {
+                            return Ok(());
+                        }
+                    }
                     self.visible.push(shade);
                     self.shadow_triangles += part.triangles;
                     self.shadow_instances += 1;
@@ -347,22 +387,57 @@ mod tests {
         }
     }
 
+    fn proxy(axes: &[Axis], fine: bool) -> Mesh {
+        let mut mesh = Mesh::default();
+        let strips = axes
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Strip {
+                axis: i as u32,
+                width: a.width,
+                grid: (3, 1),
+            })
+            .collect::<Vec<_>>();
+        envelope(&mut mesh, &strips, axes, Vec3::new(0., 0., 0.), fine);
+        mesh
+    }
+    #[test]
+    fn fine_shadows_keep_short_blades_and_separate_eighth_metre_cells() {
+        let short = leaf(0.03, 0.08);
+        let other = Axis {
+            origin: Vec3::new(0.14, 0., 0.),
+            ..short
+        };
+        let mut patch = vec![short; 96];
+        assert_eq!(proxy(&patch, true).indices.len(), 18);
+        patch.push(other);
+        let fine = proxy(&patch, true);
+        assert_eq!(fine.indices.len(), 36);
+        assert!(proxy(&patch, false).indices.is_empty());
+        assert_eq!(fine, proxy(&patch, true));
+        let mut dense = vec![short; 152];
+        assert_eq!(proxy(&dense, true).indices.len(), 12);
+        dense.push(other);
+        // The isolated blade in the adjacent cell keeps all three
+        // segments. Only a second overlapping blade enables reduction.
+        assert_eq!(proxy(&dense, true).indices.len(), 12 + 18);
+        dense.push(other);
+        assert_eq!(proxy(&dense, true).indices.len(), 12 + 12);
+        let long = leaf(0.2, 0.75);
+        let two = [
+            long,
+            Axis {
+                origin: other.origin,
+                ..long
+            },
+        ];
+        assert_eq!(proxy(&two, true).indices.len(), 36);
+        assert_eq!(proxy(&two, false).indices.len(), 24);
+    }
+
     #[test]
     fn metre_proxy_preserves_gaps_directions_and_tall_silhouettes() {
-        let make = |axes: &[Axis]| {
-            let mut mesh = Mesh::default();
-            let strips = axes
-                .iter()
-                .enumerate()
-                .map(|(i, a)| Strip {
-                    axis: i as u32,
-                    width: a.width,
-                    grid: (3, 1),
-                })
-                .collect::<Vec<_>>();
-            envelope(&mut mesh, &strips, axes, Vec3::new(0., 0., 0.));
-            mesh
-        };
+        let make = |axes: &[Axis]| proxy(axes, false);
         assert!(make(&[leaf(0.03, 0.08)]).vertices.is_empty());
         let long = leaf(0.2, 0.75);
         let single = make(&[long]);
@@ -371,7 +446,7 @@ mod tests {
         assert_eq!(make(&[leaf(0.12, 0.33)]).indices.len(), 12);
         let span = |m: &Mesh| (m.vertices[1].position - m.vertices[0].position).length();
         let gain = span(&many) / span(&single);
-        assert!((1.54..1.56).contains(&gain));
+        assert!((1.48..1.50).contains(&gain));
         let far = Axis {
             origin: Vec3::new(-0.35, 0., 0.),
             ..long

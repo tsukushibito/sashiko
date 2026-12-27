@@ -102,7 +102,9 @@ pub fn run(
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
+    let sky = sashiko::landscape::Climate(ground.scene.daylight);
     let settings = TerrainSettings {
+        ground_texels_per_metre: (!ground.scene.woodland.is_empty()).then_some(960),
         extent: [1920, 1080],
         light: if gi { Light::Dynamic } else { Light::Ibl },
         audio: frames.is_none() && !has("--mute"),
@@ -121,22 +123,24 @@ pub fn run(
     host.window().set_resizable(false);
     let weather = |rain| {
         Environment::new(
-            Default::default(),
+            sky.settings(),
             [Keyframe {
                 at: 0,
-                weather: weather(rain, 3.),
+                weather: sky.weather(weather(rain, sky.0.map_or(3., |d| d.wind_mps))),
             }],
         )
     };
     let climate = [weather(0.)?, weather(90.)?];
-    let time = |frame, night| Time {
-        solar: if night {
-            22 * 3600 * SECOND
-        } else {
-            35100 * SECOND
-        },
-        weather: frame * 30 * SECOND,
-        wind: frame * SECOND / 60,
+    let time = |frame, night| {
+        sky.on_date(Time {
+            solar: if night {
+                22 * 3600 * SECOND
+            } else {
+                u64::from(sky.0.map_or(585, |d| d.minute)) * 60 * SECOND
+            },
+            weather: frame * 30 * SECOND,
+            wind: frame * SECOND / 60,
+        })
     };
     let water = ground.water(asset.document.to_bytes(), 30)?;
     let store = sashiko::asset::ObjectStore::new(root);
@@ -155,15 +159,25 @@ pub fn run(
         )
     })
     .transpose()?;
-    let scene = TerrainScene {
-        ground,
-        water,
-        snapshot: climate[0].snapshot(time(0, false)),
-        lens: Lens {
-            eye: feet + Vec3::Y * 1.62,
+    let start = ground.scene.cameras.first().filter(|_| sky.0.is_some());
+    let height = start.map_or(1.62, |c| (c.eye[1] - feet.y()).clamp(1.50, 1.74));
+    let eye = feet + Vec3::Y * height;
+    let lens = start.map_or(
+        Lens {
+            eye,
             yaw: 0.15,
             pitch: -0.28,
         },
+        |c| Lens {
+            eye,
+            ..Lens::look(c.eye, c.target)
+        },
+    );
+    let scene = TerrainScene {
+        ground,
+        water,
+        snapshot: climate[usize::from(has("--rain"))].snapshot(time(0, has("--night"))),
+        lens,
         models,
         package: Some((&store, asset)),
     };
@@ -193,7 +207,7 @@ pub fn run(
             world.weather.walk(feet, next);
             feet = next;
         }
-        lens.eye = feet + Vec3::Y * 1.62;
+        lens.eye = feet + Vec3::Y * height;
         world.snapshot = climate[input.rain as usize].snapshot(time(n, input.night));
         world.weather.water.advance(&world.snapshot)?;
         world.simulate(&mut renderer, true)?;
