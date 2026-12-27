@@ -94,12 +94,15 @@ Lab は 1 枚の RGBA8 PNG を各辺 4096 画素まで読み込む。色変換�
 
 1. `WatercolorPrograms::load(config.shader_format(), root)` でレビュー済みのバイナリを読む。
    独自のアセットストアなら `WatercolorPrograms::import` に同じ名前のファイルを供給する。
+   Wasm では水彩クレートの `webgpu` 機能を有効にし、`ShaderFormat::Wgsl` と
+   `webgpu/` 内の各ファイルのバイト列を渡す。シェーダーの検証は取り込み時に完了する。
    `WatercolorPipeline::<E>::new(programs, max_objects, shadow_side)` に影だけの個体も含めて容量を渡す。
    入力数が上限を超えたら `GraphError::capacity()` の `Draws` から上限と必要数を取得できる。
 2. `ViewRenderer<WatercolorScene<E>>` の `prepare_pipeline` にパイプライン、寸法、同時ビュー数、
    `None`、`Preparation` を渡す。メッシュ、ポーズ、出力先は別に予約する。
    各マップも `ControlMap::reserve_upload` で登録し、ステージングに行ピッチを含む転送容量を確保する。
 3. `initialize_pipeline` と `ControlMap::upload` が返す提出の完了を回収する。
+   WebGPU では `Runtime::wait_for_webgpu_frame` で非同期に待つ。
    `WatercolorMaterials` を作り、各 `Instance<E>` のスロットに
    `WatercolorMaterial::new([r,g,b])` を `bind` する。RGB は線形 Rec.709。
    `control` には `Option<ControlMap>` を渡す。複製して複数の材質で登録の所有権を共有できる。

@@ -40,7 +40,7 @@ fn material_gains_are_bounded_and_all_effects_can_be_disabled() {
 }
 
 #[test]
-fn controls_validate_before_upload_or_native_import() {
+fn controls_validate_before_upload_and_stages_before_import() {
     let mut p = Preparation::new(std::num::NonZeroUsize::MIN);
     for bad in [[0, 1], [1, 0], [u32::MAX; 2]] {
         assert!(ControlMap::reserve_upload(&mut p, bad).is_err());
@@ -48,13 +48,43 @@ fn controls_validate_before_upload_or_native_import() {
     assert_eq!(p.graph_requirements().upload_bytes, 0);
     ControlMap::reserve_upload(&mut p, [7, 3]).unwrap();
     assert_eq!(p.graph_requirements().upload_bytes, 84);
-    for fmt in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+    for fmt in [
+        ShaderFormat::SpirV,
+        ShaderFormat::Dxil,
+        #[cfg(feature = "webgpu")]
+        ShaderFormat::Wgsl,
+    ] {
         let err = WatercolorPrograms::import(fmt, |_| Ok(vec![0; 64]))
             .err()
             .unwrap();
         assert!(err.to_string().contains("unreviewed"));
     }
+    #[cfg(not(feature = "webgpu"))]
     assert!(WatercolorPrograms::import(ShaderFormat::Wgsl, |_| unreachable!()).is_err());
+}
+
+#[cfg(feature = "webgpu")]
+#[test]
+#[ignore = "cargo xtask shaders watercolor --backend webgpu"]
+fn reviewed_wgsl_keeps_manual_depth_and_inline_parameters() {
+    use sashiko_renderer::core::program::BindingType;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("cooked");
+    let p = WatercolorPrograms::load(ShaderFormat::Wgsl, &root).unwrap();
+    assert!(p.shadow.wgsl().unwrap().fragment.is_none());
+    assert!(p.shadow.webgpu_nonfiltering_samplers().is_empty());
+    assert_eq!(p.shadow.parameter_layout().size, frame::SHADOW_BYTES);
+    assert_eq!(p.wash.parameter_layout().size, frame::PAINT_BYTES);
+    for (program, sampler) in [
+        (p.wash, 4),
+        (p.reduce, 4),
+        (p.horizontal, 4),
+        (p.vertical, 4),
+        (p.paper, 7),
+    ] {
+        assert!(program.wgsl().unwrap().fragment.is_some());
+        assert_eq!(program.bindings()[3].kind, BindingType::SampledImage);
+        assert_eq!(program.webgpu_nonfiltering_samplers(), &[(0, sampler)]);
+    }
 }
 
 #[test]

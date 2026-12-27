@@ -1,4 +1,4 @@
-//! The only native-code import boundary. Neither the ABI nor the hash list
+//! The only shader import boundary. Neither the ABI nor the hash list
 //! comes from the host's asset directory.
 use crate::frame::{PAINT_BYTES, SHADOW_BYTES, VIEW_BYTES};
 use sashiko_renderer::{
@@ -134,7 +134,7 @@ const WASH: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
     ..POST
 };
 
-/// Immutable native programs. Loading and digest checking happen only during setup.
+/// Immutable programs. Loading and digest checking happen only during setup.
 #[derive(Clone)]
 pub struct WatercolorPrograms {
     pub(crate) shadow: ManagedRasterProgram,
@@ -146,7 +146,8 @@ pub struct WatercolorPrograms {
 }
 
 impl WatercolorPrograms {
-    /// `root` contains `vulkan/` or `d3d12/` as emitted by `cargo xtask shaders watercolor`.
+    /// `root` contains the backend directory emitted by `cargo xtask shaders watercolor`.
+    /// Browser hosts supply the reviewed WGSL bytes through [Self::import].
     pub fn load(format: ShaderFormat, root: &Path) -> PipelineResult<Self> {
         Self::import(format, |name| {
             Ok(std::fs::read(
@@ -160,8 +161,9 @@ impl WatercolorPrograms {
         format: ShaderFormat,
         mut read: impl FnMut(&str) -> PipelineResult<Vec<u8>>,
     ) -> PipelineResult<Self> {
-        if !matches!(format, ShaderFormat::SpirV | ShaderFormat::Dxil) {
-            return Err("watercolor requires a native shader format".into());
+        #[cfg(not(feature = "webgpu"))]
+        if format == ShaderFormat::Wgsl {
+            return Err("watercolor WGSL requires the webgpu feature".into());
         }
         let mut checked = |stage: &str| -> PipelineResult<Vec<u8>> {
             let name = format!("{stage}.{}", format.extension());
@@ -177,8 +179,11 @@ impl WatercolorPrograms {
         };
         let mut build = |layout: RasterProgramDescriptor<'static>,
                          vs: Option<&str>,
-                         ps: Option<&str>|
+                         ps: Option<&str>,
+                         nearest: &'static [(u32, u32)]|
          -> PipelineResult<ManagedRasterProgram> {
+            #[cfg(not(feature = "webgpu"))]
+            let _ = nearest;
             let vertex = vs.map(&mut checked).transpose()?;
             let fragment = ps.map(&mut checked).transpose()?;
             let shaders = if let Some(vertex) = vertex.as_deref() {
@@ -195,18 +200,39 @@ impl WatercolorPrograms {
                             space: 0,
                         }),
                     }),
-                    _ => unreachable!(),
+                    #[cfg(feature = "webgpu")]
+                    ShaderFormat::Wgsl => ShaderBinaries::webgpu(stages, nearest),
+                    #[cfg(not(feature = "webgpu"))]
+                    ShaderFormat::Wgsl => unreachable!(),
                 }
             } else {
                 let bytes = fragment.as_deref().expect("fullscreen fragment");
                 let fragments = match format {
                     ShaderFormat::SpirV => ShaderBinaries::vulkan(bytes),
                     ShaderFormat::Dxil => ShaderBinaries::d3d12(bytes),
-                    _ => unreachable!(),
+                    #[cfg(feature = "webgpu")]
+                    ShaderFormat::Wgsl => ShaderBinaries::webgpu(bytes, nearest),
+                    #[cfg(not(feature = "webgpu"))]
+                    ShaderFormat::Wgsl => unreachable!(),
                 };
                 fullscreen_triangle_shaders(fragments, None)
             };
-            // SAFETY: Only the six fixed pairings below can reach here. Both
+            // The shaders compare raw depth manually. WGSL reads Depth32Float
+            // as texture_2d<f32> with the non-filtering sampler declared below.
+            let mut browser_slots = [slot(0, Uniform, PS); COMPOSITE.bindings.len()];
+            let bindings = if format == ShaderFormat::Wgsl {
+                let slots = &mut browser_slots[..layout.bindings.len()];
+                slots.copy_from_slice(layout.bindings);
+                for slot in slots.iter_mut() {
+                    if slot.kind == SampledDepth {
+                        slot.kind = SampledImage;
+                    }
+                }
+                &*slots
+            } else {
+                layout.bindings
+            };
+            // SAFETY: Only the six fixed pairings below can reach here. All
             // formats are pinned by stage, reviewed against these layouts and
             // the core fullscreen or SurfaceVertex inputs. Fixed float4 fields
             // only (no dynamic CB indexing), no storage or side effects. All
@@ -215,17 +241,18 @@ impl WatercolorPrograms {
             Ok(unsafe {
                 ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
                     shaders,
+                    bindings,
                     ..layout
                 })?
             })
         };
         Ok(Self {
-            shadow: build(SHADOW, Some("shadow.vert"), None)?,
-            wash: build(WASH, Some("wash.vert"), Some("wash.frag"))?,
-            reduce: build(POST, None, Some("reduce.frag"))?,
-            horizontal: build(POST, None, Some("horizontal.frag"))?,
-            vertical: build(POST, None, Some("vertical.frag"))?,
-            paper: build(COMPOSITE, None, Some("paper.frag"))?,
+            shadow: build(SHADOW, Some("shadow.vert"), None, &[])?,
+            wash: build(WASH, Some("wash.vert"), Some("wash.frag"), &[(0, 4)])?,
+            reduce: build(POST, None, Some("reduce.frag"), &[(0, 4)])?,
+            horizontal: build(POST, None, Some("horizontal.frag"), &[(0, 4)])?,
+            vertical: build(POST, None, Some("vertical.frag"), &[(0, 4)])?,
+            paper: build(COMPOSITE, None, Some("paper.frag"), &[(0, 7)])?,
         })
     }
 }
