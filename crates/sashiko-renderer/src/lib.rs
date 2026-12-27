@@ -9,6 +9,7 @@ pub use sashiko_renderer_core as core;
 
 pub mod camera;
 pub mod canvas;
+pub mod frames;
 pub mod geometry;
 pub mod instance;
 pub mod inverse;

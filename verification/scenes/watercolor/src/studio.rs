@@ -283,13 +283,6 @@ impl Studio {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub fn collect(&mut self) -> PipelineResult<()> {
-        self.scene.meshes.collect_gpu(&mut self.runtime)?;
-        self.runtime.collect_released_images()?;
-        Ok(())
-    }
-
     pub fn finish(mut self) -> PipelineResult<()> {
         if let Some(artist) = &mut self.artist {
             artist.clear(&mut self.runtime)?;
@@ -302,6 +295,19 @@ impl Studio {
         self.runtime.collect_released_images()?;
         #[cfg(not(target_arch = "wasm32"))]
         validation(self.runtime)?;
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl sashiko_renderer::frames::browser::CanvasScene for Studio {
+    fn runtime(&mut self) -> &mut Runtime {
+        &mut self.runtime
+    }
+
+    fn collect(&mut self) -> PipelineResult<()> {
+        self.scene.meshes.collect_gpu(&mut self.runtime)?;
+        self.runtime.collect_released_images()?;
         Ok(())
     }
 }

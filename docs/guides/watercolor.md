@@ -59,7 +59,8 @@ Windows の Chrome または Edge で [ローカルの Lab](http://127.0.0.1:808
 
 `--serve` を省くと `$taskRun/lab/site/` に静的ファイルを作って終了する。
 再度開くときは同じ出力先に `--no-build --serve 8080` を指定する。
-別のホストではこのディレクトリだけを HTTPS で配信し、Wasm の MIME 型を `application/wasm` にする。
+別のホストではこのディレクトリだけを HTTPS で配信し、Wasm の MIME 型を `application/wasm`、
+`.mjs` の MIME 型を `text/javascript` にする。
 実行時には SDK とローカルファイルシステムを使わない。
 Lab の既定の Cargo 機能はネイティブ向けで Vulkan を含む。Wasm のライブラリだけを
 直接検査するときは、上のツールと同様に `--no-default-features` で機能を選ぶ。
@@ -85,16 +86,21 @@ Wasm、シェーダー、JavaScript、スタイルを同梱した `watercolor-la
 cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compare --single-file
 ```
 
-[ブラウザーホスト](../../verification/scenes/watercolor/src/browser.rs) は Canvas と同じデバイスで
-Graph を実行する。`CanvasTarget::begin_frame` で表示先を取得し、
-`SdrOutput::capture` の符号化済み RGBA8 画像を Graph の出力に指定する。
-`Runtime::submit_to_canvas` で描画と表示をまとめて提出する。花の変形には
+[Lab の画面](../../verification/scenes/watercolor/web/lab.js)は
+[`BrowserHost`](../design/game-engine.md#browser-host) の `run()` で更新する。
+ホストは `site/` と単一 HTML の両方に含まれる。時間を止めて設定を変えると
+`invalidate()` が次の描画を予約する。アプリ側で花の再生時刻、カメラ、画材を指定する。
+
+[Wasm 側](../../verification/scenes/watercolor/src/browser.rs)は Canvas と同じデバイスで
+Graph を実行する。`SdrOutput::capture` の符号化済み RGBA8 画像を出力に指定し、
+[`FramesInFlight`](../design/renderer-pipelines.md#frames-in-flight) の Canvas 用 API で
+描画と表示をまとめて提出する。花の変形には
 `ComputeSkinProgram` を使い、頂点とウェイトを GPU に常駐させて毎回の姿勢を関節行列で渡す。
 ネイティブ版の Lab は引き続き CPU で変形する。
 
 ブラウザー版の `draw()` は完了分を回収してから、最大 2 枚まで提出する。
 毎回の `requestAnimationFrame` で描くのは 1 枚まで。2 枚とも未完了の場合や
-Canvas が利用できない場合は `false` を返し、次の更新で最新の姿勢を描く。
+Canvas が利用できない場合は `false` を返す。ホストは次の機会に再生時刻を進めず最新の姿勢を描く。
 `ready()` は未完了の描画がなくなると `true` を返す。一時停止時も回収が終わるまで呼ぶ。
 PNG の保存、解像度・FXAA・制御マップの変更、終了時は未完了の描画をすべて回収する。
 CPU への読み戻しは PNG を要求したときだけ行う。
@@ -128,6 +134,8 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge
 指定した出力先の `chrome/` または `msedge/` に PNG と `report.json` を保存する。
 固定姿勢では、提示直後の Canvas と PNG に保存した画像の全画素を照合する。
 同じターンで異なる姿勢を 2 枚提出し、3 枚目が見送られ、最後の姿勢が保存されることも確認する。
+[外部のループから駆動する試験](../../verification/scenes/watercolor/web/external.js)では
+表示サイズがゼロのときの見送り、サイズ不一致による提出失敗からの復帰、停止後の再試行と回収も確認する。
 `--single-file` も指定すると、通常の操作試験に続いてネットワークを無効化し、
 単一 HTML を直接開いて操作し、両方で保存した PNG の一致を検査する。
 `--development-validation` では同時に描いた 2 台のカメラ、平行投影、折り目、

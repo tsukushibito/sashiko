@@ -258,6 +258,7 @@ jobs:
       - name: Check shipping browser targets and Watercolor Lab probes
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          node --test crates/sashiko/web/browser-host.test.mjs
           cargo check --locked --release --lib -p sashiko-renderer-pbr --target wasm32-unknown-unknown --features webgpu
           cargo check --locked --release --lib -p watercolor-lab --target wasm32-unknown-unknown --no-default-features --features webgpu
           cargo check --locked --release --lib -p watercolor-lab --target wasm32-unknown-unknown --no-default-features --features webgpu,pbr-compare

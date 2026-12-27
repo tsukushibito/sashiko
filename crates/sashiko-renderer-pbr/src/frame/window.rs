@@ -11,6 +11,7 @@ use crate::core::{
 };
 use crate::{PipelineResult, pipeline::SceneAssets, view::CameraView};
 use raw_window_handle::HasWindowHandle;
+use sashiko_renderer::frames::FramesInFlight;
 use std::{
     collections::VecDeque,
     num::NonZeroUsize,
@@ -53,8 +54,7 @@ pub struct WindowRenderer {
     transfer_pool: Option<crate::core::graph::GraphPool>,
     presenter: WindowPresenter,
     renderer: Renderer,
-    accepted: VecDeque<(FrameId, Option<super::ExposureReadback>)>,
-    max_accepted: usize,
+    accepted: FramesInFlight<Option<super::ExposureReadback>>,
     profile: Option<VecDeque<SubmissionMetrics>>,
     timing_presentation: bool,
     defer_for_asset_change: bool,
@@ -155,8 +155,8 @@ impl crate::pipeline::AssetTarget for WindowRenderer {
         #[cfg(feature = "frame-profiling")]
         drop(poll);
         let (_, pool, runtime) = self.renderer.drawing.parts_mut();
-        if pool.leased_slots() >= self.max_accepted
-            || (!self.accepted.is_empty() && runtime.pending_frames() >= self.max_accepted)
+        if pool.leased_slots() >= self.accepted.limit()
+            || (!self.accepted.is_empty() && runtime.pending_frames() >= self.accepted.limit())
         {
             self.defer_for_asset_change = true;
         }
@@ -365,8 +365,7 @@ impl WindowRenderer {
                 host,
                 scene_passes: None,
             },
-            accepted: VecDeque::with_capacity(frames_in_flight.get()),
-            max_accepted: frames_in_flight.get(),
+            accepted: FramesInFlight::new(frames_in_flight)?,
             profile: None,
             timing_presentation: false,
             defer_for_asset_change: false,
@@ -720,7 +719,7 @@ impl WindowRenderer {
             return Err(error.into());
         }
         if old != graph {
-            self.profile = graph.then(|| VecDeque::with_capacity(self.max_accepted));
+            self.profile = graph.then(|| VecDeque::with_capacity(self.accepted.limit()));
         }
         self.timing_presentation = presentation;
         Ok(())
@@ -754,38 +753,32 @@ impl WindowRenderer {
     /// here leaves this renderer's FIFO. New draws do not extend that wait.
     /// This snapshot does not poll, and covers neither transfers nor presentation.
     pub fn pending_draws(&self) -> impl DoubleEndedIterator<Item = FrameId> + '_ {
-        self.accepted.iter().map(|(id, _)| *id)
+        self.accepted.pending()
     }
 
     fn retire_graph(&mut self, timeout: Duration) -> PipelineResult<bool> {
-        let start = Instant::now();
-        while let Some(&(id, feedback)) = self.accepted.front() {
-            let Some(mut result) = self
-                .renderer
-                .drawing
-                .runtime()
-                .wait_for_frame(id, timeout.saturating_sub(start.elapsed()))?
-            else {
-                return Ok(false);
-            };
+        let start = (!timeout.is_zero()).then(Instant::now);
+        while let Some((mut result, feedback)) = self.accepted.wait_next(
+            self.renderer.drawing.runtime(),
+            start.map_or(Duration::ZERO, |t| timeout.saturating_sub(t.elapsed())),
+        )? {
             if let Some(samples) = &mut self.profile
                 && let Some(sample) = result.metrics().copied()
             {
                 #[cfg(feature = "frame-profiling")]
-                trace::retired(id, sample);
-                if samples.len() == self.max_accepted {
+                trace::retired(result.id(), sample);
+                if samples.len() == self.accepted.limit() {
                     samples.pop_front();
                 }
                 samples.push_back(sample);
             }
-            self.accepted.pop_front();
             let _measured = super::resolve_feedback(&mut self.renderer.eye, feedback, &mut result)?;
             #[cfg(feature = "window-capture")]
             if let Some(buffer) = &mut self.capture
                 && buffer
                     .pending
                     .as_ref()
-                    .is_some_and(|pending| pending.frame == id)
+                    .is_some_and(|pending| pending.frame == result.id())
                 && let Some(pending) = buffer.pending.take()
             {
                 let size = result.readback_len(pending.pixels)?;
@@ -817,7 +810,7 @@ impl WindowRenderer {
                 buffer.ready = Some((pending.tag, pending.size, size));
             }
         }
-        Ok(true)
+        Ok(self.accepted.is_empty())
     }
 
     /// Retire the last render result and the presenter's source leases within
@@ -1033,14 +1026,16 @@ impl WindowRenderer {
             return Ok(PresentOutcome::NotReady);
         }
         // Asset transfers share the native execution slots with window frames.
-        if self.accepted.len() >= self.max_accepted
-            || self.renderer.drawing.runtime().pending_frames()
-                >= self.max_accepted + usize::from(self.transfer_pool.is_some())
-        {
+        let limit = self.accepted.limit() + usize::from(self.transfer_pool.is_some());
+        let Some(slot) = self
+            .accepted
+            .try_reserve()
+            .filter(|_| self.renderer.drawing.runtime().pending_frames() < limit)
+        else {
             #[cfg(feature = "frame-profiling")]
             trace::count("retry.graph_slot", 1);
             return Ok(PresentOutcome::NotReady);
-        }
+        };
         match self.presenter.prepare()? {
             WindowReadiness::Pending => {
                 #[cfg(feature = "frame-profiling")]
@@ -1132,7 +1127,7 @@ impl WindowRenderer {
                 self.renderer.drawing.trace_jobs();
             }
         }
-        self.accepted.push_back((receipt.id(), feedback));
+        slot.accept(&receipt, feedback);
         self.presenter.queue_frame(&mut receipt)?;
         before_present();
         self.present_pending()

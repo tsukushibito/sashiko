@@ -9,7 +9,7 @@
 | 直接使うクレート | その層で決めること |
 | --- | --- |
 | `sashiko-renderer-core` | Graph、Program、リソースの寿命、容量、GPU への提出と完了 |
-| `sashiko-renderer` | カメラと座標、メッシュと姿勢、個体、材質スロット、ビューの記録と確定、Unlit、Canvas、SDR 出力 |
+| `sashiko-renderer` | カメラと座標、メッシュと姿勢、個体、材質スロット、ビューの記録と確定、[未完了フレームの管理](#frames-in-flight)、Unlit、Canvas、SDR 出力 |
 | `sashiko-renderer-pbr` | 標準の Renderer と Frame、材質評価、ライティング、影、Forward+ と Visibility Buffer、物理露出と履歴 |
 | [`sashiko-renderer-watercolor`](../guides/watercolor.md) | 水彩専用の材質と光、制御マップ、にじみと縁の濃淡、紙の合成 |
 
@@ -67,6 +67,44 @@ Graph ごとに一度だけ `begin(graph.graph_id())` を呼ぶ。`Geometry::wit
 `SceneInput::with_poses` に同じキャッシュを渡す。
 [姿勢の変更と Graph の切り替え](../../crates/sashiko-renderer-pbr/tests/shared_geometry.rs)
 で以前の頂点は再利用しない。
+
+<a id="frames-in-flight"></a>
+
+## 未完了フレームの管理
+
+[`FramesInFlight<T>`](../../crates/sashiko-renderer/src/frames.rs) は一つの `Runtime` に
+提出した描画の ID と、完了まで保持する情報 `T` を提出順に管理する。
+準備時の `frames_in_flight()` と同じ上限でキューを一度確保する。
+画風を切り替えても同じ描画先の上限を共有できる。
+
+1. 表示先の取得や Graph の記録前に `try_reserve()` で空きを確保する。
+   満杯なら描画を見送る。未提出の予約は破棄するだけで取り消せる。
+2. 提出が受理されたら `slot.accept(&receipt, data)` で ID と情報を記録する。
+   以後、公開や提示に失敗しても回収の対象に残る。
+3. `wait_next(runtime, timeout)` は先頭の ID だけを待ち、完了結果と `T` を返す。
+   `None` は空または未完了を表す。両者は `is_empty()` で区別できる。
+   同じ ID の結果を別の場所で受け取らず、キューが空になるまで所有者を維持する。
+
+[Windows の標準描画](../../crates/sashiko-renderer-pbr/src/frame/window.rs)は
+露出の読み戻し情報を `T` に保持する。転送や別のビューの結果は消費しない。
+画像の提示待ちと提示側が保持する画像の寿命は描画の完了と別に扱う。
+
+### WebGPU の Canvas
+
+[`frames::browser`](../../crates/sashiko-renderer/src/frames/browser.rs) は
+`webgpu` を有効にした `wasm32-unknown-unknown` 向けに、読み戻しのない表示を扱う。
+標準の `DEFAULT_CANVAS_FRAMES` は 2 枚。`FramesInFlight<()>` に対して次の順に呼ぶ。
+
+- `poll_canvas(scene)` は待ち時間をゼロにして回収する。`scene` には `Runtime` を直接渡せる。
+  メッシュなども回収する場合は `CanvasScene` を実装し、`collect()` でシーンの解放処理と
+  `Runtime::collect_released_images` を行う。
+- [ブラウザーホスト](game-engine.md#browser-host)の `ready()` では、返された状態の
+  `is_idle()` を呼ぶ。`draw()` では 1 枠でも空いていれば描けるため、直接 `begin(target)` を呼ぶ。
+  空きがない場合と表示サイズがゼロの場合は `None` が返る。
+- 取得した `CanvasSubmission` の `submit` で、ブラウザーに制御を返す前に Graph を提出する。
+  この呼び出しが ID を記録する。返された受領証で各描画方式の更新を確定する。
+- サイズ変更、別の読み戻しを伴う保存、終了の前は `drain_canvas(scene).await` で
+  ブラウザーに制御を返しながらすべて回収する。途中で待機を中止しても未回収の ID は残る。
 
 <a id="watercolor"></a>
 

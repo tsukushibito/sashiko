@@ -82,6 +82,29 @@ def ui(page, url, output):
     painted(page)
     if not page.locator("#fxaa").is_checked() or page.locator("#map").input_value() != "study":
         raise RuntimeError("reset did not restore FXAA and the flower map")
+    # Keep the test page alive long enough to observe the async teardown.
+    # A cached page can resume. A final pagehide during resize must wait for
+    # the Wasm borrow, then close exactly once without scheduling a new draw.
+    page.evaluate("""() => {
+        const destroy = GPUDevice.prototype.destroy;
+        window.closedDevices = 0;
+        GPUDevice.prototype.destroy = function () {
+            ++window.closedDevices;
+            return destroy.call(this);
+        };
+        window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+        const play = document.querySelector("#play");
+        if (play.disabled) throw Error("closed a cached page");
+        const size = document.querySelector("#size");
+        size.selectedIndex = 0;
+        size.dispatchEvent(new Event("change"));
+        if (!play.disabled) throw Error("expected a resize in progress");
+        window.dispatchEvent(new PageTransitionEvent("pagehide"));
+        window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    }""")
+    page.wait_for_function("() => window.closedDevices > 0")
+    if page.evaluate("window.closedDevices") != 1 or not page.locator("#play").is_disabled():
+        raise RuntimeError("unexpected shutdown during resize")
     return adapter
 
 
@@ -179,6 +202,8 @@ def fixed_views(page, url, output):
             if (!lab.ready()) throw Error("resize did not drain the previous scene");
         }""")
         still = frame("odd")
+        lab.evaluate((Path(__file__).with_name("web") / "external.js").read_text(encoding="utf-8"))
+        print("BrowserHost external clock, rejection, retry and retirement passed", flush=True)
         lab.evaluate("lab => lab.pose(1.25, 0.04, 0.215, 7.88)")
         if frame("animated") == still:
             raise RuntimeError("skinned flowers did not move")

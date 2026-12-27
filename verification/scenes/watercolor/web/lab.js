@@ -1,4 +1,5 @@
 import init, { WatercolorLab } from "./watercolor_lab.js";
+import { BrowserHost } from "./browser-host.mjs";
 
 const byId = id => document.getElementById(id);
 const canvas = byId("painting");
@@ -10,9 +11,21 @@ const labels = ["影", "希釈", "色相変化", "色むら", "輪郭の揺れ",
 const gains = [];
 let lab;
 let yaw = 0.04, tilt = 0.215, radius = 7.88;
-let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-let busy = true, dirty = true, previous = 0, drag;
-let raf = 0;
+let busy = true, closing = false, drag;
+const host = new BrowserHost({
+  update(elapsed) {
+    time.valueAsNumber = (time.valueAsNumber + Math.min(0.1, elapsed)) % 4;
+  },
+  draw() {
+    pose();
+    if (!lab.draw()) return false;
+    message("");
+    document.documentElement.dataset.painted = "true";
+    return true;
+  },
+  ready: () => lab.ready(),
+  error: failure,
+}, {playing: !matchMedia("(prefers-reduced-motion: reduce)").matches});
 
 function message(text, failed = false) {
   status.textContent = text;
@@ -21,10 +34,11 @@ function message(text, failed = false) {
 }
 
 function lock(value) {
-  busy = value;
-  for (const control of controls) control.disabled = value;
+  busy = value || closing;
+  if (busy) host.stop();
+  else host.run();
+  for (const control of controls) control.disabled = busy;
   drag = null;
-  previous = 0;
 }
 
 function failure(error) {
@@ -33,14 +47,9 @@ function failure(error) {
   message("描画を続けられません。ページを再読み込みしてください。\n" + error.message, true);
 }
 
-function schedule() {
-  if (!busy && !raf) raf = requestAnimationFrame(frame);
-}
-
 function redraw() {
   delete document.documentElement.dataset.painted;
-  dirty = true;
-  schedule();
+  host.invalidate();
 }
 
 function pose() {
@@ -48,36 +57,9 @@ function pose() {
   byId("seconds").value = time.valueAsNumber.toFixed(2) + " s";
 }
 
-function frame(now) {
-  raf = 0;
-  if (busy) return;
-  try {
-    if (playing && previous) {
-      time.valueAsNumber = (time.valueAsNumber + Math.min(0.1, (now - previous) / 1000)) % 4;
-      dirty = true;
-    }
-    previous = now;
-    if (dirty) {
-      pose();
-      if (lab.draw()) {
-        dirty = false;
-        message("");
-        document.documentElement.dataset.painted = "true";
-      }
-      // Retry with the latest pose when busy. A paused still also needs a
-      // later turn to retire its last submissions.
-      schedule();
-    } else if (playing || !lab.ready()) schedule();
-  } catch (error) {
-    failure(error);
-  }
-}
-
 function play(value) {
-  playing = value;
-  byId("play").textContent = playing ? "一時停止" : "再生";
-  previous = 0;
-  schedule();
+  host.playing = value;
+  byId("play").textContent = value ? "一時停止" : "再生";
 }
 
 function selectView() {
@@ -151,11 +133,12 @@ function installControls() {
     gains.push(input);
   }
   byId("compare").hidden = !WatercolorLab.comparison();
-  byId("play").onclick = () => play(!playing);
+  byId("play").onclick = () => play(!host.playing);
   time.oninput = () => { play(false); redraw(); };
   byId("view").onchange = pbr.onchange = selectView;
-  for (const id of ["size", "fxaa", "map", "file"]) byId(id).onchange = configure;
-  byId("save").onclick = save;
+  for (const id of ["size", "fxaa", "map", "file"])
+    byId(id).onchange = () => { operation = configure(); };
+  byId("save").onclick = () => { operation = save(); };
   byId("reset").onclick = () => {
     yaw = 0.04;
     tilt = 0.215;
@@ -167,7 +150,7 @@ function installControls() {
     byId("file").value = "";
     for (const input of gains) { input.value = 1; input.oninput(); }
     selectView();
-    configure();
+    operation = configure();
   };
   canvas.onpointerdown = event => {
     if (busy || !event.isPrimary) return;
@@ -189,11 +172,10 @@ function installControls() {
   };
   document.addEventListener("keydown", event => {
     if (busy || event.target !== document.body || event.repeat) return;
-    if (event.code === "Space") { event.preventDefault(); play(!playing); }
+    if (event.code === "Space") { event.preventDefault(); play(!host.playing); }
     if (event.code === "KeyR") byId("reset").click();
-    if (event.code === "KeyS" && !event.ctrlKey && !event.metaKey) save();
+    if (event.code === "KeyS" && !event.ctrlKey && !event.metaKey) byId("save").click();
   });
-  document.addEventListener("visibilitychange", () => { previous = 0; redraw(); });
 }
 
 async function open() {
@@ -204,13 +186,16 @@ async function open() {
   if (!response.ok) throw Error("シェーダーを読み込めませんでした。");
   lab = await WatercolorLab.attach(canvas, await response.text());
   installControls();
-  play(playing);
+  play(host.playing);
   await configure();
 }
 
+// Async Wasm calls borrow the Lab until their promise settles. Never consume
+// it in close() during an outstanding capture, resize or initial attach.
+let operation = open().catch(failure);
 window.addEventListener("pagehide", event => {
-  if (event.persisted || !lab || busy) return;
+  if (event.persisted || closing) return;
+  closing = true;
   lock(true);
-  lab.close().catch(console.error);
+  operation.then(() => lab?.close()).catch(console.error);
 });
-open().catch(failure);

@@ -6,24 +6,22 @@ use crate::{
     settings::{self, State},
     still::Still,
     studio::{Plan, Setup, Studio},
-    wait,
 };
 use sashiko_renderer::{
     PipelineResult,
     core::{
         program::ShaderFormat,
-        runtime::{FrameId, Runtime, RuntimeConfig},
+        runtime::{Runtime, RuntimeConfig},
         webgpu::CanvasTarget,
+    },
+    frames::{
+        FramesInFlight,
+        browser::{CanvasScene, DEFAULT_CANVAS_FRAMES},
     },
     mesh::ComputeSkinProgram,
     passes::output::SdrOutput,
 };
-use std::{
-    collections::{BTreeMap, VecDeque},
-    io::Cursor,
-    num::NonZeroUsize,
-    time::Duration,
-};
+use std::{collections::BTreeMap, io::Cursor};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -50,14 +48,10 @@ fn error(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
-// One frame can still be on the GPU when the next animation tick arrives.
-// Keep the same bound for the host queue and the transient resource budget.
-const FRAMES: NonZeroUsize = NonZeroUsize::new(2).unwrap();
-
 struct Session {
     studio: Studio,
     size: [u32; 2],
-    pending: VecDeque<FrameId>,
+    frames: FramesInFlight,
     #[cfg(feature = "memory-profiling")]
     heap: heap::Counters,
 }
@@ -78,7 +72,7 @@ impl Session {
             Still::new(Some(&skin))?,
             Plan {
                 api: RuntimeConfig::WebGpu(Default::default()),
-                frames: FRAMES,
+                frames: DEFAULT_CANVAS_FRAMES,
                 size,
                 // CanvasTarget copies display-encoded bytes to a linear surface.
                 output: SdrOutput::capture(fxaa),
@@ -90,6 +84,7 @@ impl Session {
                 stages,
             },
         )?;
+        let frames = FramesInFlight::new(setup.prep.frames_in_flight())?;
         let RuntimeConfig::WebGpu(config) = setup.api;
         let runtime = Runtime::from_webgpu_device(
             target.device(),
@@ -103,65 +98,48 @@ impl Session {
         Ok(Self {
             studio,
             size,
-            pending: VecDeque::with_capacity(FRAMES.get()),
+            frames,
             #[cfg(feature = "memory-profiling")]
             heap: heap::Counters::default(),
         })
     }
 
-    fn poll(&mut self) -> PipelineResult<bool> {
-        if !self.pending.is_empty() {
-            #[cfg(feature = "memory-profiling")]
-            let before = Snapshot::now();
-            while let Some(&id) = self.pending.front() {
-                let Some(done) = self.studio.runtime.wait_for_frame(id, Duration::ZERO)? else {
-                    break;
-                };
-                drop(done);
-                self.pending.pop_front();
-                self.studio.collect()?;
-            }
-            #[cfg(feature = "memory-profiling")]
-            self.heap.retire.accumulate(Snapshot::now().since(before));
-        }
-        Ok(self.pending.is_empty())
-    }
-
-    async fn drain(&mut self) -> PipelineResult<()> {
-        while let Some(&id) = self.pending.front() {
-            wait(&mut self.studio.runtime, id).await?;
-            self.pending.pop_front();
-            self.studio.collect()?;
-        }
-        Ok(())
+    fn ready(&mut self) -> PipelineResult<bool> {
+        #[cfg(feature = "memory-profiling")]
+        let before = Snapshot::now();
+        let idle = self.frames.poll_canvas(&mut self.studio)?.is_idle();
+        #[cfg(feature = "memory-profiling")]
+        self.heap.retire.accumulate(Snapshot::now().since(before));
+        Ok(idle)
     }
 
     fn present(&mut self, state: State, target: &mut CanvasTarget) -> PipelineResult<bool> {
-        self.poll()?;
-        if self.pending.len() == FRAMES.get() {
-            return Ok(false);
-        }
         #[cfg(feature = "memory-profiling")]
         let before = Snapshot::now();
-        let Some(canvas) = target.begin_frame()? else {
-            return Ok(false);
-        };
+        let status = self.frames.poll_canvas(&mut self.studio)?;
+        #[cfg(feature = "memory-profiling")]
+        let polled = Snapshot::now();
+        #[cfg(feature = "memory-profiling")]
+        self.heap.retire.accumulate(polled.since(before));
+        let canvas = status.begin(target)?;
         #[cfg(feature = "memory-profiling")]
         let acquired = Snapshot::now();
         #[cfg(feature = "memory-profiling")]
+        self.heap.acquire.accumulate(acquired.since(polled));
+        let Some(canvas) = canvas else {
+            return Ok(false);
+        };
+        #[cfg(feature = "memory-profiling")]
         let mut compiled = acquired;
-        let (sent, _) = self.studio.queue(state, false, |rt, plan| {
+        self.studio.queue(state, false, |rt, plan| {
             #[cfg(feature = "memory-profiling")]
             {
                 compiled = Snapshot::now();
             }
-            rt.submit_to_canvas(plan, canvas)
+            canvas.submit(rt, plan)
         })?;
-        self.pending.push_back(sent.id());
-        drop(sent);
         #[cfg(feature = "memory-profiling")]
         {
-            self.heap.acquire.accumulate(acquired.since(before));
             self.heap.graph.accumulate(compiled.since(acquired));
             self.heap.submit.accumulate(Snapshot::now().since(compiled));
         }
@@ -169,7 +147,7 @@ impl Session {
     }
 
     async fn capture(&mut self, state: State) -> PipelineResult<Vec<u8>> {
-        self.drain().await?;
+        self.frames.drain_canvas(&mut self.studio).await?;
         let (sent, read) = self.studio.queue(state, true, Runtime::submit)?;
         let mut frame = self.studio.runtime.wait_for_webgpu_frame(sent.id()).await?;
         let [w, h] = self.size;
@@ -195,8 +173,10 @@ pub struct WatercolorLab {
 
 impl WatercolorLab {
     async fn release(&mut self) -> PipelineResult<()> {
-        if let Some(mut scene) = self.session.take() {
-            scene.drain().await?;
+        if let Some(scene) = &mut self.session {
+            scene.frames.drain_canvas(&mut scene.studio).await?;
+        }
+        if let Some(scene) = self.session.take() {
             scene.studio.finish()?;
         }
         Ok(())
@@ -306,7 +286,7 @@ impl WatercolorLab {
         self.session
             .as_mut()
             .ok_or_else(|| JsError::new("not configured"))?
-            .poll()
+            .ready()
             .map_err(error)
     }
 

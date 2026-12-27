@@ -271,6 +271,52 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 ホストは描画先、イベントループ、ゲーム操作を受け付けるビューを所有する。Sashiko の標準ホストを使うとゲームを単体で起動できる。組み込み時はホストが経過時間で進める更新、単一 tick の更新、現在の状態の描画を個別に呼ぶ。停止中の編集や提示の再試行でも tick は進まない。
 
+<a id="browser-host"></a>
+
+### ブラウザーの画面更新
+
+Windows の [`WindowHost`](../../crates/sashiko/src/window.rs) と同様に、ブラウザーでも
+標準のループを使うか、既存のループから駆動するかを選べる。
+[`browser-host.mjs`](../../crates/sashiko/web/browser-host.mjs) をアプリと一緒に配布する。
+この ES モジュールは PBR、Wasm の生成コード、特定の UI に依存しない。
+
+```js
+import { BrowserHost } from "./browser-host.mjs";
+
+const host = new BrowserHost({
+  update: seconds => game.advance(seconds),
+  draw: () => scene.draw(),
+  ready: () => scene.ready(),
+  error: error => showError(error),
+});
+host.run();
+```
+
+`run()` は `requestAnimationFrame` に合わせて 1 回に最大 1 枚描く。
+`stop()` で自動更新を外すと、ホストアプリから `host.frame(now)` に同じ単位の
+時刻（ミリ秒）を渡せる。描画を提出したときだけ `true` が返る。
+`host.needsFrame` が偽なら、再生か次の変更まで呼び出しを休める。
+自動実行中に手動で駆動することはできない。
+
+| アプリが渡す同期処理 | ホストの動作 |
+| --- | --- |
+| `update(seconds)` | 前の更新からの秒数を渡す。開始、再生再開、自動更新でのタブ復帰の初回は 0。固定 tick、入力の消費、補間、長時間停止後の扱いはゲームが決める。 |
+| `draw()` | 完了分を回収して最新状態を描く。未提出なら `false` を返す。次の機会に `update` を重ねず再試行する。 |
+| `ready()` | 描画しない回も未完了の提出を回収する。すべて回収したら `true` を返す。 |
+| `error(error)`（任意） | 自動実行時に例外が起きると、ループを止めてから通知する。手動実行時は呼び出し元に例外が伝わる。 |
+
+`host.playing = false` で時間を止めても、`host.invalidate()` で編集結果を再描画できる。
+複数の変更は次の描画にまとめ、再試行と回収を終えると自動更新は休止する。
+`host.setMaxFps(30)` で新しい更新を毎秒 30 回に制限し、`null` で解除する。
+上限は生成時にも第 2 引数の `{playing: false, maxFps: 30}` のように指定できる。
+再描画、再試行、回収は上限を待たない。
+
+`stop()` は GPU の完了を待たない。保存やサイズ変更の前に自動更新を外し、
+[提出済みの描画を回収](renderer-pipelines.md#frames-in-flight)してから処理する。
+完了後は `invalidate()` と `run()` で再開できる。
+[Watercolor Lab の組み込み例](../../verification/scenes/watercolor/web/lab.js)では、
+アプリが再生時刻、カメラ、画材の設定と UI を受け持つ。
+
 <a id="fixed-input"></a>
 
 ### 固定更新の入力

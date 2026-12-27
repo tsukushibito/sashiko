@@ -186,6 +186,19 @@ foreach ($features in @('vulkan,d3d12,memory-profiling', 'vulkan,d3d12,memory-pr
 build/cookを終えてからGPU受入を実行し、ログ・binary hash・source commit・featureと未実行範囲を保存する。
 構造上の走査回数削減やCPU小負荷の比較を、通常Bistroの速度改善やGPU/FPSの結果へ読み替えない。
 
+## フレーム管理
+
+[標準のブラウザーホスト](../design/game-engine.md#browser-host)のイベント順は
+`node --test crates/sashiko/web/browser-host.test.mjs` で検査する。
+[描画の予約と回収](../design/renderer-pipelines.md#frames-in-flight)の単体試験は
+`cargo xtask test -p sashiko-renderer --test frames` で実行する。
+Windows で次の実機試験を行うと、ほかの提出と完了結果を取り違えないこと、
+再利用中の Rust ヒープ操作がないことを両 API で確認できる。
+
+```powershell
+cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling --test frames -- --ignored --test-threads=1
+```
+
 <a id="webgpu-tests"></a>
 
 ## WebGPU のブラウザ実機試験
@@ -206,7 +219,7 @@ WebDriver を使わずにインストール済みのブラウザで実行する�
 Python の Playwright があれば、`cargo xtask verify webgpu --channel chrome`
 でビルドから実機テストの判定まで自動化できる。Edge は `--channel msedge` を指定する。
 水彩は [Watercolor Lab の手順](../guides/watercolor.md#watercolor-webgpu)で
-実機の Canvas、固定時刻の画像、表示変換前の画素、PBR との切り替えを確認する。
+実機の Canvas、自動更新と外部駆動、固定時刻の画像、表示変換前の画素、PBR との切り替えを確認する。
 Windows の CI は Playwright に固定した Chromium を使い、`--channel chromium --software --development-validation` で同じテストを実行する。GPU を持たないランナーでは ANGLE の画面合成に WARP、WebGPU の描画に SwiftShader を使う。
 
 <a id="as-test"></a>

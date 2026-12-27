@@ -28,6 +28,8 @@ push と PR のアセット検査では Linux でソース、ツールの固定�
 push と PR では、全構成を選んだ場合も macOS のランナーを使いません。
 WebGPU ジョブは標準描画、水彩単独と PBR 比較ありの Watercolor Lab の配布構成、
 比較版の画素検査とメモリ計測用のコードを Wasm 向けに検査します。
+同じジョブで [BrowserHost のテスト](../../crates/sashiko/web/browser-host.test.mjs)に
+時刻を指定し、停止、再試行、更新頻度の制限を確認します。
 [Chrome・Edge の実機確認](../guides/watercolor.md#watercolor-webgpu)は別に実施します。
 macOS 26（Arm64）での Core Audio 出力のビルド、機器に依存しない音声試験と物理の再生試験は、手動実行の `macos-audio` ジョブで確認します。
 シェーダー生成物と macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。

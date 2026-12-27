@@ -14,9 +14,10 @@ from threading import Thread
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[2]
 WEB = LAB / "web"
+HOST = ROOT / "crates/sashiko/web/browser-host.mjs"
 SHADERS = ROOT / "crates/sashiko-renderer-watercolor/cooked/webgpu"
 STATIC = ("index.html", "lab.css", "lab.js")
-FILES = (*STATIC, "watercolor_lab.js", "watercolor_lab_bg.wasm", "shaders.json")
+FILES = (*STATIC, HOST.name, "watercolor_lab.js", "watercolor_lab_bg.wasm", "shaders.json")
 
 
 def read(path, digest):
@@ -79,6 +80,7 @@ def build(args, site):
                     "--out-dir", site, modules[0]], cwd=ROOT, check=True)
     for filename in STATIC:
         shutil.copyfile(WEB / filename, site / filename)
+    (site / HOST.name).write_text(HOST.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     (site / "shaders.json").write_text(json.dumps(stages, separators=(",", ":")), encoding="utf-8")
     print(f"Watercolor Lab ({', '.join(features)}): {len(stages)} WGSL modules in {site}", flush=True)
 
@@ -93,7 +95,8 @@ def single_file(site):
         return source.replace(ref, f'"data:{mime};base64,{data}"')
 
     script = (site / "lab.js").read_text(encoding="utf-8")
-    for name, mime in (("watercolor_lab.js", "text/javascript"), ("watercolor_lab_bg.wasm", "application/wasm"),
+    for name, mime in ((HOST.name, "text/javascript"), ("watercolor_lab.js", "text/javascript"),
+                       ("watercolor_lab_bg.wasm", "application/wasm"),
                        ("shaders.json", "application/json")):
         script = embed(script, name, mime)
     html = embed((site / "index.html").read_text(encoding="utf-8"), "lab.css", "text/css")
@@ -107,6 +110,8 @@ def single_file(site):
 
 
 class LabFiles(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
+
     def send_head(self):
         name = self.path.split("?", 1)[0]
         if name != "/" and name not in ("/" + f for f in FILES):
