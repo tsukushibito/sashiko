@@ -67,7 +67,7 @@
 - **クレート間の統合**　[制作機能の分離と比較結果](runtime.md#crate-integration)。独立ゲームを実行し、谷の通常版・計測版には制作クレートが入らないことを確認した。再編前後の操作記録と両 API のカメラ切り替え画像が一致。固定キャンプの定常 240 枚ではヒープ操作と描画資源の生成・破棄が 0 回。Vulkan 起動時の大きなメモリ使用量は別に調査中。
 - **描画と表示**　[Bistro の入力](bistro.md#bistro-assets)を検査し、[標準昼景](scenes.md#standard-daylight)では晴天の照度とグレー板の輝度を照合した。
 - **提示間隔**　[「残響の谷」の提示間隔](world.md#valley-pacing)はアプリが提示要求の受理を確認した時刻から求めた。モニターの表示時刻は未計測。[Vulkan の表示試験](backends.md#windows-display)で一度起きた長時間停止の原因は未特定（`sashiko-1ji`）。
-- **メモリ**　[Renderer の定常フレーム](rendergraph.md#通常フレームのメモリ規約と実装)では、準備した容量内で Rust のヒープ操作と Renderer によるネイティブ資源の生成・破棄が各 0 回の区間を確認した。[区画の読み込みと表示を含むゲーム全体](world.md#capacity-policy)には CPU ヒープ操作が残る。WebGPU Runtime の確保回数は未計測。
+- **メモリ**　[Renderer の定常フレーム](rendergraph.md#通常フレームのメモリ規約と実装)では、準備した容量内で Rust のヒープ操作と Renderer によるネイティブ資源の生成・破棄が各 0 回の区間を確認した。[区画の読み込みと表示を含むゲーム全体](world.md#capacity-policy)には CPU ヒープ操作が残る。[WebGPU の水彩](renderer.md#watercolor-webgpu-results)は再利用する GPU 資源の作り直しが 0 回。提出と完了通知を含む Rust の確保と解放は各 16 回、各 264 B/枚で、ゼロ目標は未達（`sashiko-vnr6`）。
 
 各節の件数・性能・未実施項目は、記載した版、入力、機材、構成、計測区間に限る。過去の比較値を使うときはその条件を揃える。
 実行方法は [開発ガイド](../development/workflow.md)、設計上の保証と制約は [文書索引](../README.md)から参照できる。
