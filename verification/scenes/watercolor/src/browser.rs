@@ -1,4 +1,4 @@
-//! One prepared scene and one outstanding submission per Canvas.
+//! One prepared scene and at most two outstanding submissions per Canvas.
 //! Only setup, reconfiguration, PNG capture and shutdown await a specific frame.
 use crate::{
     control::Map,
@@ -11,12 +11,19 @@ use crate::{
 use sashiko_renderer::{
     PipelineResult,
     core::{
+        program::ShaderFormat,
         runtime::{FrameId, Runtime, RuntimeConfig},
         webgpu::CanvasTarget,
     },
+    mesh::ComputeSkinProgram,
     passes::output::SdrOutput,
 };
-use std::{collections::BTreeMap, io::Cursor};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io::Cursor,
+    num::NonZeroUsize,
+    time::Duration,
+};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -43,10 +50,14 @@ fn error(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
+// One frame can still be on the GPU when the next animation tick arrives.
+// Keep the same bound for the host queue and the transient resource budget.
+const FRAMES: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+
 struct Session {
     studio: Studio,
     size: [u32; 2],
-    pending: Option<FrameId>,
+    pending: VecDeque<FrameId>,
     #[cfg(feature = "memory-profiling")]
     heap: heap::Counters,
 }
@@ -60,10 +71,14 @@ impl Session {
         state: State,
         map: Option<&Map>,
     ) -> PipelineResult<Self> {
+        // Keep bind vertices resident. Shadow and color passes consume the same
+        // posed stream, including when the host switches to Forward+.
+        let skin = ComputeSkinProgram::import(ShaderFormat::Wgsl, &stages.read("skin.comp.wgsl")?)?;
         let setup = Setup::plan(
-            Still::new()?,
+            Still::new(Some(&skin))?,
             Plan {
                 api: RuntimeConfig::WebGpu(Default::default()),
+                frames: FRAMES,
                 size,
                 // CanvasTarget copies display-encoded bytes to a linear surface.
                 output: SdrOutput::capture(fxaa),
@@ -88,38 +103,42 @@ impl Session {
         Ok(Self {
             studio,
             size,
-            pending: None,
+            pending: VecDeque::with_capacity(FRAMES.get()),
             #[cfg(feature = "memory-profiling")]
             heap: heap::Counters::default(),
         })
     }
 
     fn poll(&mut self) -> PipelineResult<bool> {
-        if self.pending.is_some() {
+        if !self.pending.is_empty() {
             #[cfg(feature = "memory-profiling")]
             let before = Snapshot::now();
-            if let Some(done) = self.studio.runtime.poll_frame()? {
+            while let Some(&id) = self.pending.front() {
+                let Some(done) = self.studio.runtime.wait_for_frame(id, Duration::ZERO)? else {
+                    break;
+                };
                 drop(done);
-                self.pending = None;
+                self.pending.pop_front();
                 self.studio.collect()?;
             }
             #[cfg(feature = "memory-profiling")]
             self.heap.retire.accumulate(Snapshot::now().since(before));
         }
-        Ok(self.pending.is_none())
+        Ok(self.pending.is_empty())
     }
 
     async fn drain(&mut self) -> PipelineResult<()> {
-        if let Some(id) = self.pending {
+        while let Some(&id) = self.pending.front() {
             wait(&mut self.studio.runtime, id).await?;
-            self.pending = None;
+            self.pending.pop_front();
             self.studio.collect()?;
         }
         Ok(())
     }
 
     fn present(&mut self, state: State, target: &mut CanvasTarget) -> PipelineResult<bool> {
-        if !self.poll()? {
+        self.poll()?;
+        if self.pending.len() == FRAMES.get() {
             return Ok(false);
         }
         #[cfg(feature = "memory-profiling")]
@@ -138,7 +157,7 @@ impl Session {
             }
             rt.submit_to_canvas(plan, canvas)
         })?;
-        self.pending = Some(sent.id());
+        self.pending.push_back(sent.id());
         drop(sent);
         #[cfg(feature = "memory-profiling")]
         {
@@ -281,6 +300,7 @@ impl WatercolorLab {
         Ok(())
     }
 
+    /// Reclaim finished frames and report whether all submissions have retired.
     pub fn ready(&mut self) -> Result<bool, JsError> {
         self.target.check_device().map_err(error)?;
         self.session
@@ -290,6 +310,8 @@ impl WatercolorLab {
             .map_err(error)
     }
 
+    /// Submit the latest pose if there is room. Retry on a later animation tick
+    /// if both slots are busy or the Canvas is temporarily unavailable.
     pub fn draw(&mut self) -> Result<bool, JsError> {
         self.session
             .as_mut()

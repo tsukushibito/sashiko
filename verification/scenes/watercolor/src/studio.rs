@@ -3,7 +3,7 @@
 use crate::reference::Reference;
 use crate::{
     artist::Artist,
-    control::Map,
+    control::{Map, wash},
     settings::State,
     still::{self, Still},
     wait,
@@ -49,6 +49,7 @@ pub struct Sample {
 
 pub struct Plan<'a> {
     pub api: RuntimeConfig,
+    pub frames: NonZeroUsize,
     pub size: [u32; 2],
     pub output: SdrOutput,
     pub map: Option<&'a Map>,
@@ -78,7 +79,7 @@ fn padded([w, h]: [u32; 2]) -> u64 {
 impl Setup {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn prepare(opts: &Options, size: [u32; 2], display: bool) -> PipelineResult<Self> {
-        Self::with_scene(opts, size, display, Still::new()?)
+        Self::with_scene(opts, size, display, Still::new(None)?)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -92,6 +93,7 @@ impl Setup {
             scene,
             Plan {
                 api: opts.api,
+                frames: NonZeroUsize::MIN,
                 size,
                 output: if display {
                     SdrOutput::display(opts.fxaa)
@@ -110,7 +112,7 @@ impl Setup {
     pub fn plan(scene: Still, plan: Plan<'_>) -> PipelineResult<Self> {
         let size = plan.size;
         let mut api = plan.api;
-        let mut prep = Preparation::new(NonZeroUsize::MIN);
+        let mut prep = Preparation::new(plan.frames);
         let artist = plan
             .watercolor
             .then(|| Artist::prepare(&scene, &plan, &mut prep))
@@ -134,11 +136,22 @@ impl Setup {
         } else {
             0
         };
-        let ctrl = plan.map.map_or(0, |map| padded(map.size));
+        // prepare_gpu uploads every mesh together, including resident skin bind
+        // streams. The graph's inline upload budget excludes these owned bytes.
+        let mut meshes = 0_u64;
+        for object in &scene.objects {
+            meshes = meshes
+                .checked_add(scene.meshes.geometry(object.mesh)?.byte_len())
+                .ok_or("mesh upload size overflow")?;
+        }
+        // Control images are uploaded separately, one per submission.
+        let ctrl = plan
+            .map
+            .map_or(0, |map| padded(map.size).max(padded(wash::EXTENT)));
         api.fit_preparation(
             &prep,
-            ctrl.max(prep.graph_requirements().upload_bytes as u64)
-                .max(4 << 20),
+            ctrl.max(meshes)
+                .max(prep.graph_requirements().upload_bytes as u64),
             readback,
         )?;
         let limits = prep.runtime_limits(Default::default())?;

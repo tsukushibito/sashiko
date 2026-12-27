@@ -35,7 +35,7 @@ def shaders(output, compare):
               if name.endswith(".wgsl")}
     standard = json.loads((ROOT / "crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json")
                           .read_bytes())["standard_modules"]
-    for module in ("output/sdr.frag", "output/sdr_fxaa.frag"):
+    for module in ("output/sdr.frag", "output/sdr_fxaa.frag", "skin.comp"):
         stages[module + ".wgsl"] = read(SHADERS / (module + ".wgsl"), standard[module])
     if compare:
         material = output / "comparison"
@@ -127,6 +127,7 @@ def main():
     parser.add_argument("--no-build", action="store_true", help="reuse this output's existing site")
     parser.add_argument("--single-file", action="store_true", help="also export an offline watercolor-lab.html")
     parser.add_argument("--frames", type=int, help="measure animated frames instead of running image checks")
+    parser.add_argument("--playback", action="store_true", help="measure the live Lab animation with --frames")
     parser.add_argument("--warmup", type=int, help="frames before measurement (default 120)")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--serve", type=int, metavar="PORT")
@@ -134,6 +135,8 @@ def main():
     args = parser.parse_args()
     if args.frames is not None and (not args.channel or not 2 <= args.frames <= 10000):
         parser.error("--frames requires --channel and 2..10000 frames")
+    if args.playback and not args.frames:
+        parser.error("--playback requires --frames")
     if args.warmup is not None and (not args.frames or not 1 <= args.warmup <= 10000):
         parser.error("--warmup requires --frames and 1..10000 frames")
     if args.no_build and (args.pbr_compare or args.development_validation or args.memory_profiling):
@@ -154,7 +157,8 @@ def main():
             from web_check import verify
             Thread(target=server.serve_forever, daemon=True).start()
             try:
-                verify(url, args.channel, args.output / args.channel, args.frames, args.warmup or 120, standalone)
+                verify(url, args.channel, args.output / args.channel, args.frames, args.warmup or 120,
+                       standalone, playback=args.playback)
             finally:
                 server.shutdown()
         else:

@@ -25,7 +25,8 @@ cargo run --locked --release -p watercolor-lab --no-default-features --features 
 一つ、`all` で全形式を選べる。`webgpu` 単独では [WGSL 変換](../development/shaders.md#webgpu-用-wgsl-の生成と検証)
 に必要な SPIR-V を一時領域で補える。
 別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
-水彩クレートだけを使って表示を自前で行う場合は `--with-output` を省ける。
+`--with-output` では共通の SDR 出力もクックする。WebGPU では Lab が花の変形に使う
+`skin.comp.wgsl` も含む。水彩の 7 段だけが必要なら `--with-output` を省ける。
 `cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
 
 <a id="watercolor-webgpu"></a>
@@ -87,9 +88,16 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compar
 [ブラウザーホスト](../../verification/scenes/watercolor/src/browser.rs) は Canvas と同じデバイスで
 Graph を実行する。`CanvasTarget::begin_frame` で表示先を取得し、
 `SdrOutput::capture` の符号化済み RGBA8 画像を Graph の出力に指定する。
-`Runtime::submit_to_canvas` で描画と表示をまとめて提出し、次の描画前に完了を確認する。
-これで提示用の予備画像を省ける。CPU への読み戻しは PNG を要求したときだけ行う。
-解像度、FXAA、マップの変更時には前の描画を回収してシーンを再準備する。
+`Runtime::submit_to_canvas` で描画と表示をまとめて提出する。花の変形には
+`ComputeSkinProgram` を使い、頂点とウェイトを GPU に常駐させて毎回の姿勢を関節行列で渡す。
+ネイティブ版の Lab は引き続き CPU で変形する。
+
+ブラウザー版の `draw()` は完了分を回収してから、最大 2 枚まで提出する。
+毎回の `requestAnimationFrame` で描くのは 1 枚まで。2 枚とも未完了の場合や
+Canvas が利用できない場合は `false` を返し、次の更新で最新の姿勢を描く。
+`ready()` は未完了の描画がなくなると `true` を返す。一時停止時も回収が終わるまで呼ぶ。
+PNG の保存、解像度・FXAA・制御マップの変更、終了時は未完了の描画をすべて回収する。
+CPU への読み戻しは PNG を要求したときだけ行う。
 デバイスを喪失した場合はページを再読み込みする。
 
 ### ブラウザーでの検証と計測
@@ -108,7 +116,9 @@ $env:PYTHONPATH = (Resolve-Path .tools/playwright-1.65.0).Path
 
 ```powershell
 cargo xtask verify watercolor-webgpu --output "$taskRun/checks" --channel chrome --development-validation --pbr-compare
-cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel chrome --warmup 120 --frames 3000
+cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel chrome --playback --warmup 120 --frames 3000
+cargo xtask verify watercolor-webgpu --output "$taskRun/offline" --channel chrome --single-file --playback --warmup 120 --frames 3000
+cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel chrome --no-build --warmup 120 --frames 3000
 cargo xtask verify watercolor-webgpu --output "$taskRun/memory" --channel chrome --warmup 120 --frames 600 --memory-profiling
 cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge --no-build --warmup 120 --frames 3000
 ```
@@ -117,14 +127,27 @@ cargo xtask verify watercolor-webgpu --output "$taskRun/timing" --channel msedge
 `--frames` を省くと [操作と固定姿勢の試験](../../verification/scenes/watercolor/web_check.py)を行い、
 指定した出力先の `chrome/` または `msedge/` に PNG と `report.json` を保存する。
 固定姿勢では、提示直後の Canvas と PNG に保存した画像の全画素を照合する。
+同じターンで異なる姿勢を 2 枚提出し、3 枚目が見送られ、最後の姿勢が保存されることも確認する。
 `--single-file` も指定すると、通常の操作試験に続いてネットワークを無効化し、
 単一 HTML を直接開いて操作し、両方で保存した PNG の一致を検査する。
 `--development-validation` では同時に描いた 2 台のカメラ、平行投影、折り目、
 乾いた境界と細線を表示変換前の RGBA16F でも検査する。
 
-`--frames` を指定すると、1920×1080、FXAA 有効で花の姿勢を毎回変え、
-[計測結果](../verification/renderer.md#watercolor-webgpu-results)を `measurement.json` に記録する。
-1 枚ずつ Canvas へ提出し、キューの完了通知を待って回収する。PNG の保存は行わない。
+`--frames` を指定した[計測](../verification/renderer.md#watercolor-webgpu-results)では
+1920×1080、FXAA 有効で花を動かす。PNG は保存しない。
+
+- `--playback` を付けると、配布版の再生ボタンを押し、キューの完了待ちを追加せずに
+  `playback.json` を記録する。既定ではローカル配信、`--single-file` を併用すると
+  ネットワークを無効にして単一 HTML を直接開く。結果の `source` で両者を区別できる。
+  `submissions_per_second` は最初から最後の `GPUQueue.submit`
+  までの秒数で提出間隔の数を割った値。`raf_per_second` は同じ区間のブラウザーの更新頻度、
+  `skipped_raf` はコールバックが来ても提出しなかった回数。ブラウザー自体が更新しなかった
+  時間は見送り回数に入らない。長い間隔は `submission_interval_ms` の分布と
+  25 ms 超の回数で確認する。モニターに表示された時刻は測っていない。
+- `--playback` を省くと、1 枚ずつ Canvas へ提出し、キューの完了通知を待って回収する。
+  `measurement.json` に各区間の時間と、計測用ビルドではメモリの集計を記録する。
+
+1 枚ずつ測るときは、花の姿勢を毎回 1/60 秒進める。
 時間は提出まで、完了通知と回収まで、連続する描画の開始間隔に分ける。
 初期設定、801×451 への変更、元の寸法への復帰も別に測る。
 メモリ計測時は Rust のヒープ操作と、ブラウザーに対する資源作成などの呼び出しを数える。

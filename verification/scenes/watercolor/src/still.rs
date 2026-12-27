@@ -5,7 +5,7 @@ use sashiko_renderer::{
     camera::{Camera, Projection},
     geometry::{SurfaceVertex, Transform},
     instance::{Instance, MaterialSlot},
-    mesh::{JointWeights, MeshCapacity, MeshData, Meshes},
+    mesh::{ComputeSkinProgram, JointWeights, MeshCapacity, MeshData, Meshes},
 };
 use std::f32::consts::{PI, TAU};
 
@@ -56,7 +56,7 @@ pub struct Still {
 }
 
 impl Still {
-    pub fn new() -> PipelineResult<Self> {
+    pub fn new(skin: Option<&ComputeSkinProgram>) -> PipelineResult<Self> {
         let mut model = Model::default();
         table::make(&mut model);
         flowers::bouquet(&mut model);
@@ -68,7 +68,12 @@ impl Still {
         let mut paints = Vec::new();
         for p in model.parts {
             let data = if p.moving {
-                MeshData::skinned_surface(&p.points, &p.indices, flowers::JOINTS, &p.weights)?
+                let mesh =
+                    MeshData::skinned_surface(&p.points, &p.indices, flowers::JOINTS, &p.weights)?;
+                match skin {
+                    Some(program) => mesh.with_compute_skin(program)?,
+                    None => mesh,
+                }
             } else {
                 MeshData::surface(&p.points, &p.indices)?
             };

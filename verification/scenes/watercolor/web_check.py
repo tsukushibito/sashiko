@@ -119,10 +119,21 @@ def fixed_views(page, url, output):
         return WatercolorLab.attach(document.querySelector('canvas'), stages);
     }""")
 
-    def frame(name, view=0, pbr=False):
-        data = lab.evaluate("""async (lab, [view, pbr]) => {
+    comparison = page.evaluate("async () => (await import('./watercolor_lab.js')).WatercolorLab.comparison()")
+
+    def frame(name, view=0, pbr=False, *, overlap=False):
+        data = lab.evaluate("""async (lab, [view, pbr, overlap, comparison]) => {
+            // Keep both submissions in the same task. No completion callback
+            // can run before we test the bound and sample the newest pose.
+            if (overlap) {
+                lab.view(0, comparison);
+                lab.pose(1.25, 0.04, 0.215, 7.88);
+                if (!lab.draw()) throw Error("first pose was not accepted");
+                lab.pose(4, 0.04, 0.215, 7.88);
+            }
             lab.view(view, pbr);
-            if (!lab.draw()) throw Error("previous frame not retired");
+            if (!lab.draw()) throw Error("display pose was not accepted");
+            if (overlap && (lab.ready() || lab.draw())) throw Error("expected two occupied slots");
             // Snapshot before yielding to the compositor. capture() subsequently
             // re-renders via readback, independently of the Canvas display pass.
             const canvas = document.querySelector("canvas");
@@ -135,6 +146,7 @@ def fixed_views(page, url, output):
             };
             const shown = pixels(canvas);
             const png = await lab.capture();
+            if (!lab.ready()) throw Error("capture did not retire outstanding frames");
             const bitmap = await createImageBitmap(new Blob([png], {type: "image/png"}));
             const expected = pixels(bitmap);
             bitmap.close();
@@ -148,7 +160,7 @@ def fixed_views(page, url, output):
                 reader.onerror = () => reject(reader.error);
                 reader.readAsDataURL(new Blob([png]));
             });
-        }""", [view, pbr])
+        }""", [view, pbr, overlap, comparison])
         png = base64.b64decode(data, validate=True)
         (output / (name + ".png")).write_bytes(png)
         return png
@@ -156,13 +168,16 @@ def fixed_views(page, url, output):
     try:
         lab.evaluate("lab => lab.configure(1920, 1080, true)")
         baseline = frame("flowers")
-        if page.evaluate("async () => (await import('./watercolor_lab.js')).WatercolorLab.comparison()"):
+        if comparison:
             if baseline == frame("flowers-pbr", pbr=True):
                 raise RuntimeError("PBR must have a distinct image")
-        lab.evaluate("lab => lab.pose(4, 0.04, 0.215, 7.88)")
-        if frame("loop") != baseline:
+        if frame("loop", overlap=True) != baseline:
             raise RuntimeError("loop or pipeline switch drifted")
-        lab.evaluate("lab => lab.configure(801, 451, false)")
+        lab.evaluate("""async lab => {
+            if (!lab.draw() || !lab.draw()) throw Error("could not fill slots before resize");
+            await lab.configure(801, 451, false);
+            if (!lab.ready()) throw Error("resize did not drain the previous scene");
+        }""")
         still = frame("odd")
         lab.evaluate("lab => lab.pose(1.25, 0.04, 0.215, 7.88)")
         if frame("animated") == still:
@@ -184,6 +199,9 @@ def fixed_views(page, url, output):
             png = frame(f"thin-{width}x{height}")
             if struct.unpack(">II", png[16:24]) != (width, height):
                 raise RuntimeError("single-pixel dimension was not preserved")
+        lab.evaluate("""lab => {
+            if (!lab.draw() || !lab.draw()) throw Error("could not fill slots before release");
+        }""")
         if lab.evaluate("lab => typeof lab.verify_pixels === 'function'"):
             lab.evaluate("lab => lab.verify_pixels()")
             print("WebGPU linear pixel checks passed", flush=True)
@@ -208,7 +226,7 @@ def check_memory(report):
         print(f"Rust zero-heap target unmet (includes wgpu and callbacks): {heap['total']}", flush=True)
 
 
-def verify(url: str, channel: str, output: Path, frames=None, warmup=120, standalone=None):
+def verify(url: str, channel: str, output: Path, frames=None, warmup=120, standalone=None, *, playback=False):
     output.mkdir(parents=True, exist_ok=True)
     failures = []
     with sync_playwright() as playwright:
@@ -223,14 +241,23 @@ def verify(url: str, channel: str, output: Path, frames=None, warmup=120, standa
             observe(page)
             report = {"channel": channel, "version": browser.version}
             if frames:
-                canvas(page, url)
-                script = Path(__file__).with_name("web") / "measure.js"
+                if playback:
+                    if standalone:
+                        page.context.set_offline(True)
+                    page.goto(standalone.as_uri() if standalone else url)
+                    report["source"] = "single-file" if standalone else "site"
+                    painted(page)
+                    page.locator("#size").select_option(label="1920 × 1080")
+                    painted(page)
+                else:
+                    canvas(page, url)
+                script = Path(__file__).with_name("web") / ("playback.js" if playback else "measure.js")
                 report.update(page.evaluate(script.read_text(encoding="utf-8"), [frames, warmup]))
                 report["adapter"] = hardware(page)
-                if report["heap"] is not None:
+                if not playback and report["heap"] is not None:
                     report["rust_heap_free"] = not any(report["heap"]["total"])
                 print(json.dumps(report), flush=True)
-                name = "measurement.json"
+                name = "playback.json" if playback else "measurement.json"
             else:
                 report["adapter"] = ui(page, url, output)
                 if standalone:
@@ -256,7 +283,7 @@ def verify(url: str, channel: str, output: Path, frames=None, warmup=120, standa
                 raise RuntimeError("\n".join(failures))
             (output / name).write_text(json.dumps(report, indent=2), encoding="utf-8")
             if frames:
-                if report["heap"] is not None:
+                if not playback and report["heap"] is not None:
                     check_memory(report)
                 print(f"Watercolor Lab measurement recorded on {channel}", flush=True)
             else:

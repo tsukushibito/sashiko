@@ -15,7 +15,8 @@ REVIEW = CRATE / "shaders.sha256"
 NATIVE = ("vulkan", "d3d12")
 EXT = {"vulkan": "spv", "d3d12": "dxil", "webgpu": "wgsl"}
 SPIRV = ["-spirv", "-fspv-target-env=vulkan1.1", "-fvk-stage-io-order=decl"]
-OUTPUT = ("output/sdr.frag", "output/sdr_linear.frag", "output/sdr_fxaa.frag", "output/sdr_fxaa_linear.frag")
+SDR = ("output/sdr.frag", "output/sdr_linear.frag", "output/sdr_fxaa.frag", "output/sdr_fxaa_linear.frag")
+WEBGPU_LAB = (*SDR, "skin.comp")
 # Native registers match set zero. Inline data uses b7 in DXIL and
 # PushConstant in SPIR-V. See also programs.rs.
 ABI = {
@@ -162,7 +163,8 @@ def main(bridge):
     parser.add_argument("--backend", choices=(*EXT, "native", "all"), default="native")
     parser.add_argument("--output", type=Path, default=CRATE / "cooked")
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
-    parser.add_argument("--with-output", action="store_true", help="include the shared SDR encoders with and without FXAA")
+    parser.add_argument("--with-output", action="store_true",
+                        help="include the Lab's shared SDR encoders and WebGPU skinning kernel")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--candidate", type=Path, help="build all formats and reflection in a scratch directory")
     mode.add_argument("--verify", action="store_true", help="check reviewed files without the SDK")
@@ -215,13 +217,13 @@ def main(bridge):
                     raise ValueError(f"unreviewed compiler output: {artifact}")
                 binary.replace(dst)
         if args.with_output:
-            for module in OUTPUT:
+            for module in (WEBGPU_LAB if backend == "webgpu" else SDR):
                 if args.verify:
                     ext = EXT[backend]
                     expected = (browser_programs()[module] if backend == "webgpu"
                                 else reviewed_programs()[1]["modules"][module][ext])
                     if digest((output / backend / f"{module}.{ext}").read_bytes()) != expected:
-                        raise ValueError(f"unreviewed output file: {module}")
+                        raise ValueError(f"unreviewed shared shader: {module}")
                 else:
                     cook(module, backend, output, args.sdk, bridge)
         print(f"{backend}: {len(ABI)} watercolor stages checked")

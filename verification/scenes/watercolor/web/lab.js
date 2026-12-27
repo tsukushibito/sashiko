@@ -57,7 +57,6 @@ function frame(now) {
       dirty = true;
     }
     previous = now;
-    if (!lab.ready()) return schedule();
     if (dirty) {
       pose();
       if (lab.draw()) {
@@ -65,9 +64,10 @@ function frame(now) {
         message("");
         document.documentElement.dataset.painted = "true";
       }
-      // Even a paused still needs a later turn to retire its submission.
+      // Retry with the latest pose when busy. A paused still also needs a
+      // later turn to retire its last submissions.
       schedule();
-    } else if (playing) schedule();
+    } else if (playing || !lab.ready()) schedule();
   } catch (error) {
     failure(error);
   }
