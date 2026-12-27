@@ -45,7 +45,7 @@
 
 現在の描画方式は Forward+ と Visibility Buffer です。各検証記録で Forward 単独と Deferred を挙げている箇所は、廃止前にそれらの方式で得た測定値です。
 
-- **水彩**　[Watercolor Lab の WebGPU 検証](renderer.md#watercolor-webgpu-results)では、Chrome と Edge で水彩単独の 20 枚、PBR 比較ありの 23 枚が一致しました。フル HD の水彩で Vulkan との差が 2/255 を超えたのは 246 画素、D3D12 とは 222 画素でした。
+- **水彩**　[Watercolor Lab の WebGPU 検証](renderer.md#watercolor-webgpu-results)では、Chrome と Edge で水彩単独の 20 枚、PBR 比較ありの 23 枚が一致しました。RTX 3060 の Chrome でローカル配信した水彩をフル HD・FXAA 有効で 3,000 枚ずつ 3 回再生し、毎秒 59.996〜60.004 枚を Canvas に提出しました。更新時の見送りは 0 回、提出間隔が 25 ms を超えたのは 2 回です。単一 HTML で更新が毎秒 57.00 回だった 6,000 枚の試行では毎秒 56.57 枚を提出しました。モニターでの表示時刻は未測定です。
 
 - **合成材質**　[固定視点の色・深度と事前クック](renderer.md#合成材質の評価)を Vulkan、D3D12、Chrome の WebGPU で確認しました。ネイティブの両方式は移行前後で 128 ファイルが一致しました。ブラウザーは Forward+ で塗装材質の画像と値を差し替え、CPU 参照と照合しています。
 
