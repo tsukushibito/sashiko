@@ -14,7 +14,6 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[2]
 WEB = LAB / "web"
 SHADERS = ROOT / "crates/sashiko-renderer-watercolor/cooked/webgpu"
-STANDARD = ROOT / "crates/sashiko-renderer-pbr/standard-shaders/webgpu"
 STATIC = ("index.html", "lab.css", "lab.js")
 FILES = (*STATIC, "watercolor_lab.js", "watercolor_lab_bg.wasm", "shaders.json")
 
@@ -38,18 +37,22 @@ def shaders(output, compare):
     for module in ("output/sdr.frag", "output/sdr_fxaa.frag"):
         stages[module + ".wgsl"] = read(SHADERS / (module + ".wgsl"), standard[module])
     if compare:
-        module = "output/tone_neutral.frag"
-        stages[module + ".wgsl"] = read(STANDARD / (module + ".wgsl"), standard[module])
         material = output / "comparison"
-        subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "sashiko-asset-cook", "--",
-                        "shader", "material", "--backend", "webgpu", "--profile", WEB / "materials.json",
-                        "--output", material], cwd=ROOT, check=True)
+        command = ["cargo", "run", "--locked", "--quiet", "-p", "sashiko-asset-cook", "--", "shader"]
+        profile = ["--backend", "webgpu", "--profile", WEB / "materials.json"]
+        modules = json.loads(subprocess.check_output([*command, "plan", *profile], cwd=ROOT))
+        subprocess.run([*command, "cook", *profile, "--output", material], cwd=ROOT, check=True)
+        # Both renderers have a shadow.vert with a different ABI. Only the
+        # common output stages have shared names in the download.
+        for module, name in modules.items():
+            key = name if module.startswith("output/") else "pbr/" + name
+            stages[key] = read(material / "webgpu" / name, standard[module])
         expected = (WEB / "materials-webgpu.review").read_text(encoding="ascii").splitlines()
         if (material / "materials-webgpu.review").read_text(encoding="ascii").splitlines() != expected:
             raise ValueError("WebGPU material inventory differs from review")
         for line in expected[1:]:
             backend, name, digest = line.split()
-            stages[name + ".wgsl"] = read(material / backend / (name + ".wgsl"), digest)
+            stages["pbr/" + name + ".wgsl"] = read(material / backend / (name + ".wgsl"), digest)
     return stages
 
 
@@ -60,7 +63,7 @@ def build(args, site):
         if getattr(args, feature.replace("-", "_")):
             features.append(feature)
     result = subprocess.run(
-        ["cargo", "build", "--locked", "--release", "-p", "watercolor-lab", "--lib",
+        ["cargo", "rustc", "--locked", "--release", "-p", "watercolor-lab", "--lib", "--crate-type", "cdylib",
          "--target", "wasm32-unknown-unknown", "--no-default-features", "--features",
          ",".join(features), "--message-format=json-render-diagnostics"],
         cwd=ROOT, check=True, stdout=subprocess.PIPE,

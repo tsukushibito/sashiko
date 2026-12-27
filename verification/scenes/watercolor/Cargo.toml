@@ -6,9 +6,6 @@ rust-version.workspace = true
 publish = false
 description = "Procedural still life for comparing native and browser camera pipelines"
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
 [features]
 default = ["vulkan", "pbr-compare"]
 vulkan = ["sashiko-renderer/vulkan", "sashiko-renderer-watercolor/vulkan", "sashiko-renderer-pbr?/vulkan"]

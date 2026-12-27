@@ -10,6 +10,7 @@
   "targets": [{
     "backends": ["webgpu"],
     "settings": {
+      "neutral_tone_map": true,
       "geometry": [{
         "techniques": ["forward_plus"],
         "max_transforms": 16,

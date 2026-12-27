@@ -1,4 +1,5 @@
 """Browser acceptance for the packaged Lab. No software adapter fallback."""
+import base64
 import json
 from pathlib import Path
 import struct
@@ -84,6 +85,65 @@ def observe(page):
     """)
 
 
+def fixed_views(page, url, output):
+    """Use the distribution's public Wasm API at fixed poses, independent of RAF timing."""
+    page.route(url + "checks", lambda route: route.fulfill(
+        content_type="text/html", body='<link rel="icon" href="data:,"><canvas></canvas>'))
+    page.goto(url + "checks")
+    lab = page.evaluate_handle("""async () => {
+        const {default: init, WatercolorLab} = await import('./watercolor_lab.js');
+        await init();
+        const stages = await (await fetch('./shaders.json')).text();
+        return WatercolorLab.attach(document.querySelector('canvas'), stages);
+    }""")
+
+    def frame(name, view=0, pbr=False):
+        data = lab.evaluate("""async (lab, [view, pbr]) => {
+            lab.view(view, pbr);
+            if (!lab.draw()) throw Error("previous frame not retired");
+            const png = await lab.capture();
+            return await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result.split(",")[1]);
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(new Blob([png]));
+            });
+        }""", [view, pbr])
+        png = base64.b64decode(data, validate=True)
+        (output / (name + ".png")).write_bytes(png)
+        return png
+
+    try:
+        lab.evaluate("lab => lab.configure(1920, 1080, true)")
+        baseline = frame("flowers")
+        if page.evaluate("async () => (await import('./watercolor_lab.js')).WatercolorLab.comparison()"):
+            if baseline == frame("flowers-pbr", pbr=True):
+                raise RuntimeError("PBR must have a distinct image")
+        lab.evaluate("lab => lab.pose(4, 0.04, 0.215, 7.88)")
+        if frame("loop") != baseline:
+            raise RuntimeError("loop or pipeline switch drifted")
+        lab.evaluate("lab => lab.configure(801, 451, false)")
+        still = frame("odd")
+        lab.evaluate("lab => lab.pose(1.25, 0.04, 0.215, 7.88)")
+        if frame("animated") == still:
+            raise RuntimeError("skinned flowers did not move")
+        lab.evaluate("lab => lab.pose(1.25, 0.17, 0.23, 7.5)")
+        views = ("painting", "wash", "controls", "depth", "bleed", "edges", "paper", "shadows")
+        if len({frame("orbit-" + name, i) for i, name in enumerate(views)}) != len(views):
+            raise RuntimeError("diagnostic views are not distinct")
+        lab.evaluate("lab => lab.pose(0, 0.04, 0.215, 7.88)")
+        lab.evaluate("lab => lab.effect(5, 0)")
+        if frame("dry") == still:
+            raise RuntimeError("bleeding control had no effect")
+        lab.evaluate("lab => lab.effect(5, 1)")
+        lab.evaluate("lab => lab.configure(801, 451, false, new Uint8Array())")
+        if frame("neutral") == still:
+            raise RuntimeError("control maps had no effect")
+    finally:
+        lab.evaluate("lab => lab.close()")
+        lab.dispose()
+
+
 def verify(url: str, channel: str, output: Path):
     output.mkdir(parents=True, exist_ok=True)
     failures = []
@@ -97,6 +157,7 @@ def verify(url: str, channel: str, output: Path):
             page.on("console", lambda m: failures.append(m.text) if m.type == "error" else None)
             observe(page)
             adapter = ui(page, url, output)
+            fixed_views(page, url, output)
             if failures:
                 raise RuntimeError("\n".join(failures))
             report = {"channel": channel, "version": browser.version, "adapter": adapter}

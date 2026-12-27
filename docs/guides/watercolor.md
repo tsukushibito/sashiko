@@ -52,12 +52,11 @@ Windows の Chrome または Edge で [ローカルの Lab](http://127.0.0.1:808
 別のホストではこのディレクトリだけを HTTPS で配信し、Wasm の MIME 型を `application/wasm` にする。
 実行時には SDK とローカルファイルシステムを使わない。
 
-同じ構図で PBR と切り替える場合は標準シェーダーを準備し、`--pbr-compare` を付ける。
-比較用の [Forward+ 材質](../../verification/scenes/watercolor/web/materials.json) はビルド時に
-クックし、[承認済み一覧](../../verification/scenes/watercolor/web/materials-webgpu.review)と照合する。
+同じ構図で PBR と切り替える場合は `--pbr-compare` を付ける。
+比較用の [Forward+ プロファイル](../../verification/scenes/watercolor/web/materials.json) から
+必要な標準シェーダーと材質をクックし、[材質の承認済み一覧](../../verification/scenes/watercolor/web/materials-webgpu.review)と照合する。
 
 ```powershell
-cargo xtask shaders cook --backend webgpu
 cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compare --serve 8080
 ```
 

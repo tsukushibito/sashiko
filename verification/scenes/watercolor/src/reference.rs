@@ -182,7 +182,7 @@ impl Reference {
             let stages = plan.stages.clone();
             let assets = PbrShaderAssets::new(fmt, move |name| {
                 stages
-                    .read(&format!("{name}.wgsl"))
+                    .read(&format!("pbr/{name}.wgsl"))
                     .map_err(|e| e.to_string())
             })
             .with_materials(approved, &[])?;
