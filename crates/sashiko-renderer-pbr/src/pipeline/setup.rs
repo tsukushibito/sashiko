@@ -831,10 +831,11 @@ impl<'a> PreparedSetup<'a> {
     ) -> PipelineResult<SceneRenderer> {
         let mut backend = RuntimeConfig::WebGpu(config);
         self.fit_backend(&mut backend)?;
-        let config = match backend {
-            RuntimeConfig::WebGpu(config) => config,
-            #[cfg(feature = "vulkan")]
-            RuntimeConfig::Vulkan(_) => unreachable!(),
+        #[cfg(not(feature = "vulkan"))]
+        let RuntimeConfig::WebGpu(config) = backend;
+        #[cfg(feature = "vulkan")]
+        let RuntimeConfig::WebGpu(config) = backend else {
+            unreachable!("fit_backend preserves the backend");
         };
         let runtime = Runtime::from_webgpu_device(
             target.device(),

@@ -51,10 +51,10 @@ fn prepare(
     let mut pool = GraphPool::new(limits.graph, 1)?;
     let mut runtime = Runtime::new(api, limits, prep.working_set())?;
     if let Some(id) = meshes.prepare_gpu(&mut runtime, &mut pool)? {
-        wait(&mut runtime, id)?;
+        pollster::block_on(wait(&mut runtime, id))?;
     }
     if let Some(id) = renderer.initialize_pipeline(group, &mut runtime)? {
-        wait(&mut runtime, id)?;
+        pollster::block_on(wait(&mut runtime, id))?;
     }
     Ok(NativeViews {
         renderer,

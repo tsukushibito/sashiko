@@ -1,0 +1,21 @@
+{
+  "materials": {
+    "emission_two_sided": {
+      "version": 1,
+      "coverage": { "double_sided": true },
+      "nodes": [{ "op": "surface", "material": { "emission_nits": [1, 1, 1] } }],
+      "output": 0
+    }
+  },
+  "targets": [{
+    "backends": ["webgpu"],
+    "settings": {
+      "geometry": [{
+        "techniques": ["forward_plus"],
+        "max_transforms": 16,
+        "local_lights": false,
+        "shadows": true
+      }]
+    }
+  }]
+}

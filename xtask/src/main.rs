@@ -108,6 +108,11 @@ const TASKS: &[Task] = &[
         &[&["python", "-B", "xtask/verify/webgpu.py"]],
     ),
     task(
+        "verify watercolor-webgpu",
+        "Build, serve or check Watercolor Lab in a browser",
+        &[&["python", "-B", "verification/scenes/watercolor/web.py"]],
+    ),
+    task(
         "verify m4-buffer",
         "D3D12 buffer graph acceptance (-OutputDirectory DIR)",
         &[&["pwsh", "-NoProfile", "-File", "xtask/verify/m4-buffer.ps1"]],

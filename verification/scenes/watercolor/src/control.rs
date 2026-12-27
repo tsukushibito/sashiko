@@ -1,5 +1,6 @@
 //! UV0 artist masks. PNG alpha is pigment concentration, not opacity.
 use sashiko_renderer::PipelineResult;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs::File,
     io::{BufReader, BufWriter},
@@ -43,10 +44,11 @@ impl Map {
             bytes,
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read(path: &Path) -> PipelineResult<Self> {
         Self::decode(BufReader::new(File::open(path)?))
     }
-    fn decode(reader: impl std::io::BufRead + std::io::Seek) -> PipelineResult<Self> {
+    pub fn decode(reader: impl std::io::BufRead + std::io::Seek) -> PipelineResult<Self> {
         let mut decoder = png::Decoder::new(reader).read_info()?;
         let info = decoder.info();
         let size = [info.width, info.height];
@@ -66,6 +68,7 @@ impl Map {
         decoder.next_frame(&mut bytes)?;
         Ok(Self { size, bytes })
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self, path: &Path) -> PipelineResult<()> {
         let mut encoder = png::Encoder::new(
             BufWriter::new(File::create(path)?),

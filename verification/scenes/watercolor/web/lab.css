@@ -1,0 +1,91 @@
+:root {
+  color-scheme: light;
+  --ink: #213f40;
+  --muted: #576d6a;
+  --line: #d7dbd1;
+  --paint: #146964;
+  background: #f4f3ec;
+  color: var(--ink);
+  font: 14px/1.5 system-ui, "Yu Gothic UI", sans-serif;
+  accent-color: var(--paint);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0 auto; padding: 0 clamp(16px, 3.5vw, 72px); max-width: 2000px }
+header, .brand, .actions, .caption, label, footer, .timeline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+header, footer, .caption, label { justify-content: space-between }
+header { padding: 18px 0 22px }
+small { font-size: 11px; letter-spacing: .21em; color: var(--paint); font-weight: 700 }
+h1 { margin: 0; font: 600 clamp(21px, 2.2vw, 32px)/1.1 Georgia, serif; letter-spacing: -.03em }
+button, select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  border: 1px solid #b7c6be;
+  background: #fffefa;
+  padding: 8px 12px;
+}
+button { font-weight: 600 }
+button:hover, select:hover { border-color: var(--paint) }
+button:disabled, fieldset:disabled { opacity: .57; cursor: default }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #e39241; outline-offset: 3px }
+#save { background: var(--paint); border-color: var(--paint); color: white }
+#save:hover { background: #0d524e }
+main { display: grid; gap: 26px; grid-template-columns: minmax(0,1fr) 300px; align-items: start }
+.mat {
+  background: #fffefa;
+  padding: clamp(7px, 1.3vw, 24px);
+  position: relative;
+  box-shadow: 0 2px 4px #36443c0a, 0 8px 26px #3447410d;
+}
+canvas { display: block; width: 100%; background: #ebe6d7; touch-action: none; cursor: grab }
+canvas:active { cursor: grabbing }
+#status {
+  position: absolute; inset: 0;
+  background: #fffdf4e8;
+  display: grid; place-content: center;
+  padding: 2rem; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#status[data-error] { color: #913c26 }
+.timeline { padding: 18px 0; gap: 18px; border-bottom: 1px solid var(--line) }
+#play { width: 6.7em; padding: 7px }
+#time { flex: 1 }
+input[type=range] { min-width: 0; margin: 0; cursor: pointer; height: 22px }
+input[type=checkbox] { margin: 0; width: 16px; height: 16px }
+output { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right }
+#seconds { width: 4.2em }
+.caption, footer { color: var(--muted); font-size: 13px; padding: 15px 0 }
+.caption strong { font-size: 17px; letter-spacing: .12em; color: var(--ink) }
+fieldset { margin: 0; min-width: 0; padding: 0; border: none }
+#tools { background: #fffefa; padding: 19px 22px 20px; border-radius: 8px }
+legend { float: left; width: 100%; margin: 0 0 12px; font-size: 15px; letter-spacing: .05em; font-weight: 650 }
+legend ~ label { clear: both }
+label { font-size: 13px; margin: 0 0 9px }
+select { padding: 5px; width: 145px }
+.check, #compare { justify-content: flex-start; gap: 7px; margin: 12px 0 }
+#file { max-width: 100%; font-size: 12px }
+#effects { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 15px }
+#effects label { display: grid; grid-template-columns: 5.5em 1fr 2.6em; gap: 10px; margin-bottom: 6px }
+#effects label:last-child { margin: 0 }
+footer { border-top: 1px solid var(--line); margin-top: 22px; letter-spacing: .04em }
+@media (max-width: 980px) {
+  main { grid-template-columns: 1fr; gap: 10px }
+  #tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px }
+  #effects { grid-column: 1 / -1 }
+  #tools > legend { grid-column: 1 / -1 }
+}
+@media (max-width: 660px) {
+  header { flex-wrap: wrap; gap: 16px }
+  .brand svg { width: 32px }
+  .actions { gap: 6px }
+  button { font-size: 13px; padding: 7px 9px }
+  #tools { display: block }
+  .caption { flex-wrap: wrap; font-size: 12px }
+  .timeline { gap: 9px }
+}

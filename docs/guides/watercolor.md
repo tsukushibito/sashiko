@@ -1,7 +1,8 @@
 # 水彩レンダラーと Watercolor Lab
 
 [sashiko-renderer-watercolor](../../crates/sashiko-renderer-watercolor/src/lib.rs) は、
-不透明な 3D メッシュを紙と顔料の色で描く。Vulkan と Windows の D3D12 に対応する。
+不透明な 3D メッシュを紙と顔料の色で描く。Vulkan、Windows の D3D12、
+[ブラウザーの WebGPU](#watercolor-webgpu) に対応する。
 [Watercolor Lab](../../verification/scenes/watercolor/src/lib.rs) は花をスキニングで揺らし、
 花瓶、果物、布と一緒に描く。メッシュと動きはすべて実行時に生成する。
 
@@ -27,9 +28,48 @@ cargo run --locked --release -p watercolor-lab --no-default-features --features 
 水彩クレートだけを使って表示を自前で行う場合は `--with-output` を省ける。
 `cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
 
+<a id="watercolor-webgpu"></a>
+
+## ブラウザーで描く
+
+上記のクック環境に `wasm32-unknown-unknown` ターゲットと
+`Cargo.lock` に一致する `wasm-bindgen` コマンドを用意する。次の例は水彩だけをビルドする。
+
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo xtask shaders watercolor --backend webgpu --with-output
+cargo xtask verify watercolor-webgpu --output "$taskRun/lab" --serve 8080
+```
+
+Windows の Chrome または Edge で [ローカルの Lab](http://127.0.0.1:8080/) を開く。
+ドラッグで回転し、ホイールで拡大・縮小する。再生を止めるとスライダーで 4 秒のループ内の
+時刻を指定できる。表示を切り替えて下塗りや深度を確認し、10 項目の水彩効果を調整する。
+制御マップはネイティブ版と同じ RGBA8 PNG を使える。`PNG を保存` は選択した解像度で
+現在の姿勢を描き、ブラウザーのダウンロード先に保存する。
+
+`--serve` を省くと `$taskRun/lab/site/` に静的ファイルを作って終了する。
+再度開くときは同じ出力先に `--no-build --serve 8080` を指定する。
+別のホストではこのディレクトリだけを HTTPS で配信し、Wasm の MIME 型を `application/wasm` にする。
+実行時には SDK とローカルファイルシステムを使わない。
+
+同じ構図で PBR と切り替える場合は標準シェーダーを準備し、`--pbr-compare` を付ける。
+比較用の [Forward+ 材質](../../verification/scenes/watercolor/web/materials.json) はビルド時に
+クックし、[承認済み一覧](../../verification/scenes/watercolor/web/materials-webgpu.review)と照合する。
+
+```powershell
+cargo xtask shaders cook --backend webgpu
+cargo xtask verify watercolor-webgpu --output "$taskRun/comparison" --pbr-compare --serve 8080
+```
+
+[ブラウザーホスト](../../verification/scenes/watercolor/src/browser.rs) は Canvas と同じデバイスで
+Graph を実行する。表示は `SdrOutput::capture` の符号化済み RGBA8 を直接 `CanvasTarget` に渡し、
+PNG を要求したときだけ CPU に読み戻す。描画と提示の完了は別々なので、同時に 1 件の描画を
+処理し、提示中の画像を 1 枚分余分に予約する。解像度、FXAA、マップの変更時には前の描画を
+回収してシーンを再準備する。デバイスを喪失した場合はページを再読み込みする。
+
 ## 視点と時刻をそろえて比べる
 
-比較用の `pbr-compare` 機能は Lab の既定機能に含まれる。
+比較用の `pbr-compare` 機能はネイティブ版 Lab の既定機能に含まれる。
 [標準シェーダー](../development/shaders.md#sample-cook)と手続き材質を追加で準備する。
 次の撮影では `vase.png` と `vase-pbr.png` に同じ時刻、カメラ、光の方向を使う。
 光の応答と画材はそれぞれの描画方式で選ぶ。

@@ -2,6 +2,7 @@
 use crate::{
     control::{Map, wash},
     still::{Extras, Paint, SUN, Still, TARGET},
+    studio::Plan,
     wait,
 };
 use sashiko_renderer::{
@@ -10,7 +11,7 @@ use sashiko_renderer::{
     core::{
         capacity::Preparation,
         graph::{Graph, GraphPool, ImageDesc, ImageHandle, SampleCount},
-        runtime::{Runtime, RuntimeConfig},
+        runtime::Runtime,
     },
     instance::Geometry,
     passes::output::{OutputFragment, SdrOutput, SdrProgram},
@@ -21,7 +22,9 @@ use sashiko_renderer_watercolor::{
     ControlMap, WatercolorCamera, WatercolorLight, WatercolorMaterial, WatercolorMaterials,
     WatercolorPipeline, WatercolorPrograms, WatercolorScene, WatercolorSettings,
 };
-use std::{num::NonZeroUsize, path::Path};
+use std::num::NonZeroUsize;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 
 const ENCODE: &str = "encode watercolor";
 
@@ -41,6 +44,7 @@ struct Controls {
     wood: ControlMap,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn shader_root() -> std::path::PathBuf {
     std::env::var_os("SASHIKO_WATERCOLOR_ROOT")
         .map(std::path::PathBuf::from)
@@ -149,31 +153,29 @@ fn view(
 }
 
 impl Artist {
-    pub fn prepare(
-        still: &Still,
-        api: RuntimeConfig,
-        size: [u32; 2],
-        output: SdrOutput,
-        prep: &mut Preparation,
-        map: Option<&Map>,
-    ) -> PipelineResult<Self> {
-        let fmt = api.shader_format();
-        let root = shader_root();
-        let programs = WatercolorPrograms::load(fmt, &root)?;
+    pub fn prepare(still: &Still, plan: &Plan<'_>, prep: &mut Preparation) -> PipelineResult<Self> {
+        let fmt = plan.api.shader_format();
+        let size = plan.size;
+        let output = plan.output;
+        #[cfg(not(target_arch = "wasm32"))]
+        let read = {
+            let root = shader_root().join(fmt.asset_directory());
+            move |name: &str| -> PipelineResult<Vec<u8>> { Ok(std::fs::read(root.join(name))?) }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let read = |name: &str| -> PipelineResult<Vec<u8>> { plan.stages.read(name) };
+        let programs = WatercolorPrograms::import(fmt, &read)?;
         let pipeline = WatercolorPipeline::<Extras>::new(programs, still.objects.len(), 1024)?;
         let mut driver = ViewRenderer::new();
         let group = driver.prepare_pipeline(pipeline, size, NonZeroUsize::MIN, None, prep)?;
-        if let Some(ctrl) = map {
+        if let Some(ctrl) = plan.map {
             ControlMap::reserve_upload(prep, ctrl.size)?;
             ControlMap::reserve_upload(prep, wash::EXTENT)?;
             ControlMap::reserve_upload(prep, wash::EXTENT)?;
         }
         let mut setup = |encoding: SdrOutput| -> PipelineResult<SdrProgram> {
             let stage = OutputFragment::Sdr(encoding).module();
-            let bytes = std::fs::read(
-                root.join(fmt.asset_directory())
-                    .join(format!("{stage}.{}", fmt.extension())),
-            )?;
+            let bytes = read(&format!("{stage}.{}", fmt.extension()))?;
             let program = SdrProgram::import(fmt, encoding, &bytes)?;
             prep.reserve_sampler(encoding.sampler());
             prep.reserve_raster_pass(ENCODE, SampleCount::X1, |pass| {
@@ -197,7 +199,7 @@ impl Artist {
         })
     }
 
-    pub fn init(
+    pub async fn init(
         &mut self,
         rt: &mut Runtime,
         pool: &mut GraphPool,
@@ -206,18 +208,22 @@ impl Artist {
         map: Option<&Map>,
     ) -> PipelineResult<()> {
         if let Some(id) = self.driver.initialize_pipeline(self.group, rt)? {
-            wait(rt, id)?;
+            wait(rt, id).await?;
         }
-        let mut upload = |ctrl: &Map| -> PipelineResult<ControlMap> {
+        async fn upload(
+            rt: &mut Runtime,
+            pool: &mut GraphPool,
+            ctrl: &Map,
+        ) -> PipelineResult<ControlMap> {
             let (id, image) = ControlMap::upload(rt, pool, ctrl.size, &ctrl.bytes)?;
-            wait(rt, id)?;
+            wait(rt, id).await?;
             Ok(image)
-        };
+        }
         let maps = if let Some(ctrl) = map {
             Some(Controls {
-                petals: upload(ctrl)?,
-                wall: upload(&wash::backdrop())?,
-                wood: upload(&wash::tabletop())?,
+                petals: upload(rt, pool, ctrl).await?,
+                wall: upload(rt, pool, &wash::backdrop()).await?,
+                wood: upload(rt, pool, &wash::tabletop()).await?,
             })
         } else {
             None

@@ -1,0 +1,132 @@
+"""Build the static WebGPU Lab, optionally serving it only on loopback."""
+import argparse
+from functools import partial
+import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from threading import Thread
+
+LAB = Path(__file__).resolve().parent
+ROOT = LAB.parents[2]
+WEB = LAB / "web"
+SHADERS = ROOT / "crates/sashiko-renderer-watercolor/cooked/webgpu"
+STANDARD = ROOT / "crates/sashiko-renderer-pbr/standard-shaders/webgpu"
+STATIC = ("index.html", "lab.css", "lab.js")
+FILES = (*STATIC, "watercolor_lab.js", "watercolor_lab_bg.wasm", "shaders.json")
+
+
+def read(path, digest):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"unreviewed stage: {path}")
+    return data.decode("utf-8")
+
+
+def shaders(output, compare):
+    subprocess.run([sys.executable, "-B", ROOT / "xtask/shaders/cook_watercolor.py",
+                    "--backend", "webgpu", "--with-output", "--verify"], cwd=ROOT, check=True)
+    review = ROOT / "crates/sashiko-renderer-watercolor/shaders.sha256"
+    stages = {name: read(SHADERS / name, digest)
+              for digest, name in map(str.split, review.read_text().splitlines())
+              if name.endswith(".wgsl")}
+    standard = json.loads((ROOT / "crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json")
+                          .read_bytes())["standard_modules"]
+    for module in ("output/sdr.frag", "output/sdr_fxaa.frag"):
+        stages[module + ".wgsl"] = read(SHADERS / (module + ".wgsl"), standard[module])
+    if compare:
+        module = "output/tone_neutral.frag"
+        stages[module + ".wgsl"] = read(STANDARD / (module + ".wgsl"), standard[module])
+        material = output / "comparison"
+        subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "sashiko-asset-cook", "--",
+                        "shader", "material", "--backend", "webgpu", "--profile", WEB / "materials.json",
+                        "--output", material], cwd=ROOT, check=True)
+        expected = (WEB / "materials-webgpu.review").read_text(encoding="ascii").splitlines()
+        if (material / "materials-webgpu.review").read_text(encoding="ascii").splitlines() != expected:
+            raise ValueError("WebGPU material inventory differs from review")
+        for line in expected[1:]:
+            backend, name, digest = line.split()
+            stages[name + ".wgsl"] = read(material / backend / (name + ".wgsl"), digest)
+    return stages
+
+
+def build(args, site):
+    stages = shaders(args.output, args.pbr_compare)
+    features = ["webgpu"]
+    for feature in ("pbr-compare", "development-validation", "memory-profiling"):
+        if getattr(args, feature.replace("-", "_")):
+            features.append(feature)
+    result = subprocess.run(
+        ["cargo", "build", "--locked", "--release", "-p", "watercolor-lab", "--lib",
+         "--target", "wasm32-unknown-unknown", "--no-default-features", "--features",
+         ",".join(features), "--message-format=json-render-diagnostics"],
+        cwd=ROOT, check=True, stdout=subprocess.PIPE,
+    )
+    modules = [Path(name) for e in map(json.loads, result.stdout.splitlines())
+               if e.get("target", {}).get("name") == "watercolor_lab"
+               for name in e.get("filenames", []) if name.endswith(".wasm")]
+    if len(modules) != 1:
+        raise RuntimeError("expected one WebAssembly module for Watercolor Lab")
+    site.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript",
+                    "--out-dir", site, modules[0]], cwd=ROOT, check=True)
+    for filename in STATIC:
+        shutil.copyfile(WEB / filename, site / filename)
+    (site / "shaders.json").write_text(json.dumps(stages, separators=(",", ":")), encoding="utf-8")
+    print(f"Watercolor Lab ({', '.join(features)}): {len(stages)} WGSL modules in {site}", flush=True)
+
+
+class LabFiles(SimpleHTTPRequestHandler):
+    def send_head(self):
+        name = self.path.split("?", 1)[0]
+        if name != "/" and name not in ("/" + f for f in FILES):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path, help="issue directory (site goes in site/)")
+    parser.add_argument("--pbr-compare", action="store_true")
+    parser.add_argument("--development-validation", action="store_true")
+    parser.add_argument("--memory-profiling", action="store_true")
+    parser.add_argument("--no-build", action="store_true", help="reuse this output's existing site")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--serve", type=int, metavar="PORT")
+    action.add_argument("--channel", choices=("chrome", "msedge"), help="run real-adapter browser checks")
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    site = args.output / "site"
+    if not args.no_build:
+        build(args, site)
+    if args.serve is None and not args.channel:
+        return
+    if any(not (site / name).is_file() for name in FILES):
+        parser.error(f"incomplete site in {site}")
+    handler = partial(LabFiles, directory=site)
+    with ThreadingHTTPServer(("127.0.0.1", args.serve or 0), handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        if args.channel:
+            from web_check import verify
+            Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                verify(url, args.channel, args.output / args.channel)
+            finally:
+                server.shutdown()
+        else:
+            print(url, flush=True)
+            server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"watercolor-webgpu: {error}")

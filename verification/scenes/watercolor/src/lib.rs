@@ -1,17 +1,29 @@
-//! A small native verification host. No shader binaries or artwork are embedded.
-#![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+//! Procedural Watercolor Lab. Shader bytes come from the host at setup.
+#![cfg(any(
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "vulkan", all(windows, feature = "d3d12"))
+    ),
+    all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")
+))]
 
 mod artist;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(not(target_arch = "wasm32"))]
 mod config;
 mod control;
+#[cfg(not(target_arch = "wasm32"))]
 mod measure;
 #[cfg(feature = "pbr-compare")]
 mod reference;
+mod settings;
 mod still;
 mod studio;
 #[cfg(all(windows, feature = "presentation"))]
 mod window;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
     config::{Mode, Options, State, USAGE},
     studio::Studio,
@@ -20,11 +32,16 @@ use sashiko_renderer::{
     PipelineResult,
     core::runtime::{FrameId, Runtime},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, time::Duration};
 
+#[cfg(not(target_arch = "wasm32"))]
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-fn wait(rt: &mut Runtime, id: FrameId) -> PipelineResult<()> {
+async fn wait(rt: &mut Runtime, id: FrameId) -> PipelineResult<()> {
+    #[cfg(target_arch = "wasm32")]
+    drop(rt.wait_for_webgpu_frame(id).await?);
+    #[cfg(not(target_arch = "wasm32"))]
     drop(
         rt.wait_for_frame(id, TIMEOUT)?
             .ok_or("GPU upload timed out")?,
@@ -32,9 +49,8 @@ fn wait(rt: &mut Runtime, id: FrameId) -> PipelineResult<()> {
     Ok(())
 }
 
-fn save(path: &Path, [w, h]: [u32; 2], pixels: &[u8]) -> PipelineResult<()> {
-    let mut encoder =
-        png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), w, h);
+fn encode_png(out: impl std::io::Write, [w, h]: [u32; 2], pixels: &[u8]) -> PipelineResult<()> {
+    let mut encoder = png::Encoder::new(out, w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_compression(png::Compression::Fast);
@@ -45,6 +61,16 @@ fn save(path: &Path, [w, h]: [u32; 2], pixels: &[u8]) -> PipelineResult<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn save(path: &Path, size: [u32; 2], pixels: &[u8]) -> PipelineResult<()> {
+    encode_png(
+        std::io::BufWriter::new(std::fs::File::create(path)?),
+        size,
+        pixels,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn capture(opts: &Options, path: &Path, mut state: State) -> PipelineResult<()> {
     let mut studio = Studio::new(opts)?;
     let mut pixels = vec![0; opts.size[0] as usize * opts.size[1] as usize * 4];
@@ -70,6 +96,7 @@ fn capture(opts: &Options, path: &Path, mut state: State) -> PipelineResult<()> 
     result
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn sequence(opts: &Options, dir: &Path) -> PipelineResult<()> {
     std::fs::create_dir_all(dir)?;
     let path = |i: usize| dir.join(format!("frame-{i:03}.png"));
@@ -98,6 +125,7 @@ fn sequence(opts: &Options, dir: &Path) -> PipelineResult<()> {
     result
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> PipelineResult<()> {
     let mut args = std::env::args().skip(1);
     let Some(backend) = args.next() else {

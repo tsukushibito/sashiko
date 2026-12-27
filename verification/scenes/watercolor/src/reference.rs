@@ -1,6 +1,7 @@
 //! Optional comparison driver. The watercolor crate never sees this material model.
 use crate::{
     still::{SUN, Still},
+    studio::Plan,
     wait,
 };
 use sashiko_renderer::{
@@ -9,7 +10,7 @@ use sashiko_renderer::{
     core::{
         capacity::Preparation,
         graph::{BufferDesc, Graph, GraphPool, ImageHandle},
-        runtime::{Runtime, RuntimeConfig},
+        runtime::Runtime,
     },
     passes::output::{OutputFragment, OutputPrograms, PreparedOutput, SdrOutput},
     view::ViewId,
@@ -24,7 +25,9 @@ use sashiko_renderer_pbr::{
     techniques::GeometryPrograms,
     view::CameraView,
 };
-use std::{num::NonZeroUsize, path::Path};
+use std::num::NonZeroUsize;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 
 pub struct Reference {
     driver: ViewRenderer,
@@ -36,24 +39,14 @@ pub struct Reference {
 
 fn setup(
     still: &Still,
-    api: RuntimeConfig,
-    size: [u32; 2],
-    output: SdrOutput,
-    root: &Path,
+    plan: &Plan<'_>,
     prep: &mut Preparation,
+    mut assets: PbrShaderAssets,
+    read: impl Fn(OutputFragment) -> PipelineResult<Vec<u8>>,
 ) -> PipelineResult<Reference> {
-    let fmt = api.shader_format();
-    // SAFETY: the independently checked procedural inventory is pinned in
-    // the executable. Only the two-sided constant surface is requested.
-    let mut assets = unsafe {
-        PbrShaderAssets::from_reviewed_directory(
-            fmt,
-            root,
-            include_str!(
-                "../../../../crates/sashiko-renderer-pbr/tests/material_graph/procedural.sha256"
-            ),
-        )?
-    };
+    let fmt = plan.api.shader_format();
+    let size = plan.size;
+    let output = plan.output;
     let mut materials = Materials::default();
     let mut graphs = Vec::new();
     for paint in &still.paints {
@@ -103,13 +96,7 @@ fn setup(
     });
     config.clear_color = [0.8, 0.81, 0.78, 1.];
     let pipeline = StandardPipeline::new(GeometryPrograms::Standard, config, limits, &[])?;
-    let read = |f: OutputFragment| {
-        std::fs::read(root.join(fmt.asset_directory()).join(format!(
-            "{}.{}",
-            f.module(),
-            fmt.extension()
-        )))
-    };
+
     let programs = OutputPrograms::import(
         fmt,
         output,
@@ -153,22 +140,58 @@ fn input<'a>(still: &'a Still, materials: &'a Materials) -> PipelineResult<Scene
 }
 
 impl Reference {
-    pub fn prepare(
-        still: &Still,
-        api: RuntimeConfig,
-        size: [u32; 2],
-        output: SdrOutput,
-        prep: &mut Preparation,
-    ) -> PipelineResult<Self> {
-        let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../crates/sashiko-renderer-pbr/standard-shaders")
-            });
-        setup(still, api, size, output, &root, prep)
+    pub fn prepare(still: &Still, plan: &Plan<'_>, prep: &mut Preparation) -> PipelineResult<Self> {
+        let fmt = plan.api.shader_format();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (assets, read) = {
+            let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../crates/sashiko-renderer-pbr/standard-shaders")
+                });
+            // SAFETY: only the independently reviewed two-sided constant surface is requested.
+            let assets = unsafe {
+                PbrShaderAssets::from_reviewed_directory(
+                    fmt,
+                    &root,
+                    include_str!(
+                        "../../../../crates/sashiko-renderer-pbr/tests/material_graph/procedural.sha256"
+                    ),
+                )?
+            };
+            let read = move |f: OutputFragment| -> PipelineResult<Vec<u8>> {
+                Ok(std::fs::read(
+                    root.join(fmt.asset_directory()).join(format!(
+                        "{}.{}",
+                        f.module(),
+                        fmt.extension()
+                    )),
+                )?)
+            };
+            (assets, read)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (assets, read) = {
+            use sashiko_renderer_pbr::passes::pbr::ReviewedMaterials;
+            // SAFETY: web/materials.json selects the two-sided opaque emissive
+            // Forward+ template and its depth/shadow passes. Pins live in the
+            // executable independently of all downloaded WGSL.
+            let approved =
+                unsafe { ReviewedMaterials::new(include_str!("../web/materials-webgpu.review")) };
+            let stages = plan.stages.clone();
+            let assets = PbrShaderAssets::new(fmt, move |name| {
+                stages
+                    .read(&format!("{name}.wgsl"))
+                    .map_err(|e| e.to_string())
+            })
+            .with_materials(approved, &[])?;
+            let read = |f: OutputFragment| plan.stages.read(&format!("{}.wgsl", f.module()));
+            (assets, read)
+        };
+        setup(still, plan, prep, assets, read)
     }
-    pub fn init(
+    pub async fn init(
         &mut self,
         rt: &mut Runtime,
         pool: &mut GraphPool,
@@ -176,12 +199,12 @@ impl Reference {
         camera: Camera,
     ) -> PipelineResult<()> {
         if let Some(id) = self.driver.initialize_pipeline(self.group, rt)? {
-            wait(rt, id)?;
+            wait(rt, id).await?;
         }
         self.materials
             .prepare_samplers(rt, still.paints.iter().map(|p| p.slot))?;
         if let Some(id) = self.materials.prepare_gpu(rt, pool)? {
-            wait(rt, id)?;
+            wait(rt, id).await?;
         }
         self.driver
             .register_view(self.group, &view(self.size, camera))?;

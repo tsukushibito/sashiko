@@ -1,6 +1,6 @@
-use crate::{control::Map, still};
+use crate::control::Map;
+pub use crate::settings::{EFFECTS, State, VIEWS, gain};
 use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig};
-use sashiko_renderer_watercolor::{WatercolorSettings, WatercolorView};
 use std::path::PathBuf;
 
 pub const USAGE: &str = r#"Watercolor Lab
@@ -25,65 +25,6 @@ pub const USAGE: &str = r#"Watercolor Lab
   --window               Drag to orbit, wheel to zoom, Space pauses, Tab switches,
                          arrows select/adjust an effect, Enter toggles it, D cycles
                          diagnostics, R resets, S saves to --snapshots, Esc closes"#;
-
-pub const VIEWS: [(&str, WatercolorView); 8] = [
-    ("painting", WatercolorView::Painting),
-    ("wash", WatercolorView::Wash),
-    ("controls", WatercolorView::Controls),
-    ("depth", WatercolorView::Depth),
-    ("bleed", WatercolorView::Bleed),
-    ("edges", WatercolorView::Edges),
-    ("paper", WatercolorView::Paper),
-    ("shadows", WatercolorView::Shadows),
-];
-
-pub const EFFECTS: [&str; 10] = [
-    "shadows",
-    "dilution",
-    "cangiante",
-    "turbulence",
-    "tremor",
-    "bleeding",
-    "edge",
-    "distortion",
-    "granulation",
-    "roughness",
-];
-pub fn gain(settings: &mut WatercolorSettings, index: usize) -> &mut f32 {
-    [
-        &mut settings.shadows,
-        &mut settings.dilution,
-        &mut settings.cangiante,
-        &mut settings.turbulence,
-        &mut settings.tremor,
-        &mut settings.bleeding,
-        &mut settings.edge_darkening,
-        &mut settings.distortion,
-        &mut settings.granulation,
-        &mut settings.roughness,
-    ]
-    .into_iter()
-    .nth(index)
-    .expect("effect index")
-}
-
-#[derive(Clone, Copy)]
-pub struct State {
-    pub orbit: [f32; 3],
-    pub time: f32,
-    pub settings: WatercolorSettings,
-    pub pbr: bool,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            orbit: still::ORBIT,
-            time: 0.,
-            settings: WatercolorSettings::default(),
-            pbr: false,
-        }
-    }
-}
 
 pub struct Options {
     pub api: RuntimeConfig,

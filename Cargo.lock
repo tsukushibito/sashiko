@@ -3622,10 +3622,15 @@ dependencies = [
  "glam",
  "half",
  "png",
+ "pollster",
  "sashiko-material",
  "sashiko-renderer",
  "sashiko-renderer-pbr",
  "sashiko-renderer-watercolor",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "winit",
 ]
 

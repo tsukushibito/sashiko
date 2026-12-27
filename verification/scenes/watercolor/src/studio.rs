@@ -1,10 +1,10 @@
-//! Shared host for capture, deterministic playback and the Win32 presenter.
+//! Shared host for deterministic playback, capture and presentation.
 #[cfg(feature = "pbr-compare")]
 use crate::reference::Reference;
 use crate::{
-    TIMEOUT,
     artist::Artist,
-    config::{Mode, Options, State},
+    control::Map,
+    settings::State,
     still::{self, Still},
     wait,
 };
@@ -13,14 +13,19 @@ use sashiko_renderer::{
     core::{
         capacity::Preparation,
         graph::GraphPool,
-        profiling::SubmissionMetrics,
         runtime::{FrameSubmission, Runtime, RuntimeConfig, RuntimeLimits},
     },
     passes::output::SdrOutput,
 };
-use std::{
-    num::NonZeroUsize,
-    time::{Duration, Instant},
+use std::num::NonZeroUsize;
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    crate::{
+        TIMEOUT,
+        config::{Mode, Options},
+    },
+    sashiko_renderer::core::profiling::SubmissionMetrics,
+    std::time::{Duration, Instant},
 };
 
 const CAPTURE: &str = "watercolor lab capture";
@@ -35,10 +40,24 @@ pub struct Studio {
     reference: Option<Reference>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Sample {
     pub build: Duration,
     pub wait: Duration,
     pub metrics: Option<SubmissionMetrics>,
+}
+
+pub struct Plan<'a> {
+    pub api: RuntimeConfig,
+    pub size: [u32; 2],
+    pub output: SdrOutput,
+    pub map: Option<&'a Map>,
+    pub readback: bool,
+    pub watercolor: bool,
+    #[cfg(feature = "pbr-compare")]
+    pub compare: bool,
+    #[cfg(target_arch = "wasm32")]
+    pub stages: &'a crate::browser::Stages,
 }
 
 pub struct Setup {
@@ -57,41 +76,50 @@ fn padded([w, h]: [u32; 2]) -> u64 {
 }
 
 impl Setup {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn prepare(opts: &Options, size: [u32; 2], display: bool) -> PipelineResult<Self> {
         Self::with_scene(opts, size, display, Still::new()?)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn with_scene(
         opts: &Options,
         size: [u32; 2],
         display: bool,
         scene: Still,
     ) -> PipelineResult<Self> {
-        let mut api = opts.api;
-        let output = if display {
-            SdrOutput::display(opts.fxaa)
-        } else {
-            SdrOutput::capture(opts.fxaa)
-        };
-        let mut prep = Preparation::new(NonZeroUsize::MIN);
-        let artist = if !opts.state.pbr || display {
-            Some(Artist::prepare(
-                &scene,
-                api,
+        Self::plan(
+            scene,
+            Plan {
+                api: opts.api,
                 size,
-                output,
-                &mut prep,
-                opts.map.as_ref(),
-            )?)
-        } else {
-            None
-        };
+                output: if display {
+                    SdrOutput::display(opts.fxaa)
+                } else {
+                    SdrOutput::capture(opts.fxaa)
+                },
+                map: opts.map.as_ref(),
+                readback: !matches!(opts.mode, Mode::Measure(_)),
+                watercolor: !opts.state.pbr || display,
+                #[cfg(feature = "pbr-compare")]
+                compare: opts.state.pbr || opts.compare || display,
+            },
+        )
+    }
+
+    pub fn plan(scene: Still, plan: Plan<'_>) -> PipelineResult<Self> {
+        let size = plan.size;
+        let mut api = plan.api;
+        let mut prep = Preparation::new(NonZeroUsize::MIN);
+        let artist = plan
+            .watercolor
+            .then(|| Artist::prepare(&scene, &plan, &mut prep))
+            .transpose()?;
         #[cfg(feature = "pbr-compare")]
-        let reference = if opts.state.pbr || opts.compare || display {
-            Some(Reference::prepare(&scene, api, size, output, &mut prep)?)
-        } else {
-            None
-        };
+        let reference = plan
+            .compare
+            .then(|| Reference::prepare(&scene, &plan, &mut prep))
+            .transpose()?;
         scene.meshes.reserve(&mut prep)?;
         scene.meshes.reserve_poses(
             &mut prep,
@@ -100,13 +128,13 @@ impl Setup {
                 .iter()
                 .filter_map(|obj| Some((obj.mesh, obj.pose?))),
         )?;
-        let readback = if matches!(opts.mode, Mode::Measure(_)) {
-            0
-        } else {
+        let readback = if plan.readback {
             prep.reserve_readback(CAPTURE)?;
             padded(size)
+        } else {
+            0
         };
-        let ctrl = opts.map.as_ref().map_or(0, |map| padded(map.size));
+        let ctrl = plan.map.map_or(0, |map| padded(map.size));
         api.fit_preparation(
             &prep,
             ctrl.max(prep.graph_requirements().upload_bytes as u64)
@@ -126,24 +154,32 @@ impl Setup {
         })
     }
 
-    pub fn start(mut self, opts: &Options, mut runtime: Runtime) -> PipelineResult<Studio> {
-        let camera = still::camera(self.size, opts.state.orbit)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start(self, opts: &Options, runtime: Runtime) -> PipelineResult<Studio> {
+        pollster::block_on(self.initialize(opts.state, opts.map.as_ref(), runtime))
+    }
+
+    pub async fn initialize(
+        mut self,
+        state: State,
+        map: Option<&Map>,
+        mut runtime: Runtime,
+    ) -> PipelineResult<Studio> {
+        let camera = still::camera(self.size, state.orbit)?;
         let mut pool = GraphPool::new(self.limits.graph, 1)?;
         if let Some(id) = self.scene.meshes.prepare_gpu(&mut runtime, &mut pool)? {
-            wait(&mut runtime, id)?;
+            wait(&mut runtime, id).await?;
         }
         if let Some(artist) = &mut self.artist {
-            artist.init(
-                &mut runtime,
-                &mut pool,
-                &self.scene,
-                camera,
-                opts.map.as_ref(),
-            )?;
+            artist
+                .init(&mut runtime, &mut pool, &self.scene, camera, map)
+                .await?;
         }
         #[cfg(feature = "pbr-compare")]
         if let Some(reference) = &mut self.reference {
-            reference.init(&mut runtime, &mut pool, &self.scene, camera)?;
+            reference
+                .init(&mut runtime, &mut pool, &self.scene, camera)
+                .await?;
         }
         // Startup uploads are done. The frame slot has no retained upload imports.
         drop(pool);
@@ -160,12 +196,14 @@ impl Setup {
 }
 
 impl Studio {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(opts: &Options) -> PipelineResult<Self> {
         let setup = Setup::prepare(opts, opts.size, false)?;
         let runtime = Runtime::new(setup.api, setup.limits, setup.prep.working_set())?;
         setup.start(opts, runtime)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     /// Returns an accepted display image when no CPU pixels are requested.
     /// Both paths retire the graph before reusing its single slot.
     pub fn draw(
@@ -174,30 +212,8 @@ impl Studio {
         pixels: Option<&mut [u8]>,
     ) -> PipelineResult<(FrameSubmission, Sample)> {
         let start = Instant::now();
-        self.scene.animate(state.time)?;
-        let camera = still::camera(self.size, state.orbit)?;
-        let graph = self.pool.begin()?;
-        let (sent, read, build) = if state.pbr {
-            #[cfg(feature = "pbr-compare")]
-            {
-                let reference = self.reference.as_mut().ok_or("PBR was not prepared")?;
-                let (g, mut update, color) =
-                    reference.record(graph, &self.scene, camera, pixels.is_some())?;
-                let (sent, read, build) =
-                    submit(&mut self.runtime, g, color, pixels.is_some(), start)?;
-                update.publish(&sent)?;
-                (sent, read, build)
-            }
-            #[cfg(not(feature = "pbr-compare"))]
-            return Err("PBR is disabled".into());
-        } else {
-            let artist = self.artist.as_mut().ok_or("watercolor was not prepared")?;
-            let (g, mut update, color) =
-                artist.record(graph, &self.scene, camera, state.settings, pixels.is_some())?;
-            let (sent, read, build) = submit(&mut self.runtime, g, color, pixels.is_some(), start)?;
-            update.publish(&sent)?;
-            (sent, read, build)
-        };
+        let mut build = Duration::ZERO;
+        let (sent, read) = self.queue(state, pixels.is_some(), || build = start.elapsed())?;
         let before_wait = Instant::now();
         let mut result = self
             .runtime
@@ -220,6 +236,44 @@ impl Studio {
         ))
     }
 
+    pub fn queue(
+        &mut self,
+        state: State,
+        readback: bool,
+        compiled: impl FnOnce(),
+    ) -> PipelineResult<(FrameSubmission, Option<PassHandle>)> {
+        self.scene.animate(state.time)?;
+        let camera = still::camera(self.size, state.orbit)?;
+        let graph = self.pool.begin()?;
+        if state.pbr {
+            #[cfg(feature = "pbr-compare")]
+            {
+                let reference = self.reference.as_mut().ok_or("PBR was not prepared")?;
+                let (g, mut update, color) =
+                    reference.record(graph, &self.scene, camera, readback)?;
+                let (sent, read) = submit(&mut self.runtime, g, color, readback, compiled)?;
+                update.publish(&sent)?;
+                Ok((sent, read))
+            }
+            #[cfg(not(feature = "pbr-compare"))]
+            Err("PBR is disabled".into())
+        } else {
+            let artist = self.artist.as_mut().ok_or("watercolor was not prepared")?;
+            let (g, mut update, color) =
+                artist.record(graph, &self.scene, camera, state.settings, readback)?;
+            let (sent, read) = submit(&mut self.runtime, g, color, readback, compiled)?;
+            update.publish(&sent)?;
+            Ok((sent, read))
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn collect(&mut self) -> PipelineResult<()> {
+        self.scene.meshes.collect_gpu(&mut self.runtime)?;
+        self.runtime.collect_released_images()?;
+        Ok(())
+    }
+
     pub fn finish(mut self) -> PipelineResult<()> {
         if let Some(artist) = &mut self.artist {
             artist.clear(&mut self.runtime)?;
@@ -230,7 +284,9 @@ impl Studio {
         }
         self.scene.meshes.release_gpu(&mut self.runtime)?;
         self.runtime.collect_released_images()?;
-        validation(self.runtime)
+        #[cfg(not(target_arch = "wasm32"))]
+        validation(self.runtime)?;
+        Ok(())
     }
 }
 
@@ -240,8 +296,8 @@ fn submit(
     mut graph: Graph,
     color: ImageHandle,
     read: bool,
-    start: Instant,
-) -> PipelineResult<(FrameSubmission, Option<PassHandle>, Duration)> {
+    compiled: impl FnOnce(),
+) -> PipelineResult<(FrameSubmission, Option<PassHandle>)> {
     let read = if read {
         Some(graph.readback_image(CAPTURE, color)?)
     } else {
@@ -249,10 +305,11 @@ fn submit(
         None
     };
     let plan = graph.compile()?;
-    let build = start.elapsed();
-    Ok((rt.submit(&plan)?, read, build))
+    compiled();
+    Ok((rt.submit(&plan)?, read))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn validation(runtime: Runtime) -> PipelineResult<()> {
     let strict = cfg!(feature = "development-validation");
     #[cfg(feature = "vulkan")]
@@ -292,5 +349,5 @@ fn validation(runtime: Runtime) -> PipelineResult<()> {
     unreachable!("a Runtime has a compiled backend");
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

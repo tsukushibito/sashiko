@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watercolor Lab · Sashiko</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./lab.css">
+  <script type="module" src="./lab.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 44 40" width="44" height="40" aria-hidden="true">
+        <path fill="#157c77" d="M5 33C-3 16 12 5 28 3c1 13-7 28-23 30"/>
+        <path fill="#e6a838" opacity=".86" d="M12 31C23 15 30 17 43 19c-6 16-21 21-31 12"/>
+        <path fill="#c95846" d="M30 11C30 6 36 4 40 3c2 6-2 10-10 8"/>
+      </svg>
+      <div><small>SASHIKO</small><h1>Watercolor Lab</h1></div>
+    </div>
+    <div class="actions">
+      <button id="reset" disabled>リセット</button>
+      <button id="save" disabled>PNG を保存</button>
+    </div>
+  </header>
+  <main>
+    <section aria-label="花と果実">
+      <div class="mat">
+        <canvas id="painting" width="1280" height="720" aria-label="花と果実の静物画。ドラッグで回転、ホイールで拡大縮小"></canvas>
+        <div id="status" role="status">描画を準備しています…</div>
+      </div>
+      <div class="timeline">
+        <button id="play" disabled>再生</button>
+        <input type="range" id="time" aria-label="アニメーション時刻" min="0" max="3.999" step="0.001" value="0" disabled>
+        <output for="time" id="seconds">0.00 s</output>
+      </div>
+      <div class="caption"><strong>花と果実</strong><span>ドラッグで回転　ホイールでズーム</span></div>
+    </section>
+    <fieldset id="tools" disabled>
+      <legend>描画設定</legend>
+      <label hidden id="compare"><input id="pbr" type="checkbox">PBR と比較</label>
+      <label>表示
+        <select id="view">
+          <option>仕上がり</option><option>下塗り</option><option>制御マップ</option>
+          <option>深度</option><option>にじみ</option><option>縁の濃淡</option>
+          <option>紙の質感</option><option>影</option>
+        </select>
+      </label>
+      <label>解像度
+        <select id="size">
+          <option>960 × 540</option><option selected>1280 × 720</option>
+          <option>1920 × 1080</option><option>2560 × 1440</option>
+        </select>
+      </label>
+      <label>花びらの制御
+        <select id="map">
+          <option value="study">標準</option><option value="none">マップなし</option>
+          <option value="custom">RGBA 画像</option>
+        </select>
+      </label>
+      <input type="file" id="file" accept="image/png" hidden aria-label="花びらの制御マップを開く">
+      <label class="check"><input type="checkbox" id="fxaa" checked>輪郭をなめらかにする</label>
+      <fieldset id="effects"><legend>水彩効果</legend></fieldset>
+    </fieldset>
+  </main>
+  <footer><span>WebGPU</span><span id="info"></span></footer>
+</body>
+</html>
