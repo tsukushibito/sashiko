@@ -1,13 +1,8 @@
 //! Count all events across the measured interval, including the retirement
 //! of the final frame. Stage rows help distinguish caller work from rendering.
-use sashiko_renderer_pbr::core::measurement::CountingAllocator;
-pub use sashiko_renderer_pbr::core::measurement::Snapshot;
-use std::alloc::System;
+use sashiko_renderer_pbr::core::measurement::Snapshot;
 
-#[global_allocator]
-static HEAP: CountingAllocator<System> = CountingAllocator::new(System);
-
-pub fn report(name: &str, sample: Snapshot) {
+fn report(name: &str, sample: Snapshot) {
     println!(
         "{name} • rust {:?} • vma host {:?} • native {:?} • overflow {}",
         sample.rust.map(|v| v.calls),

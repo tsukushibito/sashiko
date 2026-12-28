@@ -62,4 +62,8 @@ cargo sashiko --project $p package --assets $assets --output "$taskRun/hart-wind
 GPU や素材がない環境では `cargo run --locked -p rainbound-hart` で、テスト用の平面を使って同じ操作と進行を確認できます。
 この場合、里山の起伏、遮蔽物や橋板との衝突、画面と音は検査しません。
 
+固定更新のヒープ操作は `cargo run --release --locked -p rainbound-hart --features memory-profiling` で計測できます。
+この構成に描画用シェーダーは不要です。里山の `--check` と、描画も含める `native,memory-profiling` の使い方は
+[通しプレイの検証記録](../../docs/verification/current.md#雨を曳く鹿の通しプレイ)を参照してください。
+
 [企画とキャラクター原画](../../docs/design/rainbound-hart.md)・[4面図](../../docs/design/rainbound-hart.md#character-views)

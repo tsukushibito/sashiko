@@ -20,7 +20,12 @@ use std::{num::NonZeroU32, path::PathBuf};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const RATE: NonZeroU32 = NonZeroU32::new(60).unwrap();
 
-#[cfg(all(windows, feature = "memory-profiling"))]
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static HEAP: sashiko_heap::CountingAllocator<std::alloc::System> =
+    sashiko_heap::CountingAllocator::new(std::alloc::System);
+
+#[cfg(all(windows, feature = "native", feature = "memory-profiling"))]
 mod memory;
 
 fn main() -> Result<()> {

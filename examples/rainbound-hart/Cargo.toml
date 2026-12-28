@@ -10,10 +10,11 @@ publish = false
 default = []
 native = ["sashiko/terrain-rendering", "sashiko/d3d12", "sashiko/vulkan", "dep:sashiko-renderer-pbr", "dep:swash", "dep:png"]
 development-validation = ["sashiko/development-validation"]
-memory-profiling = ["native", "sashiko/memory-profiling"]
+memory-profiling = ["dep:sashiko-heap", "sashiko/memory-profiling"]
 
 [dependencies]
 sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["terrain", "asset", "physics", "vegetation"] }
+sashiko-heap = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 sashiko-renderer-pbr = { version = "0.1.0", path = "../../crates/sashiko-renderer-pbr", default-features = false, optional = true }

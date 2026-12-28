@@ -89,8 +89,10 @@ pub fn validate(game: &Game) -> Result<()> {
 }
 
 pub fn check(mut app: App<Game>, ground: &impl Ground) -> Result<()> {
-    #[cfg(all(windows, feature = "memory-profiling"))]
-    let mut updates = crate::memory::Snapshot::default();
+    // These are process counters. Only the standalone route owns the heap
+    // exclusively. A parallel test harness is not a measurement boundary.
+    #[cfg(all(feature = "memory-profiling", not(test)))]
+    let mut updates = sashiko_heap::HeapSnapshot::default();
     let mut dodges = 0;
     let mut swings = 0;
     let mut shots = 0;
@@ -100,11 +102,11 @@ pub fn check(mut app: App<Game>, ground: &impl Ground) -> Result<()> {
         let chapter = app.game.chapter;
         let previous = app.game.hunter.dodge;
         let old = app.game.hunter.feet;
-        #[cfg(all(windows, feature = "memory-profiling"))]
-        let start = crate::memory::Snapshot::now();
+        #[cfg(all(feature = "memory-profiling", not(test)))]
+        let start = sashiko_heap::HeapSnapshot::now();
         app.try_advance(1, |_, g| input(g), |g, a| g.step(ground, a))?;
-        #[cfg(all(windows, feature = "memory-profiling"))]
-        updates.accumulate(crate::memory::Snapshot::now().since(start));
+        #[cfg(all(feature = "memory-profiling", not(test)))]
+        updates.accumulate(sashiko_heap::HeapSnapshot::now().since(start));
         let g = &app.game;
         validate(g)?;
         if g.hunter.dodge > previous {
@@ -129,9 +131,13 @@ pub fn check(mut app: App<Game>, ground: &impl Ground) -> Result<()> {
     if dodges == 0 || swings == 0 || shots == 0 || g.ticks == ending {
         return Err("missing combat action or return to village".into());
     }
-    #[cfg(all(windows, feature = "memory-profiling"))]
+    #[cfg(all(feature = "memory-profiling", not(test)))]
     {
-        crate::memory::report("fixed updates", updates);
+        println!(
+            "fixed updates • rust {:?} • overflow {}",
+            updates.events.map(|v| v.calls),
+            updates.overflowed
+        );
         if !updates.is_allocation_free() {
             return Err("unexpected allocation in fixed update".into());
         }
