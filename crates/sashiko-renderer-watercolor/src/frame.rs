@@ -134,6 +134,46 @@ impl ViewData {
         bytes
     }
 
+    /// Reflect the view, not the world: retain world-space normals and
+    /// light transforms. Both faces are rendered, so the handedness change
+    /// requires no winding switch. Widen X/Y slightly for edge samples.
+    pub(crate) fn reflected(
+        &self,
+        camera: &WatercolorCamera,
+        plane: &crate::PlanarReflection,
+    ) -> Result<[u8; LIT_BYTES], GraphError> {
+        let mut bytes = self.with_points(&camera.points);
+        let mut columns = camera.camera.clip_from_world();
+        let shift = plane.height() * 2.;
+        let [_, vertical, _, origin] = &mut columns;
+        for (constant, direction) in origin.iter_mut().zip(vertical) {
+            *constant += shift * *direction;
+            *direction = -*direction;
+        }
+        for col in &mut columns {
+            col[0] *= crate::reflection::CLIP_SCALE;
+            col[1] *= crate::reflection::CLIP_SCALE;
+        }
+        let y = match camera.camera.projection() {
+            Projection::Orthographic => camera.camera.forward()[1] as f32,
+            _ => shift - camera.camera.eye()[1],
+        };
+        if !y.is_finite() || !columns.as_flattened().iter().all(|v| v.is_finite()) {
+            return Err(GraphError::invalid_input("reflected camera out of range"));
+        }
+        for (dst, value) in bytes[..64]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(columns.as_flattened())
+        {
+            *dst = value.to_le_bytes();
+        }
+        let eye_y = 11 * 16 + 4;
+        bytes[eye_y..eye_y + 4].copy_from_slice(&y.to_le_bytes());
+        Ok(bytes)
+    }
+
     pub fn shadow<E>(&self, obj: &Instance<E>) -> Result<RasterConstants, GraphError> {
         let m = multiply(self.shadow, obj.transform.columns());
         let mut words = [0; 16];

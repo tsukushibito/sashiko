@@ -13,12 +13,17 @@ use sashiko_renderer::{
 };
 use std::{cell::RefCell, marker::PhantomData, num::NonZeroUsize};
 
-/// Scene adapter for host-defined instance extensions. The watercolor passes
-/// use only shared instance fields and do not interpret `E`.
-pub struct WatercolorScene<E = ()>(PhantomData<fn() -> E>);
+/// Scene adapter for host-defined instance extensions. Use [PlanarScene]
+/// for a camera with an optional reflection.
+pub struct WatercolorScene<E = (), C = WatercolorCamera>(
+    PhantomData<fn() -> E>,
+    PhantomData<fn() -> C>,
+);
 
-impl<E: 'static> ViewScene for WatercolorScene<E> {
-    type Camera = WatercolorCamera;
+pub type PlanarScene<E = ()> = WatercolorScene<E, crate::PlanarCamera>;
+
+impl<E: 'static, C: Copy + 'static> ViewScene for WatercolorScene<E, C> {
+    type Camera = C;
     type Surface = E;
     type Materials = WatercolorMaterials;
     type Input<'a> = Geometry<'a, E, WatercolorMaterials>;
@@ -85,7 +90,7 @@ impl<E: 'static> ViewPipeline for WatercolorPipeline<E> {
     ) -> Result<(), GraphError> {
         ControlMap::reserve_upload(p, [1, 1])?;
         for _ in 0..views.get() {
-            passes::reserve(self, p, extent)?;
+            passes::reserve(self, p, extent, None)?;
         }
         Ok(())
     }
@@ -128,5 +133,79 @@ impl<E: 'static> ViewPipeline for WatercolorPipeline<E> {
     fn release(&mut self, _: &mut Runtime) -> PipelineResult<()> {
         self.neutral = None;
         Ok(())
+    }
+}
+/// Opt-in pipeline. The plain pipeline does not hold a second draw list
+/// or register any reflection resources.
+pub struct PlanarPipeline<E = ()> {
+    base: WatercolorPipeline<E>,
+    plane: passes::Mirror<E>,
+}
+
+impl<E> PlanarPipeline<E> {
+    /// `extents` is the finite list of reflection image sizes available
+    /// for per-frame selection. `classify` may inspect each current
+    /// instance, including its host-defined surface.
+    pub fn new(
+        base: WatercolorPipeline<E>,
+        programs: crate::PlanarPrograms,
+        extents: &[[u32; 2]],
+        max_sources: usize,
+        max_surfaces: usize,
+        classify: fn(&Instance<E>) -> crate::ReflectionRole,
+    ) -> PipelineResult<Self> {
+        if max_sources > base.limit || max_surfaces > base.limit {
+            return Err("reflection limits exceed the scene capacity".into());
+        }
+        Ok(Self {
+            base,
+            plane: passes::Mirror::new(programs, extents, max_sources, max_surfaces, classify)?,
+        })
+    }
+}
+
+impl<E: 'static> ViewPipeline for PlanarPipeline<E> {
+    type Scene = PlanarScene<E>;
+    type State = ();
+    type Update = ();
+    fn reserve(
+        &self,
+        p: &mut Preparation,
+        extent: [u32; 2],
+        views: NonZeroUsize,
+    ) -> Result<(), GraphError> {
+        ControlMap::reserve_upload(p, [1, 1])?;
+        for _ in 0..views.get() {
+            passes::reserve(&self.base, p, extent, Some(&self.plane))?;
+        }
+        Ok(())
+    }
+    fn initialize(&mut self, rt: &mut Runtime) -> PipelineResult<Option<FrameId>> {
+        self.base.initialize(rt)
+    }
+    fn create_view(&self, camera: &CameraFor<Self::Scene>) -> PipelineResult<()> {
+        camera.camera.base.check()?;
+        self.plane.check(camera.camera.reflection.as_ref())?;
+        Ok(())
+    }
+    fn check_object(
+        &self,
+        scene: Input<'_, Self::Scene>,
+        obj: &Instance<E>,
+    ) -> Result<(), GraphError> {
+        self.base.check_object(scene, obj)
+    }
+    fn record(
+        &mut self,
+        g: &mut Graph,
+        _: &mut (),
+        camera: &CameraFor<Self::Scene>,
+        scene: PreparedScene<'_, Self>,
+    ) -> Result<(ViewImages, ()), GraphError> {
+        let image = passes::planar(&mut self.base, g, camera, scene.input(), &mut self.plane)?;
+        Ok((image, ()))
+    }
+    fn release(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
+        self.base.release(rt)
     }
 }

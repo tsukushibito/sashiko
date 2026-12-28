@@ -11,13 +11,18 @@ mod paint;
 mod passes;
 #[allow(unsafe_code)]
 mod programs;
+mod reflection;
 mod renderer;
 
 pub use paint::{
     ControlMap, WatercolorCamera, WatercolorLight, WatercolorMaterial, WatercolorMaterials,
     WatercolorPointLight, WatercolorPointLights, WatercolorSettings, WatercolorView,
 };
-pub use programs::WatercolorPrograms;
+pub use programs::{PlanarPrograms, WatercolorPrograms};
+pub use reflection::{
+    PlanarCamera, PlanarReflection, ReflectionRole, ReflectionSettings, SurfaceRipple, SurfaceWave,
+};
+pub use renderer::{PlanarPipeline, PlanarScene};
 pub use renderer::{WatercolorPipeline, WatercolorScene};
 
 #[cfg(test)]

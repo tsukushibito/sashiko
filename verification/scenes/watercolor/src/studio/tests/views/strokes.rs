@@ -19,13 +19,13 @@ pub(super) fn camera(extent: [u32; 2], base: Camera) -> CameraView<WatercolorCam
     }
 }
 
-impl Views {
+impl<E: 'static, C: Copy + 'static> Views<E, C> {
     pub(super) async fn red(
         &mut self,
-        view: &CameraView<WatercolorCamera>,
+        view: &CameraView<C>,
         meshes: &Meshes,
         paints: &WatercolorMaterials,
-        objects: &[Instance<Extras>],
+        objects: &[Instance<E>],
     ) -> PipelineResult<Vec<f32>> {
         let scene = Geometry::new(meshes, paints, objects);
         self.renderer.prepare_scene(self.group, scene)?;

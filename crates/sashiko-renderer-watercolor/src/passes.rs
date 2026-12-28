@@ -1,9 +1,12 @@
 //! Shadow, MRT wash, depth-aware reduction, separable filters and paper.
+mod mirror;
 use crate::{
-    WatercolorMaterials, WatercolorPipeline, WatercolorScene,
+    PlanarReflection, PlanarScene, ReflectionRole, WatercolorCamera, WatercolorMaterials,
+    WatercolorPipeline, WatercolorScene,
     frame::{self, LIT_BYTES, VIEW_BYTES, ViewData},
 };
 use BindingResource::{ImageView as Texture, Sampler};
+pub(crate) use mirror::Mirror;
 use sashiko_renderer::{
     core::{
         capacity::{GraphRequirements, Preparation},
@@ -60,6 +63,7 @@ pub fn reserve<E>(
     renderer: &WatercolorPipeline<E>,
     p: &mut Preparation,
     size: [u32; 2],
+    plane: Option<&Mirror<E>>,
 ) -> Result<(), GraphError> {
     let [w, h] = size;
     let programs = &renderer.programs;
@@ -88,6 +92,9 @@ pub fn reserve<E>(
         pass.transient_attachment(SHADOW, ImageDesc::depth32(side, side))?;
         pass.draws(&programs.shadow, limit)
     })?;
+    if let Some(mirror) = plane {
+        mirror.reserve(p)?
+    }
     // The two wash programs are mutually exclusive in a view.
     let wash = |program: &ManagedRasterProgram| -> Result<_, GraphError> {
         let mut choice = Preparation::new(p.frames_in_flight());
@@ -95,6 +102,10 @@ pub fn reserve<E>(
             pass.transient_attachment(WASH, ImageDesc::rgba16_float(w, h))?;
             pass.transient_attachment(CONTROL, ImageDesc::rgba8(w, h))?;
             pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
+            if let Some(mirror) = plane {
+                let (water, count) = mirror.surfaces();
+                pass.draws(water, count)?;
+            }
             pass.draws(program, limit)
         })?;
         Ok(choice)
@@ -186,6 +197,41 @@ pub fn record<E: 'static>(
     camera: &CameraFor<WatercolorScene<E>>,
     scene: Geometry<'_, E, WatercolorMaterials>,
 ) -> Result<ViewImages, GraphError> {
+    paint::<E, false>(renderer, g, camera.extent, &camera.camera, scene, None)
+}
+
+pub(crate) fn planar<E: 'static>(
+    renderer: &mut WatercolorPipeline<E>,
+    g: &mut Graph,
+    camera: &CameraFor<PlanarScene<E>>,
+    scene: Geometry<'_, E, WatercolorMaterials>,
+    mirror: &mut Mirror<E>,
+) -> Result<ViewImages, GraphError> {
+    let base = &camera.camera.base;
+    if let Some(plane) = &camera.camera.reflection {
+        paint::<E, true>(
+            renderer,
+            g,
+            camera.extent,
+            base,
+            scene,
+            Some((mirror, plane)),
+        )
+    } else {
+        paint::<E, false>(renderer, g, camera.extent, base, scene, None)
+    }
+}
+
+// Specialize once per path. A disabled view takes the original loop
+// without a per-instance classifier or a second mesh import.
+fn paint<E: 'static, const ACTIVE: bool>(
+    renderer: &mut WatercolorPipeline<E>,
+    g: &mut Graph,
+    size: [u32; 2],
+    camera: &WatercolorCamera,
+    scene: Geometry<'_, E, WatercolorMaterials>,
+    reflection: Option<(&mut Mirror<E>, &PlanarReflection)>,
+) -> Result<ViewImages, GraphError> {
     let WatercolorPipeline {
         programs,
         limit,
@@ -205,17 +251,17 @@ pub fn record<E: 'static>(
     let neutral = neutral
         .as_ref()
         .ok_or_else(|| GraphError::invalid_input("watercolor pipeline is not initialized"))?;
-    let size = camera.extent;
     let [w, h] = size;
-    let data = ViewData::pack(&camera.camera, size, *shadow_side)?;
-    let points = &camera.camera.points;
-    let (program, desc) = if points.is_empty() {
+    let data = ViewData::pack(camera, size, *shadow_side)?;
+    let points = &camera.points;
+    let plain = !ACTIVE && points.is_empty();
+    let (program, desc) = if plain {
         (&programs.wash, BUFFER)
     } else {
         (&programs.points, EXTENDED)
     };
     let view = g.buffer(VIEW, desc)?;
-    if points.is_empty() {
+    if plain {
         g.upload_non_index_buffer(VIEW, view, 0, &data.bytes)?;
     } else {
         g.upload_non_index_buffer(VIEW, view, 0, &data.with_points(points))?;
@@ -227,12 +273,22 @@ pub fn record<E: 'static>(
     };
     let shadow = target(g, SHADOW, ImageDesc::depth32(*shadow_side, *shadow_side))?;
 
-    // Import posed geometry just once, even when both raster passes use it.
+    let mut mirror = if ACTIVE {
+        let (pass, plane) = reflection.expect("active reflection");
+        Some(pass.begin(g, &data, camera, plane)?)
+    } else {
+        None
+    };
+    // Import each posed mesh and control map once across all views.
     casts.clear();
     washes.clear();
     for obj in scene.objects {
-        let cast = obj.casts_shadow && camera.camera.settings.shadows > 0.;
-        if !obj.camera_visible && !cast {
+        let cast = obj.casts_shadow && camera.settings.shadows > 0.;
+        let role = mirror
+            .as_ref()
+            .map_or(ReflectionRole::Excluded, |p| p.role(obj));
+        let source = role == ReflectionRole::Source;
+        if !obj.camera_visible && !cast && !source {
             continue;
         }
         let mesh = obj.import_mesh(g, scene.streams)?;
@@ -252,7 +308,7 @@ pub fn record<E: 'static>(
                 ..draw
             });
         }
-        if obj.camera_visible {
+        if obj.camera_visible || source {
             let paint = scene.materials.get(obj.material)?;
             let map = paint.control.as_ref().unwrap_or(neutral);
             let image = g.import_image(MAP, map.image().snapshot())?;
@@ -263,9 +319,23 @@ pub fn record<E: 'static>(
                 Texture(shadow),
                 Sampler(SamplerDescriptor::NearestClamp),
             ]);
+            let draw = RasterDraw {
+                parameters: frame::paint(obj, paint)?,
+                ..draw
+            };
+            if let Some(mirror) = mirror.as_mut() {
+                if source {
+                    mirror.source(g, inputs, draw)?;
+                    if !obj.camera_visible {
+                        continue;
+                    }
+                } else if role == ReflectionRole::Surface {
+                    mirror.surface(g, inputs, draw)?;
+                    continue;
+                }
+            }
             washes.push(RasterDraw {
                 bindings: Some(g.raster_bindings(program, &inputs)?),
-                parameters: frame::paint(obj, paint)?,
                 ..draw
             });
         }
@@ -280,12 +350,15 @@ pub fn record<E: 'static>(
         |pass| pass.draw(&programs.shadow, casts.iter()),
     )?;
 
+    if let Some(mirror) = &mirror {
+        mirror.reflect(g)?;
+    }
     let wash = Layers {
         first: target(g, WASH, ImageDesc::rgba16_float(w, h))?,
         second: target(g, CONTROL, ImageDesc::rgba8(w, h))?,
     };
     let depth = target(g, DEPTH, ImageDesc::depth32(w, h))?;
-    let [r, green, b] = camera.camera.settings.paper;
+    let [r, green, b] = camera.settings.paper;
     g.raster(
         WASH,
         RasterAttachments {
@@ -296,7 +369,16 @@ pub fn record<E: 'static>(
             color_resolves: &[],
             depth: Some(attach(depth, 1.)),
         },
-        |pass| pass.draw(program, washes.iter()),
+        |pass| {
+            pass.draw(program, washes.iter())?;
+            if let Some(mirror) = &mirror {
+                let (water, receivers) = mirror.receivers();
+                if !receivers.is_empty() {
+                    pass.draw(water, receivers)?;
+                }
+            }
+            Ok(())
+        },
     )?;
 
     let reduced = REDUCE.record(g, &programs.reduce, size, view, &wash, depth)?;

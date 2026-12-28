@@ -17,6 +17,9 @@ float3 illuminate(float3 color, float3 pigment, float3 world, float3 normal) {
             incoming += view.points[2 * i + 1].rgb * (reach * reach * cosine);
         }
     }
+#ifdef WATERCOLOR_RECEIVER
+    incoming *= receiverGain(world.xz);
+#endif
     // Lift a pigment towards the light before concentration and paper.
     // The response has a soft shoulder, including where sources overlap.
     float3 lift = 1.0 - exp2(-incoming * (0.34 + 0.66 * pigment));

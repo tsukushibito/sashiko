@@ -1,5 +1,6 @@
 //! Exercise the public pipeline directly, without the Lab's SDR encoder.
 mod points;
+mod reflected;
 mod strokes;
 
 use super::*;
@@ -31,6 +32,7 @@ pub(crate) async fn verify(
     let backend = Backend { canvas, stages };
     two_views(backend).await?;
     points::verify_lights(backend).await?;
+    reflected::verify_plane(backend).await?;
     strokes::crease(backend).await?;
     for size in [[256, 64], [257, 65]] {
         strokes::diffusion(backend, size).await?;
@@ -48,8 +50,8 @@ fn trace(backend: Backend<'_>, message: String) {
     }
 }
 
-struct Views {
-    renderer: ViewRenderer<WatercolorScene<Extras>>,
+struct Views<E: 'static = Extras, C: Copy + 'static = WatercolorCamera> {
+    renderer: ViewRenderer<WatercolorScene<E, C>>,
     group: PipelineId,
     pool: GraphPool,
     runtime: Runtime,
@@ -61,6 +63,25 @@ async fn prepare(
     limit: usize,
     views: &[CameraView<WatercolorCamera>],
 ) -> PipelineResult<Views> {
+    prepare_with(backend, meshes, views, |programs, _| {
+        WatercolorPipeline::<Extras>::new(programs, limit, 128)
+    })
+    .await
+}
+
+async fn prepare_with<
+    E: 'static,
+    C: Copy + 'static,
+    P: sashiko_renderer::pipeline::ViewPipeline<Scene = WatercolorScene<E, C>> + 'static,
+>(
+    backend: Backend<'_>,
+    meshes: &mut Meshes,
+    views: &[CameraView<C>],
+    make: impl FnOnce(
+        WatercolorPrograms,
+        sashiko_renderer::core::program::ShaderFormat,
+    ) -> PipelineResult<P>,
+) -> PipelineResult<Views<E, C>> {
     #[cfg(not(target_arch = "wasm32"))]
     let mut api = Options::parse(
         backend,
@@ -74,7 +95,7 @@ async fn prepare(
         WatercolorPrograms::import(api.shader_format(), &|name: &str| backend.stages.read(name))?;
     #[cfg(not(target_arch = "wasm32"))]
     let programs = WatercolorPrograms::load(api.shader_format(), &crate::artist::shader_root())?;
-    let pipeline = WatercolorPipeline::<Extras>::new(programs, limit, 128)?;
+    let pipeline = make(programs, api.shader_format())?;
     let mut renderer = ViewRenderer::new();
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     meshes.reserve(&mut prep)?;

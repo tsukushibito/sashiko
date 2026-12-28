@@ -58,6 +58,7 @@ fn controls_validate_before_upload_and_stages_before_import() {
             .err()
             .unwrap();
         assert!(err.to_string().contains("unreviewed"));
+        assert!(PlanarPrograms::import(fmt, |_| Ok(vec![0; 64])).is_err());
     }
     #[cfg(not(feature = "webgpu"))]
     assert!(WatercolorPrograms::import(ShaderFormat::Wgsl, |_| unreachable!()).is_err());
@@ -70,6 +71,7 @@ fn reviewed_wgsl_keeps_manual_depth_and_inline_parameters() {
     use sashiko_renderer::core::program::BindingType;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("cooked");
     let p = WatercolorPrograms::load(ShaderFormat::Wgsl, &root).unwrap();
+    let plane = PlanarPrograms::load(ShaderFormat::Wgsl, &root).unwrap();
     assert!(p.shadow.wgsl().unwrap().fragment.is_none());
     assert!(p.shadow.webgpu_nonfiltering_samplers().is_empty());
     assert_eq!(p.shadow.parameter_layout().size, frame::SHADOW_BYTES);
@@ -77,6 +79,8 @@ fn reviewed_wgsl_keeps_manual_depth_and_inline_parameters() {
     for (program, sampler) in [
         (p.wash, 4),
         (p.points, 4),
+        (plane.mirror, 4),
+        (plane.water, 4),
         (p.reduce, 4),
         (p.horizontal, 4),
         (p.vertical, 4),
@@ -208,5 +212,140 @@ fn point_sets_validate_at_creation_and_pack_the_first_and_last_pair() {
         },
     ] {
         assert!(WatercolorPointLights::new(&[lamp, bad]).is_err());
+    }
+}
+#[test]
+fn invalid_plane_settings_and_overflowing_wave_counts_are_rejected() {
+    let plane = ReflectionSettings::default();
+    let extent = [253, 125];
+    let wave = SurfaceWave {
+        k: [1., 2.],
+        phase: 0.,
+        amplitude: 0.2,
+    };
+    let ring = SurfaceRipple {
+        center: [1., 2.],
+        radius: 1.,
+        width: 0.11,
+        slope: 0.33,
+    };
+    let valid = |extent, settings, waves: &[SurfaceWave], rings: &[SurfaceRipple]| {
+        PlanarReflection::new(extent, settings, waves, rings).is_ok()
+    };
+    assert!(valid(extent, plane, &[], &[]));
+    assert!(!valid([0, 48], plane, &[], &[]));
+    assert!(!valid(
+        extent,
+        plane,
+        &[wave; PlanarReflection::MAX_WAVES + 1],
+        &[]
+    ));
+    assert!(!valid(
+        extent,
+        plane,
+        &[],
+        &[ring; PlanarReflection::MAX_RIPPLES + 1]
+    ));
+    assert!(!valid(
+        extent,
+        plane,
+        &[SurfaceWave {
+            phase: f32::NAN,
+            ..wave
+        }],
+        &[]
+    ));
+    assert!(!valid(
+        extent,
+        plane,
+        &[],
+        &[SurfaceRipple { width: 0., ..ring }]
+    ));
+    for bad in [
+        ReflectionSettings {
+            point_response: -0.1,
+            ..plane
+        },
+        ReflectionSettings {
+            half_size: [-1., 1.],
+            ..plane
+        },
+        ReflectionSettings {
+            blur: f32::INFINITY,
+            ..plane
+        },
+        ReflectionSettings {
+            center: [0., f32::MAX, 0.],
+            ..plane
+        },
+        ReflectionSettings {
+            strength: [0.1, 1.2],
+            ..plane
+        },
+    ] {
+        assert!(!valid(extent, bad, &[], &[]))
+    }
+    let p = PlanarReflection::new(
+        extent,
+        plane,
+        &[wave; PlanarReflection::MAX_WAVES],
+        &[ring; PlanarReflection::MAX_RIPPLES],
+    )
+    .unwrap();
+    let bytes = p.pack();
+    let f = |i| f32::from_le_bytes(bytes.as_chunks::<4>().0[i]);
+    assert_eq!(f(14), 8.);
+    assert_eq!(f(15), 48.);
+    assert_eq!(f(19), 1.);
+    assert_eq!(f(51), wave.amplitude);
+    assert_eq!(f(432), ring.slope);
+}
+
+#[test]
+fn reflecting_keeps_points_and_shadows_in_world_space() {
+    let mut view = camera();
+    view.points = WatercolorPointLights::new(&[WatercolorPointLight {
+        position: [4., 3., 2.],
+        radius: 2.,
+        color: [0.5, 0.25, 0.12],
+        intensity: 2.,
+    }])
+    .unwrap();
+    let plane = PlanarReflection::new(
+        [211, 119],
+        ReflectionSettings {
+            center: [0., 3., 0.],
+            ..Default::default()
+        },
+        &[],
+        &[],
+    )
+    .unwrap();
+    for (projection, dy, origin) in [
+        (
+            Projection::Orthographic,
+            [0., 0., -1., 0.],
+            [0., 0., 6., 1.],
+        ),
+        (
+            Projection::Perspective,
+            [0., 0., -2., -1.],
+            [0., 0., 12., 7.],
+        ),
+    ] {
+        let mat = [[1., 0., 0., 0.], dy, [0., 1., 0., 0.], origin];
+        view.camera = Camera::new(mat, [0., 7., 0.], [0., -1., 0.], [1., 2.], projection).unwrap();
+        let data = frame::ViewData::pack(&view, [420, 236], 128).unwrap();
+        let reflected = data.reflected(&view, &plane).unwrap();
+        let original = data.with_points(&view.points);
+        assert_eq!(&original[64..180], &reflected[64..180]);
+        assert_eq!(&original[184..], &reflected[184..]);
+        let f = |i| f32::from_le_bytes(reflected.as_chunks::<4>().0[i]);
+        assert_eq!(f(0), reflection::CLIP_SCALE);
+        assert_eq!(f(6), -dy[2]);
+        assert_eq!(f(7), -dy[3]);
+        assert_eq!(f(14), 0.);
+        assert_eq!(f(15), 1.);
+        assert_eq!(f(45), -1.);
     }
 }

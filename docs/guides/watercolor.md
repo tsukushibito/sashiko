@@ -19,14 +19,14 @@ cargo xtask shaders watercolor --with-output
 cargo run --locked --release -p watercolor-lab --no-default-features --features vulkan -- vulkan --capture "$taskRun/flowers.png"
 ```
 
-水彩の 8 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
+水彩の 10 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
 縮小用の `reduce.frag` と合成時の入力が加わったため、旧版の出力がある場合も再クックする。
 既定の `--backend native` は Vulkan と D3D12 を生成する。`vulkan`、`d3d12`、`webgpu` で
 一つ、`all` で全形式を選べる。`webgpu` 単独では [WGSL 変換](../development/shaders.md#webgpu-用-wgsl-の生成と検証)
 に必要な SPIR-V を一時領域で補える。
 別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
 `--with-output` では共通の SDR 出力もクックする。WebGPU では Lab が花の変形に使う
-`skin.comp.wgsl` も含む。水彩の 8 段だけが必要なら `--with-output` を省ける。
+`skin.comp.wgsl` も含む。水彩の 10 段だけが必要なら `--with-output` を省ける。
 `cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
 
 <a id="watercolor-webgpu"></a>
@@ -289,6 +289,73 @@ watercolor.points = WatercolorPointLights::new(&[WatercolorPointLight {
 半径を調整する。半径が重なる場所でも色を足して白く塗りつぶさず、
 [下塗りの段階で顔料を明るくする](../design/renderer-pipelines.md#watercolor)。
 実機試験では 1 枚の板の手前、奥、左右に点光源を移し、消灯後まで画素を照合する。
+
+<a id="watercolor-reflection"></a>
+
+### 水平な面に景色を映す
+
+[平面反射](../design/renderer-pipelines.md#watercolor-reflection)を使うビューでは、
+通常のパイプラインを `PlanarPipeline` に渡し、`ViewRenderer<PlanarScene<E>>` に登録する。
+`PlanarPrograms::load` または `import` は通常の 8 段に加えて `mirror.frag` と
+`water.frag` を使う。通常の `WatercolorPipeline` だけならこの追加分の読み込みと予約は不要。
+
+次の例では、個体の `surface` に `ReflectionRole` を直接入れる。
+独自の拡張データがある場合は最後の関数で分類する。個体の数には影だけ、
+映り込みだけのものも含める。例では 512 個のうち反射元を最大 256 個、
+受け面を最大 4 個とし、2 種類の描画寸法を準備する。
+
+```rust
+use sashiko_renderer_watercolor::{
+    PlanarPipeline, PlanarPrograms, ReflectionRole, WatercolorPipeline,
+};
+
+let base = WatercolorPipeline::<ReflectionRole>::new(programs, 512, 1024)?;
+let pipeline = PlanarPipeline::new(
+    base, PlanarPrograms::load(format, root)?,
+    &[[640, 360], [320, 180]], 256, 4, |obj| obj.surface,
+)?;
+```
+
+- `ReflectionRole::Surface` は水面。上面の不透明メッシュを水平に作る。
+  下塗りと同じ材質、UV、制御マップを使う。映す範囲の外は元の色になる。
+- `Source` は映る個体。画面外にあるものもシーンに残し、主視点では不要なら
+  `camera_visible = false` にする。影の指定は独立している。
+- `Excluded`（既定）は映らない。水面の上に描きたい小物などに使う。
+
+カメラは `CameraView<PlanarCamera>`。以下は高さ 1.5 の楕円の例。
+`base_camera` は `WatercolorCamera`。波の位相や輪の半径はアプリケーションで更新する。
+
+```rust
+use sashiko_renderer_watercolor::{
+    PlanarCamera, PlanarReflection, ReflectionSettings, SurfaceRipple, SurfaceWave,
+};
+
+let settings = ReflectionSettings {
+    center: [0.0, 1.5, 0.0], half_size: [4.0, 2.0], ellipse: true,
+    strength: [0.2, 0.55], blur: 2.0, ..Default::default()
+};
+let waves = [SurfaceWave { k: [2.0, 1.0], phase: 0.8, amplitude: 0.01 }];
+let rings = [SurfaceRipple { center: [1.0, 0.0], radius: 0.7, width: 0.2, slope: 0.1 }];
+let camera = PlanarCamera {
+    base: base_camera,
+    reflection: Some(PlanarReflection::new([640, 360], settings, &waves, &rings)?),
+};
+```
+
+`center` は XYZ、`half_size` は XZ の半径または矩形の半幅。`edge_width` は
+縁で波を弱める幅。`strength` は真上、水平に近い角度の順に 0〜1。
+`point_response` は水面の範囲内で点光源から直接受ける光の倍率（0〜1、既定値1）。
+反射元の物体には元の強さの光を当てる。
+`tint` は線形 RGB の倍率（各 0〜1）。`blur` と `streak` は画面の画素単位で指定する
+横のにじみと明部の縦の広がり。`distortion` は波の傾きによる横と縦のずれの倍率。
+`k` は XZ 各軸での単位距離あたりの角度、`phase` はラジアン。`width` は
+輪の中心線からゆがみが収まるまでの距離。最大 8 波、48 輪。
+同じカメラで寸法、範囲、濃さ、波、各個体の分類をフレームごとに切り替えられる。
+水面が視野に入らないときは `reflection: None` にして追加の転送と描画を省く。
+
+[実機試験](../../verification/scenes/watercolor/src/studio/tests/views/reflected.rs)では
+直交・透視両方で色の付いた板を映す。次節のネイティブ試験と、
+開発用の検証を有効にしたブラウザー試験で同じ画素と輪の移動を確認できる。
 
 <a id="watercolor-measure"></a>
 

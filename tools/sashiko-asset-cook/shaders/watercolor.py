@@ -24,6 +24,8 @@ ABI = {
     "wash.vert": ("cb0", "cb7", "t1", "s2"),
     "wash.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
     "points.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
+    "mirror.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "cb5"),
+    "water.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "cb5", "t6", "s8"),
     "reduce.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "horizontal.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "vertical.frag": ("cb0", "t1", "t2", "t3", "s4"),
@@ -96,15 +98,17 @@ def compile_stage(sdk, name, backend, work, report):
 def check_layout(name, backend, text):
     expected = sorted(ABI[name])
     push = 64 if name == "shadow.vert" else 128
-    points = name == "points.frag"
-    sizes = {"cb0": 1024 if points else 256, "cb7": push}
+    planar = name in ("mirror.frag", "water.frag")
+    points = name == "points.frag" or planar
+    sizes = {"cb0": 1024 if points else 256, "cb5": 1744, "cb7": push}
     mesh = ("vec3", "vec3", "vec4", "vec2")
     brush = ("vec3", "vec3", "vec2", "vec2")
-    inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush, "points.frag": brush}.get(name, ())
+    inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush, "points.frag": brush,
+              "mirror.frag": brush, "water.frag": brush}.get(name, ())
     if name.endswith(".vert"):
         outputs = () if name == "shadow.vert" else brush
     else:
-        outputs = ("vec4",) * (1 if name == "paper.frag" else 2)
+        outputs = ("vec4",) * (1 if name in ("paper.frag", "mirror.frag") else 2)
     if backend == "vulkan":
         report = json.loads(text)
         registers = []
@@ -119,6 +123,15 @@ def check_layout(name, backend, text):
             for block in report.get(key, []):
                 members = report["types"][block["type"]]["members"]
                 fields = [(e["type"], e["offset"]) for e in members]
+                if key == "ubos" and block["binding"] == 5:
+                    if (not planar or block.get("block_size") != sizes["cb5"]
+                            or fields != [("vec4", i) for i in (0, 16, 32, 48, 64, 80, 208)]):
+                        raise ValueError(f"{name}: unexpected plane layout")
+                    for member, count in zip(members[5:], (8, 96), strict=True):
+                        if (member.get("array") != [count] or member.get("array_stride") != 16
+                                or member.get("array_size_is_literal") != [True]):
+                            raise ValueError(f"{name}: unexpected plane array")
+                    continue
                 if key == "ubos" and points:
                     suffix = members[-1]
                     if (block.get("block_size") != sizes["cb0"]
@@ -145,6 +158,10 @@ def check_layout(name, backend, text):
             raise ValueError(f"{name}: unexpected constant sizes")
         if points and not re.search(r"float4 points\[48\];\s*; Offset:\s+256\b", text):
             raise ValueError(f"{name}: unexpected point light layout")
+        if planar:
+            for array, count, offset in (("waves", 8, 80), ("rings", 96, 208)):
+                if not re.search(rf"float4 {array}\[{count}\];\s*; Offset:\s+{offset}\b", text):
+                    raise ValueError(f"{name}: unexpected plane layout")
         head = text.split("; shader hash:", 1)[0]
         for section, interface in zip(head.split("; Output signature:"), (inputs, outputs), strict=True):
             slots = re.findall(r"^; (?:TEXCOORD|SV_Target)\s+(\d+)\s+([xyzw]+)\s+", section, re.M)
