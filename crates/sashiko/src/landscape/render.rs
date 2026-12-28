@@ -50,19 +50,33 @@ pub struct Lens {
     pub eye: Vec3,
     pub yaw: f32,
     pub pitch: f32,
+    /// The ground and all of its instances share the same far plane.
+    pub far_m: f32,
 }
 pub const FOCAL: f32 = 1.84;
 const SHADOW_DISTANCE: f32 = 70.;
 
 impl Lens {
+    pub fn new(eye: Vec3, yaw: f32, pitch: f32) -> Self {
+        Self {
+            eye,
+            yaw,
+            pitch,
+            far_m: 550.,
+        }
+    }
+    pub fn with_surround(mut self, ground: &Ground) -> Self {
+        if let Some(hills) = &ground.scene.surround {
+            self.far_m = self
+                .far_m
+                .max(hills.view_distance(ground.detail.base().grid()));
+        }
+        self
+    }
     pub fn look(at: [f32; 3], target: [f32; 3]) -> Self {
         let eye = Vec3::from(at);
         let d = (Vec3::from(target) - eye).normalize_or_zero();
-        Self {
-            eye,
-            yaw: d.x().atan2(-d.z()),
-            pitch: d.y().asin(),
-        }
+        Self::new(eye, d.x().atan2(-d.z()), d.y().asin())
     }
     pub fn axes(self) -> [Vec3; 3] {
         let (s, c) = self.yaw.sin_cos();
@@ -74,7 +88,7 @@ impl Lens {
     pub fn view(self, [w, h]: [u32; 2]) -> Result<ViewInput> {
         let [r, u, f] = self.axes();
         let near = 0.075;
-        let far = 550.;
+        let far = self.far_m;
         let a = far / (far - near);
         let b = -near * a;
         let x = r * (FOCAL * h as f32 / w as f32);
@@ -192,6 +206,15 @@ pub struct TerrainScene<'a> {
     pub snapshot: Snapshot,
     pub models: Option<Models>,
 }
+
+/// Extra assets prepared with an immutable landscape. A game HUD does not
+/// require the editor's live material replacements or disable ground paging.
+#[derive(Default)]
+pub struct TerrainContent {
+    pub mesh_capacity: usize,
+    pub hud: Option<sashiko_renderer_pbr::canvas::FrameCanvas>,
+}
+
 impl TerrainRenderer {
     /// A discontinuous inspection jump has no outgoing foliage or
     /// lighting history. Keep the resident terrain and water state.
@@ -211,6 +234,31 @@ impl TerrainRenderer {
         settings: TerrainSettings,
         scene: TerrainScene<'_>,
     ) -> Result<(WindowRenderer, Self)> {
+        let (renderer, world, ()) = Self::open_with_content(
+            window,
+            assets,
+            backend,
+            settings,
+            scene,
+            TerrainContent::default(),
+            |_, _| Ok((Vec::new(), ())),
+        )?;
+        Ok((renderer, world))
+    }
+
+    /// Build game meshes and materials before sizing the renderer. Return a
+    /// maximum draw list covering all mesh/material pairs, and the game's
+    /// handles. Each frame append up to that many objects after the original
+    /// landscape prefix in `objects`. Keep motion IDs unique across both lists.
+    pub fn open_with_content<T>(
+        window: std::sync::Arc<winit::window::Window>,
+        assets: &Path,
+        backend: RuntimeConfig,
+        settings: TerrainSettings,
+        scene: TerrainScene<'_>,
+        content: TerrainContent,
+        build: impl FnOnce(&mut Meshes, &mut Materials) -> Result<(Vec<RenderObject>, T)>,
+    ) -> Result<(WindowRenderer, Self, T)> {
         let TerrainScene {
             package,
             mut ground,
@@ -219,6 +267,7 @@ impl TerrainRenderer {
             snapshot,
             mut models,
         } = scene;
+        let lens = lens.with_surround(&ground);
         let TerrainSettings {
             ground_texels_per_metre,
             ground_hybrid,
@@ -237,6 +286,9 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
+        if interactive && (content.hud.is_some() || content.mesh_capacity != 0) {
+            return Err("game content requires an immutable landscape".into());
+        }
         let streamed_fields = ground.atlas.as_ref().is_some_and(|a| !a.resident_fields());
         if streamed_fields && ground_source_cache.is_none() {
             return Err("terrain atlas requires streamed ground sources".into());
@@ -310,7 +362,10 @@ impl TerrainRenderer {
             .as_ref()
             .map_or(0, |a| geometry::Region::capacity(a.source()));
         let capacity =
-            (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
+            (geometry::STATIC_DRAWS + 1 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
+        let capacity = capacity
+            .checked_add(content.mesh_capacity)
+            .ok_or("terrain mesh capacity")?;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
             meshes: capacity,
@@ -361,7 +416,7 @@ impl TerrainRenderer {
             None
         };
         let active_outcrop = outcrop.filter(|_| mineral.is_some());
-        let rocks = geometry::Outcrops::registered(
+        let mut rocks = geometry::Outcrops::registered(
             &mut meshes,
             ground.rocks.as_deref(),
             active_outcrop.unwrap_or(handles[geometry::ROCK]),
@@ -430,6 +485,51 @@ impl TerrainRenderer {
             }
             objects.push(object);
         }
+        let mut scenery = textures::Scenery::default();
+        if !terrain_only {
+            let mut add = |slot: usize, mesh, casts_shadow| -> Result<_> {
+                let graph = graphs.get("boulder").ok_or("missing rough surface")?;
+                let handle = materials.reserve_pbr(graph.clone())?;
+                let mut object =
+                    RenderObject::new(meshes.create(mesh)?, handle).with_motion(MotionId {
+                        instance: slot as u64,
+                        generation: 0,
+                    });
+                object.casts_shadow = casts_shadow;
+                if quality {
+                    object.transform = Transform::IDENTITY.with_capture_token(slot as u32 + 1)?;
+                }
+                objects.push(object);
+                Ok(Some(handle))
+            };
+            if !ground.scene.blocks.is_empty() {
+                scenery.structures = add(
+                    geometry::STRUCTURES,
+                    geometry::structures(&ground.scene.blocks)?,
+                    true,
+                )?;
+            }
+            if let Some(hills) = &ground.scene.surround {
+                scenery.surround = add(
+                    geometry::SURROUND,
+                    geometry::surround(&ground, hills)?,
+                    false,
+                )?;
+            }
+            // The gravel is a fixed render mesh. A brush session can
+            // move the bed below it, so it only belongs to fixed views.
+            if !interactive
+                && let Some(area) = ground.scene.stream
+                && let Some(bed) = geometry::bed(&ground, area)?
+            {
+                scenery.bed = add(geometry::STREAM_BED, bed, false)?;
+            }
+        }
+        let prefix = objects.len();
+        let (draws, game) = build(&mut meshes, &mut materials)?;
+        let game_draws = draws.len();
+        objects.extend(draws);
+        rocks.reserve_game_draws(game_draws)?;
         if <[u32; 2]>::from(window.inner_size()) != extent {
             return Err("terrain window extent changed".into());
         }
@@ -622,7 +722,7 @@ impl TerrainRenderer {
                     .with_froxel(fmt, read)?;
             scene_assets = scene_assets.with_vfx_programs(fx);
         }
-        if let Some(canvas) = overlay {
+        if let Some(canvas) = overlay.or(content.hud) {
             scene_assets = scene_assets.with_frame_canvas(canvas);
         }
         if interactive || (models.is_some() && ground.scene.meadow.is_some() && !terrain_only) {
@@ -669,7 +769,7 @@ impl TerrainRenderer {
             },
         )?;
 
-        let grass = if models.is_some() && !terrain_only {
+        let mut grass = if models.is_some() && !terrain_only {
             meadow::Grass::load(
                 &mut renderer,
                 assets,
@@ -684,14 +784,15 @@ impl TerrainRenderer {
         } else {
             Default::default()
         };
+        grass.reserve_game_draws(game_draws)?;
         let maps = Maps::load(
             &mut renderer,
             source,
             &ground,
             &mut materials,
-            (&handles, outcrop),
+            (&handles, outcrop, scenery),
             (interactive, moonlit, pages),
-            &grass,
+            (&grass, woodland_source.as_ref().map(|(source, _)| source)),
         )?;
         let grove = if let Some((source, contact)) = grove_source {
             geometry::Grove::prepare(
@@ -728,6 +829,9 @@ impl TerrainRenderer {
         }
         let sky = maps.sky.at(&snapshot);
         let mut weather = weather::Storm::new(water, audio)?;
+        if ground.scene.stream.is_some() {
+            weather.sound.prepare_stream()?;
+        }
         weather.uptake = uptake;
         let mut stage = Self {
             region,
@@ -775,7 +879,8 @@ impl TerrainRenderer {
         if let Some(rays) = geo.rays {
             stage.trace(&mut renderer, rays)?;
         }
-        Ok((renderer, stage))
+        stage.objects.truncate(prefix);
+        Ok((renderer, stage, game))
     }
     pub fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
         if let Some(r) = &mut self.region {
@@ -1094,6 +1199,7 @@ impl TerrainRenderer {
                 mesh,
                 levels: &self.weather.levels,
                 terrain: self.maps.surface.horizon.snapshot(),
+                reflection_window: self.maps.reflection_window(),
                 bank: Some(self.maps.bank()),
                 origin,
                 size: [end[0] - origin[0], end[1] - origin[1]],

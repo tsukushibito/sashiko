@@ -4,6 +4,27 @@ use sashiko_qa_core::Part;
 use serde_json::json;
 use std::io::Write;
 
+pub(super) fn part_name(slot: usize) -> String {
+    use geometry::{OBJECTS, OUTCROP, STREAM_BED, STRUCTURES, SURROUND, TILES};
+    if slot < TILES.len() {
+        return format!("tile-{slot:02}");
+    }
+    match slot {
+        OUTCROP => "bedrock",
+        STRUCTURES => "structures",
+        SURROUND => "surround",
+        STREAM_BED => "stream-bed",
+        i if (OBJECTS - 2..OBJECTS).contains(&i) => {
+            ["cedar-trunks", "cedar-crowns"][i + 2 - OBJECTS]
+        }
+        i if (OBJECTS - 4..OBJECTS - 2).contains(&i) => {
+            ["distant-rock", "distant-shrub"][i + 4 - OBJECTS]
+        }
+        i => geometry::NAMES[i - TILES.len() + 1],
+    }
+    .to_owned()
+}
+
 impl Stage {
     pub(super) fn observation(&self, _n: u32) -> (Vec<Part>, serde_json::Value) {
         let mut parts: Vec<Part> = self
@@ -11,17 +32,7 @@ impl Stage {
             .iter()
             .map(|o| {
                 let i = o.motion.expect("stable terrain slot").instance as usize;
-                let name = if i < geometry::TILES.len() {
-                    format!("tile-{i:02}")
-                } else if i == geometry::OUTCROP {
-                    "bedrock".to_owned()
-                } else if i >= geometry::OBJECTS - 2 {
-                    ["cedar-trunks", "cedar-crowns"][i + 2 - geometry::OBJECTS].to_string()
-                } else if i >= geometry::OBJECTS - 4 {
-                    ["distant-rock", "distant-shrub"][i + 4 - geometry::OBJECTS].to_string()
-                } else {
-                    geometry::NAMES[i - geometry::TILES.len() + 1].to_owned()
-                };
+                let name = part_name(i);
                 Part {
                     token: i as u32 + 1,
                     object: name.clone(),
@@ -119,9 +130,9 @@ pub(super) fn shots(
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
-    let gallery = options.satoyama == Some(satoyama::View::Gallery);
-    let frames = if gallery {
-        satoyama::HOLD * satoyama::STATIONS.len() as u32
+    let gallery = options.satoyama.and_then(satoyama::View::gallery_len);
+    let frames = if let Some(count) = gallery {
+        satoyama::HOLD * count as u32
     } else if stage.grass_demo {
         720
     } else if options.still {
@@ -200,7 +211,7 @@ pub(super) fn shots(
                 stage.rt.tick += 1;
             }
         }
-        let save = if gallery {
+        let save = if gallery.is_some() {
             options.all_frames || n.is_multiple_of(satoyama::HOLD)
         } else if options.still {
             n == frames
@@ -230,6 +241,7 @@ pub(super) fn shots(
                     "shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,
                     "eye":stage.rt.lens.eye.to_array(),"yaw":stage.rt.lens.yaw,"pitch":stage.rt.lens.pitch,
                     "sun":stage.rt.sky.sun.direction.to_array(),
+                    "water_view":format!("{:?}",stage.rt.water_view),
                     "cloud_cover":stage.rt.snapshot.background.cloud_cover,
                     "sky_ev":options.sky_exposure.then(|| survey_ev(&stage.rt.sky))
                 })

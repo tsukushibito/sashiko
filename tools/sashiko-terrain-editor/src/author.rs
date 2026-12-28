@@ -103,8 +103,8 @@ impl Brush {
                 }
                 TerrainEffect::River {
                     levels,
-                    depth: power,
-                    speed: 0.84,
+                    depth: power.into(),
+                    speed: 0.84.into(),
                 }
             }
         };

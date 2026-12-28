@@ -27,7 +27,7 @@ cargo xtask shaders materials
   `--backend webgpu` で WGSL を、`--backend all` で全形式を作ります。
 - `shaders materials` は各アプリのプロファイルに登録した構造をクックします。
   `--project frame`（機能別の検証）、`--project terrain`（[Terrain Lab](../guides/terrain-lab.md)）、
-  `--project renderer`（描画試験・デモ）、`--project valley`（残響の谷）、
+  `--project renderer`（描画試験・デモ）、
   `--project vegetation`（植生ツール）で対象を絞れます。
   `--verify` はコンパイラーを起動せず、現在の計画、アプリの承認値とローカルの全ファイルを照合します。
   共有 HLSL を変更してもモジュール名が同じなら、変更前の承認値と生成物の組でもこの照合を通ります。
@@ -45,12 +45,6 @@ cargo xtask shaders materials
 - `quality-capture` 付きでビルドする場合は、先に有効なネイティブ API の分をクックします。
 - `renderer-scenes` の `bistro`、`lucy`、`materials` は `cargo sashiko … cook` がプロファイルの選択分を直接生成します。別途この手順を実行する必要はありません。
 - 配布物には使用するクック済みファイルを同梱します。利用者の環境や通常の Cargo ビルドでシェーダーコンパイラーは起動しません。
-
-谷の [岩の材質](../../examples/echoes-of-the-valley/materials/boulder.material.json) は
-クック時の評価で遠景の法線マップを省く場合があります。
-[配布プロファイル](../../examples/echoes-of-the-valley/pipeline/materials.json) は両方の構造を
-通常描画と画質検査で選択します。構造を変える場合は `cargo test -p echoes-of-the-valley --features desktop --test materials` で照合し、
-両 API で追加・削除・ハッシュ変更を確認してからアプリの承認値を更新します。
 
 通常の CPU 検査は `cargo xtask check` で実行できます。ネイティブ両形式をクックした後は、次のコマンドでバイナリ、反射情報、実ファイルの取り込みと再パッケージを検査できます。
 

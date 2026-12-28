@@ -34,7 +34,7 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 
 設定画面はチェックボックス、選択、段階式スライダーから値に対応する Action を返す。ゲームが値を適用して画面を更新する。テキスト編集は書記素境界で選択・削除し、IME の未確定文字列を確定まで別に保持する。折り返し後のキャレットと選択矩形は文字を描く cosmic-text のランから得る。Windows の入力、クリップボード、候補位置の通知はサンプルのホストが担当する。
 
-アトラスは準備時に作る不変の配置世代である。Display List はグリフ ID を保持し、描画時にその世代の UV を解決する。デモの Graph はアップロード時に画素を所有するので、CPU 側で新世代を準備しても投入済みフレームの画像は変わらない。静止画面と数値更新中の計測では固定寸法・準備済み文字列を用いた。新しい文字列の shaping、アトラス再作成、レイアウトの再構築は割り当てを伴う。[起動と操作](../../examples/echoes-of-the-valley/docs/rendering.md#gui-hud-terminal)・[測定条件](../verification/gameplay.md#gui-hud-terminal)
+アトラスは準備時に作る不変の配置世代である。Display List はグリフ ID を保持し、描画時にその世代の UV を解決する。デモの Graph はアップロード時に画素を所有するので、CPU 側で新世代を準備しても投入済みフレームの画像は変わらない。静止画面と数値更新中の計測では固定寸法・準備済み文字列を用いた。新しい文字列の shaping、アトラス再作成、レイアウトの再構築は割り当てを伴う。[起動と操作](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#gui-hud-terminal)・[測定条件](../verification/gameplay.md#gui-hud-terminal)
 
 <a id="studio"></a>
 

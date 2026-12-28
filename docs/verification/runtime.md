@@ -354,7 +354,7 @@ PowerShell 7 から `cargo sashiko qa open step`（プロジェクトと出力�
 
 ### 入力と再現条件
 
-[谷の素材](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)は [`cargo sashiko` の素材変換](../guides/assets.md#残響の谷)で再生成できる。Python 3.11.9 と `examples/echoes-of-the-valley/pipeline/requirements.txt` の指定版を使用し、`sources.json` の 26 ファイルと Git LFS の原画・音源から空の作業先に展開した。`doctor` と `run.json` で素材を、`device.json` で実機設定を確認した。カメラの視野角は 58 度、ポスト処理は balanced、露出設定は −15.75～−10.0、TAA は等倍、太陽影は 1536×1536 の 4 カスケード。入力と表示は 1/60 秒刻み。
+[谷の素材](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)は [`cargo sashiko` の素材変換](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/docs/guides/assets.md#残響の谷)で再生成できる。Python 3.11.9 と `examples/echoes-of-the-valley/pipeline/requirements.txt` の指定版を使用し、`sources.json` の 26 ファイルと Git LFS の原画・音源から空の作業先に展開した。`doctor` と `run.json` で素材を、`device.json` で実機設定を確認した。カメラの視野角は 58 度、ポスト処理は balanced、露出設定は −15.75～−10.0、TAA は等倍、太陽影は 1536×1536 の 4 カスケード。入力と表示は 1/60 秒刻み。
 
 | 統合後の固定入力 | SHA-256 |
 |---|---|
@@ -381,7 +381,7 @@ PowerShell 7 から `cargo sashiko qa open step`（プロジェクトと出力�
 
 ### 操作と再生
 
-[カメラカットの TOML](../../examples/echoes-of-the-valley/qa/step.toml) を `run --scenario` で実行した。640×360、10 枚を検査し、両 API で 7 組の時系列を比較、2～5、7～9 枚目を保存した。1、4、8 枚目は履歴がなく、カットを入れた 4 枚目は 230,400 画素すべてで `no_history`、実効重み 0。5 枚目の重みは平均 0.492 に戻った。いずれも `PASS`。
+[カメラカットの TOML](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/qa/step.toml) を `run --scenario` で実行した。640×360、10 枚を検査し、両 API で 7 組の時系列を比較、2～5、7～9 枚目を保存した。1、4、8 枚目は履歴がなく、カットを入れた 4 枚目は 230,400 画素すべてで `no_history`、実効重み 0。5 枚目の重みは平均 0.492 に戻った。いずれも `PASS`。
 
 両 API の 5 枚目で `list` の全 20 ビューを `inspect` と `texel` で確認した。太陽影 4 面は 1536×1536、ほかは 640×360 の格子で画像と画素値を取得できた。4 枚目では `previous` と `previous_statistics` に対する問い合わせがともにエラーを返し、存在しない履歴は表示しなかった。
 
@@ -403,7 +403,7 @@ PowerShell 7 から `cargo sashiko qa open step`（プロジェクトと出力�
 
 #### 既存の入力テープ
 
-[入力の受入シナリオ](../../examples/echoes-of-the-valley/inspect/valley.py)で新しいテープを作った。下の `$qa`、`$taskRun`、環境変数は[操作ガイド](../guides/visual-qa.md)と同じ。`$hostExe` は `visual-qa` ビルドで、`$tapeDir` は新規の出力先。
+[入力の受入シナリオ](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/inspect/valley.py)で新しいテープを作った。下の `$qa`、`$taskRun`、環境変数は[操作ガイド](../guides/visual-qa.md)と同じ。`$hostExe` は `visual-qa` ビルドで、`$tapeDir` は新規の出力先。
 
 ```powershell
 $hostExe = Join-Path (Split-Path -Parent $qa) 'echoes-of-the-valley.exe'
@@ -451,7 +451,7 @@ Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C
 ### 谷の比較条件（`sashiko-v9xs`）
 
 再編前の谷では岩の自動 LOD に必要なプログラムが足りず、追加すると Raster の初期容量を超えた。
-[近景と遠景の検査](../../examples/echoes-of-the-valley/tests/materials.rs)は CPU だけで実行できる。`cargo test --locked -p echoes-of-the-valley --no-default-features --test materials` と、`--features desktop` を追加した場合の両方で確認した。各 API の既存 155 ステージは同一で、通常・画質検査用に計 24 ステージずつ追加した。
+[近景と遠景の検査](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/materials.rs)は CPU だけで実行できる。`cargo test --locked -p echoes-of-the-valley --no-default-features --test materials` と、`--features desktop` を追加した場合の両方で確認した。各 API の既存 155 ステージは同一で、通常・画質検査用に計 24 ステージずつ追加した。
 Vulkan で Forward+ と Visibility Buffer を起動すると準備中に最大 80 件を使った。固定枠を 64 から 96 に変更し、開発検証を有効にして上限超過時の巻き戻しを実機で確認した。
 
 基準版はこの起動修正を加えた `7517799b`、比較対象は再編を統合した `37a55482` を起点に検証を進めた作業ツリー。Windows 11 x64、GeForce RTX 3060、同じ谷のクック結果を使用した。D3D12 の play、occlusion、weather は再編側の `checkout_dirty` が真。シナリオ、GPU、ドライバー、描画設定、素材とシェーダーのハッシュは両版で一致した。以降の `qa` と `profile` は `cargo sashiko --project examples/echoes-of-the-valley` に続けて、各回別の出力先を指定する。
@@ -477,7 +477,7 @@ Windows の release 試験と同じ `vulkan,d3d12,presentation,development-valid
 
 #### 操作記録と画面
 
-`SaveSlot` で `Progress`（橋を解放、地点 4）と [Layout](../../examples/echoes-of-the-valley/src/valley/layout.rs) を両版で保存し、互いの版で読み込んだ。地形は (50, 190) を中心に半径 8 m、強さ 2 m の盛り上げ、配置物は低木と岩の 2 件。進行データ 190 B と地形 45 点を含む配置データ 3,734 B がそれぞれバイト単位で一致した。相手の版の保存先を `--headless --user <dir> --layout --record <file>` で指定した場合も、全目標を達成して帰還し、入力記録は同一だった。
+`SaveSlot` で `Progress`（橋を解放、地点 4）と [Layout](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/layout.rs) を両版で保存し、互いの版で読み込んだ。地形は (50, 190) を中心に半径 8 m、強さ 2 m の盛り上げ、配置物は低木と岩の 2 件。進行データ 190 B と地形 45 点を含む配置データ 3,734 B がそれぞれバイト単位で一致した。相手の版の保存先を `--headless --user <dir> --layout --record <file>` で指定した場合も、全目標を達成して帰還し、入力記録は同一だった。
 
 - 谷の `--headless --assets <game> --record <file> --weather day --weather-at 09:35 --weather-speed 11 --weather-seed 1703` と、相手の版が保存した `--replay <file>` を実行した。全 4 回で 15,705 tick に全目標を達成して帰還し、41 区画を公開。進行記録と入力ファイルが一致した。入力の SHA-256 は `1b2724347b088789adcfe3f45b276279bc6e99edf536732dd4e6e29c46f7b3e1`。
 - `--probe-world` で区画境界を含む 6 地点の標高と配置を照合した。天候 8 設定に対し `--weather-at 13:20 --weather-seed 4071 --probe-weather 25 2 184` の出力が風速・気温・湿度を含めて一致した。
@@ -490,7 +490,7 @@ Windows の release 試験と同じ `vulkan,d3d12,presentation,development-valid
 | step | D3D12 | 10 | 7 | PASS | なし |
 | play | D3D12 | 60 | 6 | REVIEW | 再投影後の深度 2 |
 | occlusion | D3D12 | 40 | 22 | REVIEW | 再投影後の深度 5、色 5 |
-| [weather](../../examples/echoes-of-the-valley/qa/weather.toml) | D3D12 | 7,201 | 7 | REVIEW | 再投影後の深度 1,798、日照の変化 2、色 1 |
+| [weather](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/qa/weather.toml) | D3D12 | 7,201 | 7 | REVIEW | 再投影後の深度 1,798、日照の変化 2、色 1 |
 
 play は既定の 1 GiB では 15 枚目を保存できず、play と occlusion の比較には両版とも `--limit-mib 3072` を使用した。weather は途中でウィンドウのサイズが変わった試行を除外し、最初から撮り直した。weather の全 7,201 フレームで表示・描画・履歴が 640×360、履歴の初期化は 1 枚目のみ。
 単独の収録で `REVIEW` となった 3 シナリオを、再編後の `qa compare <基準版の収録> <再編後の収録>` で比較すると、すべて `PASS` だった。保存した 35 組で色、検査面、配置表、オブジェクトの画素に差はなく、比較のスキップも 0 件。指摘内容は全件一致した。フレーム記録の差は `submitted_ms` のみ。
@@ -512,15 +512,15 @@ play は既定の 1 GiB では 15 枚目を保存できず、play と occlusion 
 #### ワークスペースと実機
 
 Windows で `cargo test --locked --release --tests --workspace --no-default-features --features vulkan,d3d12,memory-profiling` を実行し、1,264 件が合格した。`development-validation,graph-diagnostics` を加えると 1,278 件が合格した。いずれも失敗 0、対象外 295 件。テスト内で別プロセスから呼ぶ `package_reader` は重複計上していない。
-谷の `editor` で 82 件、`qa` と `review-studio` は編集・検査用のライブラリや CLI を含めて 102 件が合格した。配置の取り消し・やり直しと再読み込み、地形の境界を含む。`qa,review-studio` の [review 統合試験](../../examples/echoes-of-the-valley/tests/review.rs) 16 件で部分採用、競合、公開中の旧版保持、中断からの復旧を検査した。[シーン編集ホスト](../../verification/hosts/scene-editor/verify.py) の検査も合格した。
+谷の `editor` で 82 件、`qa` と `review-studio` は編集・検査用のライブラリや CLI を含めて 102 件が合格した。配置の取り消し・やり直しと再読み込み、地形の境界を含む。`qa,review-studio` の [review 統合試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/review.rs) 16 件で部分採用、競合、公開中の旧版保持、中断からの復旧を検査した。[シーン編集ホスト](../../verification/hosts/scene-editor/verify.py) の検査も合格した。
 
 Vulkan と D3D12 は `SASHIKO_MATERIAL_FIXTURE` に[合成材質を用意](../development/shaders.md#sample-cook)し、上の 2 構成で `-- --ignored --test-threads=1 --nocapture` を指定した。各構成で `sashiko-renderer-pbr` の `material_graph` 6 件（材質・動き・静止画）、`acceleration` 6 件（更新、DDGI、規模別の記録）、`sashiko-renderer-core` の [frame_memory](../../crates/sashiko-renderer-core/tests/frame_memory.rs) 4 件、計 32 件が合格した。定常区間は各構成で CPU 24 回、両 API のバッファと Vulkan の画像が各 48 回。回収までのヒープ操作と描画資源の生成・破棄はいずれも 0 件だった。
 
-谷の [カメラ復帰と選択](../../examples/echoes-of-the-valley/tests/review_gpu.rs) は `SASHIKO_REVIEW_ASSETS` にゲーム素材、`SASHIKO_REVIEW_OUTPUT` に新規の出力先を指定し、`cargo test --locked --release --no-default-features -p echoes-of-the-valley --features review,development-validation,memory-profiling --test review_gpu -- --ignored --test-threads=1` で実行。Vulkan、D3D12 で 12 枚ずつ撮影した。最初の視点で岩・木・地形の選択と遠景の編集制限を検査し、カメラを戻した 4 組で色と選択表の一致を確認した。再編前後の同一 API で比較すると、全 24 組の `color.png`、`selection.bin`、`frame.json` がバイト単位で一致した。
+谷の [カメラ復帰と選択](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/review_gpu.rs) は `SASHIKO_REVIEW_ASSETS` にゲーム素材、`SASHIKO_REVIEW_OUTPUT` に新規の出力先を指定し、`cargo test --locked --release --no-default-features -p echoes-of-the-valley --features review,development-validation,memory-profiling --test review_gpu -- --ignored --test-threads=1` で実行。Vulkan、D3D12 で 12 枚ずつ撮影した。最初の視点で岩・木・地形の選択と遠景の編集制限を検査し、カメラを戻した 4 組で色と選択表の一致を確認した。再編前後の同一 API で比較すると、全 24 組の `color.png`、`selection.bin`、`frame.json` がバイト単位で一致した。
 
 両 API の選択表を比べると、両版とも `0007` の (734, 382) だけ木の縁で選択対象が異なった。D3D12 は `tree-01`、Vulkan は地形で、格納した地面の深度は同一。
 
-[編集画面の実機試験](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) は上のコマンドで `--test review_gpu` を `--lib <試験名>` に置き換え、`SASHIKO_REVIEW_API` に `d3d12` または `vulkan` を指定した。開発検証とメモリ計測ありの D3D12 で `integrated_review` は初回描画に基準版 307.93 秒、再編後 275.66 秒かかった。各 1 回で、いずれも撮影要求の提出前に 100 秒の制限を超えた。[以前の記録](vegetation.md#froxel)と同じく、初回描画を下記の `sashiko-okc7` で再調査した。
+[編集画面の実機試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) は上のコマンドで `--test review_gpu` を `--lib <試験名>` に置き換え、`SASHIKO_REVIEW_API` に `d3d12` または `vulkan` を指定した。開発検証とメモリ計測ありの D3D12 で `integrated_review` は初回描画に基準版 307.93 秒、再編後 275.66 秒かかった。各 1 回で、いずれも撮影要求の提出前に 100 秒の制限を超えた。[以前の記録](vegetation.md#froxel)と同じく、初回描画を下記の `sashiko-okc7` で再調査した。
 
 開発検証とメモリ計測ありの Vulkan では、標準の谷（樹木 2,094 本）の `integrated_review` 初回撮影中に Windows のコミット余力が 3,200 MiB を下回り、監視側で試験プロセスを停止した。停止を判断した標本で余力 3,174 MiB、プロセス専用メモリ 16,665 MiB。約 100 ms ごとの監視で、ピークは未確認。この試行は未完了で、下記の予約量変更後に再試験した。
 
@@ -1043,7 +1043,7 @@ Edge の共有メモリ版では 4 スレッドすべてが参加し、逐次版
 - D3D12 の別収録（`--mode tracy --frames 240 --warmup 60 --render-threads auto`）で、61～240 枚目のうち主スレッドの森林と補助側の区画処理が重なったのは 177 枚。両スレッドの可視判定は 177 枚、影履歴と描画順の計算は 176 枚、3 か所すべては 175 枚で重なった。`profile zones RUN 204 --thread all --top 20` で各処理を確認できる。Tracy の区間は経過時間で、速度比較の表には含めていない。
 - `valley-tour` と `forest-flight` で `--memory --frames 300 --warmup 120` を使用。両 API の直列と自動、計 8 回の 121～300 枚目で Rust ヒープ操作、VMA ホスト操作、ネイティブの資源・メモリ・記述子の作成と解放はいずれも 0 回。既存プールなどのリセットは各回 D3D12 720、Vulkan 1,260 回。起動時には区画と森林の描画候補を置く領域を追加予約する。配信を伴うすべての移動区間にこの結果を広げることはできない。
 
-[フレーム計測の準備](../guides/profiling.md#frame-profiling)後、`cargo sashiko --project examples/echoes-of-the-valley --json profile run valley-tour --api d3d12 --cpu system --render-threads 2 --frames 960 --warmup 120` の人数と API を切り替え、`render_threads` と `render_preparation_ms` を確認する。[起動時の指定](../../examples/echoes-of-the-valley/docs/play.md)と[分担の仕組み](../design/game-engine.md#共通-cpu-ジョブ)も参照。
+[フレーム計測の準備](../guides/profiling.md#frame-profiling)後、`cargo sashiko --project examples/echoes-of-the-valley --json profile run valley-tour --api d3d12 --cpu system --render-threads 2 --frames 960 --warmup 120` の人数と API を切り替え、`render_threads` と `render_preparation_ms` を確認する。[起動時の指定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md)と[分担の仕組み](../design/game-engine.md#共通-cpu-ジョブ)も参照。
 
 ### 統合後の確認
 
@@ -1068,7 +1068,7 @@ Edge の共有メモリ版では 4 スレッドすべてが参加し、逐次版
 
 主スレッドを `--cpu high-qos` にした谷でも各 1 回比較し、準備 p50 は D3D12 で 3.334 → 3.133 ms、Vulkan で 3.318 → 3.172 ms。`--mode baseline` の計測機能を減らした通常ツアーでは両 API とも直列と 2 本が約 60 fps だった。
 
-同一の [QA シナリオ](../../examples/echoes-of-the-valley/qa/step.toml)を固定 tick、640×360 で実行。`qa run step` と `qa compare` を D3D12・Vulkan の通常版同士、開発検証版同士で行った。各 10 フレームの検査で異常はなく、保存した各 7 枚で表示色、検査用の各画像、配置の対応に差分も欠落もなかった。検証設定をまたいだ比較では D3D12 で 1 画素に 1 階調の差が出たため、設定をそろえて判定した。
+同一の [QA シナリオ](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/qa/step.toml)を固定 tick、640×360 で実行。`qa run step` と `qa compare` を D3D12・Vulkan の通常版同士、開発検証版同士で行った。各 10 フレームの検査で異常はなく、保存した各 7 枚で表示色、検査用の各画像、配置の対応に差分も欠落もなかった。検証設定をまたいだ比較では D3D12 で 1 画素に 1 階調の差が出たため、設定をそろえて判定した。
 
 <a id="frame-thread"></a>
 

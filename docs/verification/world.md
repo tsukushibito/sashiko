@@ -4,6 +4,259 @@
 [配信中のメモリ](#stream-memory)と、[静止した場面の定常区間](#world-drawing)は別に集計している。
 編集の結果は [バイオーム](#biome)、[道と川](#terrain-routes)、[提案の部分採用](#world-review)から選べる。
 
+<a id="satoyama-valley"></a>
+
+## 初夏の里山の谷
+
+[元の草原](vegetation.md#woodland)から[谷の全景](../design/satoyama.md#谷全体の配置)へ範囲を広げ、
+渓流から木橋までの水面、川底、河原と橋を作り込んだ。
+[原本と配布用データ](../../verification/scenes/terrain/README.md#satoyama-valley)は `--valley` で作成する。
+F3 と F4 は[地形に合わせた目標図](../design/satoyama.md#stream-reach)と同じ位置と向きから観察できる。
+比較の基準は `71913128` でこの谷を作り、同じ視点、太陽高度、画角で撮った画面。
+
+### 道と川のつながり
+
+`satoyama-inspect` で同じ原本を一括と 64 m 区画で読み、区画境界の 132,096 点を照合した。
+1,024 m 四方にアカマツ 35 本、コナラ 5,015 本、アラカシ 3,887 本、スギ 1,510 本、
+ヤマツツジ 1,061 本と岩 1,891 個を置き、水面が地面より高い地点に幹が立っていないことを確認した。
+
+- 川の中心線は 1,328.62 m、設定した落差は 38.95 m。中心線上の 1,535 点すべてで
+  水面が河床を覆い、流向は下流を向いた。最も浅い標本の水深は約 20 cm。
+- 水面に沿って約 59 m 進む `stream-run` の 601 点で、流速は 0.58～2.03 m/s。視点は水面より 73 cm 以上高く、
+  各岩を囲む直方体から 48 cm 以上離れていた。F10 の浅瀬、F9 の淵、F11 の瀬、F12 の橋の上でも見た目を確認した。
+- 接続路 4 本で歩行経路からの最大偏差は 20.5 cm。木橋の往復で目標と足元の水平距離は
+  一括で最大 1.47 cm、区画配信で最大 1.90 cm。床版の高さと橋下の雨よけも確認した。
+- 木橋と家屋 8 棟に計 464 個の立体を使う。家屋は外形と衝突まで、段畑は畦と地面まで。
+  [固定水位の川](../design/terrain.md#渓流と木橋)で、降雨による増水は扱わない。領域の外に続く山並みは眺望専用。
+
+### 実機での確認方法
+
+[谷の作成手順](../../verification/scenes/terrain/README.md#satoyama-valley)の `$opts` と
+`native,memory-profiling` でビルドした release 版を使う。Windows、RTX 3060、1,920×1,080、
+60 Hz、FIFO、`high-qos`、VSM、DDGI、地表 VT 960。太陽は 08:35 の向きとした。
+下の主表と追試はこの区間の地形、水面、音を確定した時点で計測した。
+同時に開発していたゲームの共通描画の変更を取り込んだ結果は[再計測](#ゲームと合わせた後の再計測)を参照。
+水上移動を除き、最初の 600 フレームを除く。水上移動は 1 往復の 1,200 フレームを除き、次の下りを測る。
+雨の条件は 24 mm/h とした。
+
+```powershell
+$view = 'stream-run' # stream, shallows, pool, rapids, bridge, deck, valley, meadow, approach, walk, flight
+$api = 'd3d12'
+$rain = 0
+$run = Join-Path $taskRun "valley-$rain-$api-$view"
+$flags = $opts.Clone()
+$flags[$flags.IndexOf('--rain-mm-h') + 1] = "$rain"
+$warm = if ($view -eq 'stream-run') { 1200 } else { 600 }
+if ($view -notin 'walk','flight') { $flags += @('--memory-start', $warm) }
+if ($api -eq 'vulkan') { $flags += '--vulkan' }
+$flags += @('--frames', ($warm + 600), '--profile-warmup', $warm, '--foreground', '--mute', '--satoyama', $view)
+& $lab @flags --frame-profile "$run.ndjson" --cpu-times "$run-cpu.json"
+python -B "$project/ground_pages.py" "$run.ndjson" --warmup $warm
+& $lab @flags --frame-intervals "$run-intervals.json" --cpu-times "$run-present-cpu.json"
+```
+
+GPU 合計はフレームごとに描画グラフ、地表ページ生成、区画転送、提示の GPU 時間を足した値。
+水面の列はこのうち `water optics` のみ。平均 fps、提示間隔 p95、最長、25 ms を超えた数は
+詳細計測を切った別の走行の[末尾 600 区間](../../verification/scenes/terrain/README.md#satoyama)で求めた。
+
+| 視点・経路 | API | GPU 合計 p95 / 最大 (ms) | 水面 p95 (ms) | 平均 fps | 提示 p95 / 最長 (ms) | 25 ms 超 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 松の岸 | D3D12 | 14.42 / 14.62 | 0.60 | 60.01 | 18.61 / 21.95 | 0 |
+| 松の岸 | Vulkan | 14.06 / 14.29 | 0.47 | 60.00 | 16.96 / 22.31 | 0 |
+| 浅瀬 | D3D12 | 12.68 / 12.96 | 1.51 | 59.99 | 18.57 / 22.73 | 0 |
+| 浅瀬 | Vulkan | 12.59 / 12.81 | 1.38 | 60.00 | 16.86 / 19.01 | 0 |
+| 淵 | D3D12 | 14.12 / 14.47 | 1.22 | 60.00 | 18.81 / 21.01 | 0 |
+| 淵 | Vulkan | 14.06 / 14.35 | 1.10 | 60.00 | 16.85 / 19.32 | 0 |
+| 瀬 | D3D12 | 14.65 / 14.95 | 1.29 | 60.01 | 18.88 / 21.57 | 0 |
+| 瀬 | Vulkan | 14.73 / 15.22 | 1.19 | 60.00 | 16.86 / 19.57 | 0 |
+| 木橋 | D3D12 | 14.17 / 14.47 | 0.74 | 59.71 | 19.59 / 44.84 | 12 |
+| 木橋 | Vulkan | 14.03 / 14.36 | 0.58 | 60.00 | 17.16 / 19.55 | 0 |
+| 橋の上 | D3D12 | 13.33 / 13.69 | 0.74 | 59.99 | 18.52 / 22.30 | 0 |
+| 橋の上 | Vulkan | 13.07 / 13.44 | 0.56 | 60.00 | 16.85 / 18.44 | 0 |
+| 水上移動 | D3D12 | 14.86 / 15.48 | 1.29 | 59.99 | 19.22 / 23.51 | 0 |
+| 水上移動 | Vulkan | 14.65 / 15.54 | 1.17 | 60.00 | 16.90 / 19.57 | 0 |
+| 雨・水上移動 | D3D12 | 15.04 / 15.63 | 1.35 | 57.88 | 24.73 / 48.29 | 30 |
+| 雨・水上移動 | Vulkan | 14.92 / 15.73 | 1.21 | 59.80 | 17.93 / 43.71 | 8 |
+| 全景 | D3D12 | 13.05 / 13.26 | 0.22 | 60.01 | 18.72 / 21.51 | 0 |
+| 全景 | Vulkan | 12.73 / 13.73 | 0.16 | 59.99 | 16.90 / 21.19 | 0 |
+| 草原 | D3D12 | 13.06 / 13.38 | 0.21 | 60.00 | 18.47 / 20.69 | 0 |
+| 草原 | Vulkan | 12.88 / 13.08 | 0.15 | 60.00 | 16.85 / 39.99 | 5 |
+| 雨・区画内 | D3D12 | 13.06 / 13.28 | 0.39 | 60.03 | 19.62 / 28.26 | 1 |
+| 雨・区画内 | Vulkan | 12.77 / 13.50 | 0.28 | 60.00 | 18.43 / 22.59 | 0 |
+| 雨・林縁往復 | D3D12 | 13.19 / 13.54 | 0.36 | 59.99 | 19.75 / 27.33 | 1 |
+| 雨・林縁往復 | Vulkan | 12.83 / 13.11 | 0.26 | 60.00 | 16.97 / 22.12 | 0 |
+| 樹冠の上 | D3D12 | 13.63 / 14.86 | 0.27 | 60.00 | 17.63 / 19.37 | 0 |
+| 樹冠の上 | Vulkan | 12.04 / 12.57 | 0.14 | 60.00 | 17.19 / 21.52 | 0 |
+
+水辺の 6 定点と晴雨の水上移動、計 16 条件の GPU 合計 p95 は 12.59～15.04 ms。
+水上移動の 4 条件は平均 57.88～60.00 fps、
+水面合成の p95 は 1.17～1.35 ms。
+砂利や岩の不透明描画、VSM、反射前の準備は水面合成の時間には含まない。
+
+詳細計測の 26 条件 15,600 枚で GPU 合計が 1,000/60 ms を超えたのは 0 枚。
+提示間隔が 25 ms を超えたのは詳細計測中に 42 回（最長 95.10 ms）、
+詳細計測を切ったときに 57 回（最長 48.29 ms）だった。
+両者は別の走行なので長い提示間隔を特定の描画処理に結びつけることはできない。
+詳細計測中の最長は全景の Vulkan で、同じ記録の GPU 合計は 13.73 ms、水面は約 0.16 ms。
+水辺の 16 条件で提示間隔だけを測ると、25 ms 超の 50 回はすべて D3D12 の木橋（12 回）と
+雨の水上移動（両 API で計 38 回）で発生した。起動、初回描画、視点の切替は集計の対象外。
+
+計測中にウィンドウが前面を離れた場合、詳細計測と提示間隔だけの走行を両方やり直した。
+上の表は詳細計測の 600 枚すべてで前面を確認できた最初の組。提示間隔だけの走行には
+フォーカスの記録がない。比較に使わなかった組も次に記す。`clear` は晴天、`wet` は雨天。
+
+| 経路 | 前面の枚数 | GPU 合計 p95 (ms) | 16.67 ms 超の GPU 枚数 | 平均 fps | 提示 25 ms 超 | 最長 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `clear-d3d12-pool` | 0 | 14.18 | 0 | 60.01 | 0 | 22.27 |
+| `rclear-d3d12-pool` | 0 | 14.14 | 0 | 60.01 | 0 | 21.88 |
+
+- すべての定点、渓流の水上移動と同一区画内の雨天移動では、計測から回収まで Rust ヒープ、
+  VMA ホスト、描画資源の作成と破棄はいずれも 0 件。既存のプールのリセットは数えない。
+- 林縁往復 `walk` は Z = 0 をまたぎ、樹冠上の `flight` も区画を入れ替える。
+  測定中の 600 枚で前者は区画転送 24 回、Rust ヒープ操作 2,423～2,437 件、
+  後者は 72 回、8,136～8,150 件。いずれも回収時のヒープ操作、
+  VMA ホストの操作、描画資源の作成と破棄は 0 件。
+  `71913128` での `flight` の 7,955～7,969 件に対し、区画配信を含む操作数は増えた。
+  区画の入れ替えがある経路には `--memory-start` を指定せず、操作数を記録する。
+
+#### 水上移動の追試
+
+雨天の初回に提示が遅れたため、実行物、気象条件、経路、助走と計測区間を揃えて追加で 3 組測った。
+初回の値は主表に残した。最初の 2 組は API の順を入れ替え、Vulkan から D3D12 の順にした。
+雨天（`wetA`）、晴天（`dryA`）の後、最後に初回と同じ順で雨天（`wetB`）を測った。
+
+| 組 | API | 前面の枚数 | GPU 合計 p95 / 最大 (ms) | 水面 p95 (ms) | 平均 fps | 提示 p95 / 最長 (ms) | 25 ms 超 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| wetA | D3D12 | 600 | 15.11 / 15.99 | 1.33 | 60.01 | 19.11 / 22.87 | 0 |
+| wetA | Vulkan | 600 | 14.90 / 15.68 | 1.20 | 60.00 | 17.52 / 39.32 | 6 |
+| dryA | D3D12 | 600 | 14.93 / 15.80 | 1.30 | 59.98 | 18.88 / 22.14 | 0 |
+| dryA | Vulkan | 600 | 14.68 / 15.69 | 1.18 | 60.00 | 16.92 / 19.46 | 0 |
+| wetB | D3D12 | 600 | 15.11 / 15.90 | 1.33 | 60.00 | 19.09 / 21.67 | 0 |
+| wetB | Vulkan | 600 | 14.85 / 15.81 | 1.21 | 60.00 | 17.09 / 19.26 | 0 |
+
+初回の雨天で、詳細計測中に提示間隔が 25 ms を超えた D3D12 の 9 回と Vulkan の 8 回に絞ると、
+水面合成は最大でも D3D12 で 1.27 ms 未満、Vulkan で 1.15 ms 未満。CPU 側で描画グラフを組み立てる区間は
+全 600 枚の中央値よりそれぞれ平均 9.92 ms、12.85 ms 長く、コマンド記録も延びていた。
+提示間隔だけを記録した初回の雨天は、D3D12 で 25 ms を超えた 30 回のうち 7 回が 127～133 区間目に続いた。
+追試では同じ場所で繰り返さなかった。提示間隔だけを記録した走行での遅れの原因は特定していない。
+
+#### ゲームと合わせた後の再計測
+
+同じ谷を使うゲームの描画と音声の変更（`c18baf80` まで）を取り入れ、配布用の Terrain Lab を作り直した。
+木橋の定点と水上移動で、毎回同じ助走、600 枚の詳細計測、別走行での 600 区間の記録を繰り返した。
+
+| 視点・経路 | API | GPU 合計 p95 / 最大 (ms) | 水面 p95 (ms) | 平均 fps | 提示 p95 / 最長 (ms) | 25 ms 超 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 木橋 | D3D12 | 13.95 / 14.09 | 0.75 | 60.00 | 17.75 / 20.12 | 0 |
+| 木橋 | Vulkan | 13.66 / 14.09 | 0.58 | 60.00 | 16.75 / 18.38 | 0 |
+| 晴・水上移動 | D3D12 | 14.57 / 15.32 | 1.30 | 60.00 | 17.39 / 19.11 | 0 |
+| 晴・水上移動 | Vulkan | 14.22 / 15.19 | 1.18 | 60.00 | 16.76 / 17.08 | 0 |
+| 雨・水上移動 | D3D12 | 14.78 / 15.57 | 1.33 | 60.00 | 17.71 / 19.63 | 0 |
+| 雨・水上移動 | Vulkan | 14.37 / 15.09 | 1.21 | 60.00 | 16.76 / 17.01 | 0 |
+
+6 条件の各 600 枚で計測ウィンドウが前面にあることを確認した。GPU 合計は最大 15.57 ms。
+詳細計測と提示間隔だけの走行のどちらにも 25 ms を超える区間はなく、測定中と回収時の Rust ヒープ操作、
+VMA ホスト操作と描画資源の作成・破棄はいずれも 0 件。前の走行にあった突発的な遅れが
+この 6 条件で再現しなかった理由は分かっていない。
+
+### 水面の見え方と音
+
+[水面の検査](../../verification/scenes/terrain/README.md#satoyama-valley)は 1,920×1,080 で撮影した
+Terrain Lab の画像と同時収録の音を使う。目標図は見た目を比べるための参考で、画素差の合否判定には使わない。
+
+- F3 と F4 の変更前後の撮影で、カメラの位置、仰角と方位、太陽の方向、雲量が一致した。
+  以前はアカマツの岸で空が大きく映り込み、木橋の手前の川底は一面青緑に見えた。
+  変更後は手前の石の色が水越しに分かり、岩の両脇で泡がちぎれる。
+  目線を下げると、反対岸の木陰と空の反射が強くなる。橋の下では直射による集光模様が弱まる。
+  画面外の木の反射は樹冠と高さの近似で、枝葉の形までは追わない。
+- F10 の浅瀬で、画面の下端に同じ石が二度見える問題があった。`--stream-gallery` は下端に近い
+  幅 960 px、高さ 80 px の範囲を 4 分の 1 に縮小し、上へ 64～152 px ずらした範囲との
+  輪郭の相関を求める。補正前は上へ 72 px、右へ 4 px で最大 0.254。
+  [屈折位置の補正](../design/water.md#透過と反射)後は朝の D3D12 で 0.061、午後は 0.048、
+  朝の Vulkan で 0.061。いずれもこの構図での上限 0.18 を下回った。
+  別に `--satoyama shallows --shots <出力先> --all-frames` で朝の 10 秒間も D3D12 で調べた。
+  30 枚目から 30 枚おきに 600 枚目まで、20 標本の相関は 0.058～0.132（中央値 0.088）。
+  画面端では見える川底の位置が理想的な屈折から少しずれる。
+- F11 から上流を向いた `--rapids` の 10 秒間で、2 フレーム離れた 30 組を比較した。
+  岩の間の泡や明暗が手前に進んだのは 30 組で、画面上の移動の中央値は 2 px。
+  同じ画像を繰り返すと移動がなく、比較順を逆にすると逆流と判定した。水の流速は地形の値から別途調べた。
+- ステレオ 48 kHz で 6 地点を順に切り替えたとき、どちらのチャンネルにも無音のフレームはなかった。
+  振幅の実効値は淵で 0.0352、瀬で 0.0427。各地点で 1 秒ずつ視点を固定した。
+  朝、午後、雨の `stream-run` は 600 枚すべてでカメラの位置と向きが一致した。
+  599 区間の移動距離の和は 58.89 m、1 フレームごとの移動は 5.30～11.96 cm。
+- `--stream-optics` は通常、反射、透過、屈折、水深の 5 回の収録を照合する。各 360 フレームで
+  視点、日射と雲、草と水の状態、音声が一致し、6 か所の水面はどの 2 種の表示を比べても違いがあった。
+  通常と水深表示の色から選んだ画素は松の岸が 161,772、浅瀬が 1,379,664、木橋が 339,680。
+  空や岸と区別できる水面だけを対象にした数で、投影面積の測定には使わない。
+  1 枚だけカメラの記録をずらした場合と、屈折の画像を水深と同じにした場合の両方を検出した。
+- 同じ D3D12 の草原で変更前と撮影条件を照合し、120 枚目を比較した。
+  RGB の絶対差は平均 0.143 階調で、8 階調を超える差がある画素は 0.48% だった。
+- ゲーム側の変更を統合してビルドし直し、晴天の 6 地点を両 API、さらに雨天の 6 地点と
+  朝の水上移動 600 枚を D3D12 で再収録した。統合前と各フレームの状態と音声が一致した。
+  画像ごとの RGB 絶対差の平均は最大でも 0.027 階調未満。
+  水上移動の 600 枚のうち PNG が完全に一致したのは 22 枚。1 成分の最大差は 120 階調で、
+  8 階調を超える差がある画素は 1 枚につき最大 37 画素だった。
+- 連番と同期音声から 1,920×1,080、60 fps の映像にして再生を確認した。
+  朝は松の岸、浅瀬、淵、瀬、水上移動、木橋の手前、橋の上を順に収録。水上移動は 16 秒目からの
+  10 秒間で、別に同じ経路の朝、午後、雨も収録した。朝の 2,040 枚と天候別の 1,800 枚を復号し、
+  カット内の連続する画像が同じまま止まらず、ステレオ音声が途切れないことを確認した。
+  固定時間刻みで記録した映像なので、実機の提示間隔は上の表で確認する。
+
+### 原本と配布版
+
+同じ素材から 2 回生成して、原本の文書 ID `5bb5317823fb` と 64 m 区画の版 `c55feccef395`
+（623 オブジェクト、468,874,952 バイト）を照合した。原本 JSON の SHA-256 の先頭は `2b4553918f3f`。渓流で使う水面プログラムは
+Terrain Lab の晴天・雨天と、[配布用 Terrain Walk](../guides/terrain-runtime.md) で同一。
+
+- `development-validation` 付きの `--satoyama valley --satoyama-check` は D3D12 の晴天と
+  Vulkan の雨天（24 mm/h）で通過。草原と谷の各視点、樹冠 5 段、影、スギの先端、水上移動、
+  操作による中断と自由飛行を確認した。
+- 晴天の `valley-gallery` で D3D12 通常版と Vulkan 開発検証版を 13 地点で比較した。
+  各画像の RGB 絶対差の平均は 0.0495～0.5093 階調。いずれかの成分が 8 階調を超えて異なる
+  画素の比率は淵が最大で 1.82%。同じ 6 視点の `stream-gallery` では平均 0.244～0.541 階調だった。
+  描画順や時間方向の処理も影響するため、この差を API の違いだけには帰せない。
+- 配布版 `a8145c2cc527` で `--check` と `--ddgi --frames 120 --mute` を実行した。
+  草原からは晴天の D3D12 と `--vulkan --rain` の両方で開始。
+  `--start-camera` の 3（松の岸）と 12（橋の上）は D3D12、4（橋を望む岸）は Vulkan の雨天で確認した。
+  配布物の目録 947 件を検査し、原本から公開した 946 ファイルはすべて配布物の内容と一致した。
+  草原の 2 走は同じ XZ (12.86, 13.44) m に達した。橋上の開始位置は XZ (65.65, 0.58) m。
+
+### 水の回帰検査
+
+- `sashiko-renderer-pbr` の `passes::water::gpu` を `vulkan,d3d12,quality-capture,development-validation`
+  と `--ignored --test-threads=1` で実行。水槽の 30 条件で各 API とも最大絶対誤差は 0.0005846 だった。
+- [水面と水際の比較](../../verification/scenes/terrain/README.md#水面と水際の比較)で、
+  従来の地形の川と水たまりを検査した。D3D12 で水面すれすれの定点、パン、川の横断、水たまりを
+  歩く経路を各 241 枚撮影。画面端の明滅の検査を通過し、水を踏んだ回数は後ろの 2 本で 7 回と 4 回だった。
+  画面内の反射を外して地形と空に切り替えたときの RGB 絶対差の平均は 10 時点で 0.045～0.084 階調。
+  水面の 9 成分を川、岸、水たまりの 3 か所で比較した。岸の湿った帯は 107,898 画素、
+  膜は 21,527 画素。窪みに溜まった水は 120 枚目で 414,871 画素、210 枚目で 0 画素になった。
+- 晴天の 22 時に満月と月なしを比較する `--moon` も両 API で通過。露出の上限は同じ +4 EV で、
+  満月の水平面直達成分は 0.0573 lx、天空成分は 0.00768 lx。水面すれすれの視点で月の真下の幅 170 px の範囲を調べ、
+  RGB がすべて 210 階調を超える反射は D3D12 で 7,143 画素、Vulkan で 7,139 画素だった。
+- 地形シーンの `qa run` は D3D12 と Vulkan で各 8 経路を撮影し、`check.py` を通過した。
+  最初の地形生成で起動時間のログが標準出力の通信に混ざり、1 枚目より前に JSON の読み取りに失敗した。
+  Terrain Lab の診断を標準エラーに分け、出力先の `host.log` で確認した。
+  各 API で 1,048 枚、連続する 1,037 組を調べ、`terrain-water` での移動ベクトルと水面深度の最大誤差は 0.000978 未満、
+  水たまりの再投影誤差は 0.0053 px 未満。いずれも水面に貼り付くはずの値を対象とし、
+  岩の間で泡が流れる方向は別に確認した。
+- シェーダーの承認情報は `cargo xtask shaders verify`、
+  `cargo xtask shaders materials --project terrain --verify` と
+  `cargo xtask shaders webgpu --validate-packaged` で照合した。地形材質は Vulkan 117 段、
+  D3D12 113 段。WGSL の検査は配布済み 159 モジュールの構文と整合性までで、WebGPU の実機走行は含めない。
+
+### 同じ地形でのゲーム進行
+
+[『雨を曳く鹿』の手順](../../examples/rainbound-hart/README.md#ソースから起動する)で
+`--assets` にこの谷の `player`（`a8145c2cc527`）を指定した。
+橋の板や岩の位置が変わった後も、`--check` は 3,918 回目の更新で橋上の目標に到達し、
+6,571 回目に神鹿を追って橋に戻った。浄化は 7,799 回、結末は 8,159 回、集落への帰還は
+11,240 回目で、[変更前の地形](current.md#雨を曳く鹿の通しプレイ)と結末、帰還の時点が一致した。
+`memory-profiling` で調べた固定更新中の Rust ヒープ操作は 4 項目とも 0 件だった。
+Windows の `native,development-validation` は 21 件が通過した。
+さらに両 API で `--mute --shots` を使い、各 1,565 画面を描いて 20 枚を保存した。
+橋の上から両岸の石と水面が見え、結末は雨量 36 mm/h、雨滴の接触は各 3,376 回だった。
+
 <a id="granite-ravine"></a>
 
 ## 花崗岩の渓谷
@@ -2554,7 +2807,7 @@ Vulkan が 1,687 回。回収後の保留量は 0 B。
 
 ### 時刻・再開・再訪
 
-- [谷の手順](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)で
+- [谷の手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#valley-weather)で
   `--headless --weather day --weather-at 09:31 --weather-seed 891 --record FILE` と
   `--headless --replay FILE` を同じ起動素材で実行した。両方とも 41 区画を公開し、15,705 tick で帰還した。
   進行ログと再収録したテープの内容が一致し、異なるシードを指定した再生は開始前に拒否された。
@@ -2567,7 +2820,7 @@ Vulkan が 1,687 回。回収後の保留量は 0 B。
 
 ### 空と植生
 
-[固定視点の手順](../../examples/echoes-of-the-valley/qa/weather.toml)で、640×360、D3D12、視点 (0, 3.2, 191) m、
+[固定視点の手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/qa/weather.toml)で、640×360、D3D12、視点 (0, 3.2, 191) m、
 60 Hz の朝から夕方までを収録した。7,201 枚で失敗と保存漏れは 0。
 3 種の時計、視点、表示履歴を全フレームで照合した。最初のフレームでプレイを始めるため、フレーム番号は tick + 1。
 下表は主人公のいる地点（水平座標は約 (0, 194) m）の値。直射は谷の原点の雲量を使った全域の法線面照度で、
@@ -2637,7 +2890,7 @@ VMA ホストコールバックは 0 件。Renderer のオブジェクト、資�
 ### 更新と描画の費用
 
 `cargo xtask test --release -p echoes-of-the-valley --lib weather::tests::update_and_query_cost -- --ignored --exact --nocapture`
-で[一日の時計と 40×25 点の格子](../../examples/echoes-of-the-valley/src/weather/tests.rs)を測った。
+で[一日の時計と 40×25 点の格子](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/weather/tests.rs)を測った。
 各回 120 tick の予熱後、7,200 tick 分の経過時間を集計した。CPU の割り当ては OS 自動。
 定数の準備は前回と今回の風 224 B、雲の帯 16 B をホスト側で並べる時間。転送と描画は含まない。
 
@@ -2651,7 +2904,7 @@ VMA ホストコールバックは 0 件。Renderer のオブジェクト、資�
 | 気象と風の照会 1,000 地点 | 200 µs 未満 | 367.4 → 316.5 µs | 64.2 µs |
 | ホストでの定数準備 | 100 µs 未満 | 0.3 → 0.2 µs | 0.1 µs |
 
-[通常ツアー](../../examples/echoes-of-the-valley/profile/valley-tour.toml)を `c06b1a6c` と `26b20638` で
+[通常ツアー](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/profile/valley-tour.toml)を `c06b1a6c` と `26b20638` で
 `cargo sashiko --project examples/echoes-of-the-valley profile run valley-tour --issue ID --assets PACKAGE --exe EXE --api API --frames 300 --warmup 60`
 で収録した。1920×1080、VSync 有効、非アクティブ、描画準備は自動選択で 2 スレッド。
 各 API で「旧→新」「新→旧」「旧→新」の 3 組。表は各回の 240 枚の p95 の中央値（ms、旧→新）。
@@ -2680,7 +2933,7 @@ Vulkan で 42.57 → 41.13 ms と 47.77 → 42.69 ms。各 720 枚中 25 ms 超�
 2026-12-16、`sashiko-dfm4`。Windows x64、GeForce RTX 3060、ドライバー 610.88。
 比較元は `3034a988`。同じ起動版（ワールド `20e9f2b4`）と同版のシェーダーを両方に使用した。
 release の `capture,editor,memory-profiling`、1280×720、低画質。
-[計測スクリプト](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)で各回独立の保存先を使った。
+[計測スクリプト](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)で各回独立の保存先を使った。
 提示はアプリが要求の受理を確認した時刻の間隔。冒頭 120 枚を除き、画面の実表示時刻は未計測。
 
 ### 西回りの通しプレイ
@@ -2752,7 +3005,7 @@ Vulkan 静止の 26.56 ms を再調査した。追加の 600 標本では、変�
 それぞれ確保 17 回、要求 6,068 B、解放 17 回。配置を保持してボタン状態と絶対座標を変えた 128 回の更新と描画リスト作成では
 4 種とも 0 回だった。一般のレイアウト再計算や Grid の反復でのゼロは確認していない。
 
-[地形の隔離試験](../../examples/echoes-of-the-valley/src/valley.rs)は release の
+[地形の隔離試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley.rs)は release の
 `capture,editor,memory-profiling,capacity-diagnostics` に、密林だけ `review-cli` を加えた。
 衝突区画の予約から返却まで 1,024 回、拡張済みの物理ワールドでの容量再利用 3 回は、いずれも 4 種 0 回。
 
@@ -2779,7 +3032,7 @@ Vulkan 静止の 26.56 ms を再調査した。追加の 600 標本では、変�
 比較用の構成に `capacity-diagnostics,development-validation` を追加して別に
 `--small --mute --frames 220 --check-camp` を実行した。Vulkan はコアと同期の検証、
 D3D12 は Debug Layer と GPU ベース検証の有効状態、終了時検査を含む
-[実行時の判定](../../examples/echoes-of-the-valley/src/desktop.rs)を通過した。
+[実行時の判定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop.rs)を通過した。
 両 API で衝突登録の時間超過を警告し、6 区画を公開して拠点の準備が完了した。終了予約は各 0 B。
 開発診断の計時を含むこの走行は提示間隔の比較から外した。
 自動テストでは容量不足による拡張だけの場合と、拡張なしで時間を超える場合を独立に確認した。
@@ -2788,7 +3041,7 @@ D3D12 は Debug Layer と GPU ベース検証の有効状態、終了時検査�
 
 ## 広域描画、連続 LOD と区画の先読み
 
-2026-12-14、`sashiko-h0nu.6.3`、Windows x64、GeForce RTX 3060。比較元は `1fcbbfde`、変更後は `d37497ef`。[実装と目標](../design/open-world-action.md#world-drawing)・[描画と寿命](../design/vulkan.md#world-drawing)・[再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)
+2026-12-14、`sashiko-h0nu.6.3`、Windows x64、GeForce RTX 3060。比較元は `1fcbbfde`、変更後は `d37497ef`。[実装と目標](../design/open-world-action.md#world-drawing)・[描画と寿命](../design/vulkan.md#world-drawing)・[再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#world-drawing)
 
 ### 実機で確認した範囲
 
@@ -2846,7 +3099,7 @@ Vulkan の等速時は前回の変更前の記録が p95 17.69 ms、今回の同
 
 ### 「残響の谷」の区画配信とメモリ
 
-2026-12-14、`sashiko-h0nu.3.2`。Windows x64、GeForce RTX 3060、ドライバー 610.88。新しい物理エンジンを含む `148c271d` を比較元にし、同じ素材と画質、遠景、環境音を使った。[予約と寿命](../design/open-world-action.md#stream-memory)・[再現手順](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)
+2026-12-14、`sashiko-h0nu.3.2`。Windows x64、GeForce RTX 3060、ドライバー 610.88。新しい物理エンジンを含む `148c271d` を比較元にし、同じ素材と画質、遠景、環境音を使った。[予約と寿命](../design/open-world-action.md#stream-memory)・[再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)
 
 **上限の決め方**　標準の 25 区画を 1 区画ずつ、固定容量の物理ワールドを用意して測定した。Rust の確保、ゼロ初期化確保、再確保の累積要求量は、地形の生成で最大 982,016 B、物理への登録と同期で最大 3,120 B。見積もりに 1 世代 1.25 MiB を採用した。従来の描画枠 120 / 96 MiB に、衝突・経路の 39 世代、花の共有モデル 1 組、環境音の読み込み・再生・フェード分を加えた共通上限は **CPU 194,507,280 B、GPU 113,246,208 B**。
 
@@ -2904,7 +3157,7 @@ Vulkan の 16 倍速で、ワーキングセットのピーク中央値は最初
 
 ### 「残響の谷」の高速移動と提示間隔
 
-2026-12-14、`sashiko-h0nu.6.2`。Windows x64、GeForce RTX 3060、ドライバー 610.88、1920×1080、GPU 視錐台、同じ配布資産、`--tour --stride 16 --mute`。基準は `ef840416`。両版とも `--release --locked --features desktop` で、開発検証、撮影、GPU プロファイルなし。[再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)・[提示枠の設定](../design/vulkan.md#windows-presentation)
+2026-12-14、`sashiko-h0nu.6.2`。Windows x64、GeForce RTX 3060、ドライバー 610.88、1920×1080、GPU 視錐台、同じ配布資産、`--tour --stride 16 --mute`。基準は `ef840416`。両版とも `--release --locked --features desktop` で、開発検証、撮影、GPU プロファイルなし。[再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#world-drawing)・[提示枠の設定](../design/vulkan.md#windows-presentation)
 
 測定値は先頭 120 フレームを除いたアプリでの提示要求の受理間隔（ms）。Vulkan は変更前、変更後、変更後、変更前、変更前、変更後の順に 3 回ずつ走らせた。各行は各版の実行順。いずれも 15,460 tick、地形公開 41 回、同じ位置で帰還・クリア。地形の返信待ちでは入力を保持し、1 回の描画までに進む tick 数が 16 未満になるため総フレーム数は変動する。
 
@@ -2933,7 +3186,7 @@ Vulkan の 3 走行の中央値は p95 が 34.96 → 17.46 ms（50.1 % 減）、
 ## バイオーム、地表の SVT・RVT と生成物のレビュー
 
 `sashiko-2k2o`、変更前 `20e23793`。Windows x64、GeForce RTX 3060、610.88。
-[残響の谷の原本](../../examples/echoes-of-the-valley/world/biomes/catalog.json)から
+[残響の谷の原本](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/world/biomes/catalog.json)から
 `cbe876795265` で始まる起動版をクックした。5 種類のバイオーム、5 種類の地表材質、
 25 区画に樹石・低木 472 個、草 17,658 株、花 1,386 群。地表混合比の 4 段の Mip は
 25、9、4、1 ページ、合計 5,111,808 B。詳細と最粗の 2 段を使い、ワーカーで道の層を重ねた。
@@ -2947,15 +3200,15 @@ Sparse Residency は今回の測定に含めていない。[入力と常駐の�
   領域分割を変えたときの ID と配置、固定、移動、除外と解除、部分採用と再クックを確認した。
   [ページ試験](../../crates/sashiko-asset/src/vt.rs)で外周、不完全な最終行、隣接ページの
   両方向と四隅、常駐する祖先への解決を確認した。
-- 谷を複製し、[湿潤林の例](../../examples/echoes-of-the-valley/docs/review.md#ゲーム独自のバイオームを作る)を 1 ファイル
-  追加した。[谷のアダプターの試験](../../examples/echoes-of-the-valley/tests/review.rs)で
+- 谷を複製し、[湿潤林の例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#ゲーム独自のバイオームを作る)を 1 ファイル
+  追加した。[谷のアダプターの試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/review.rs)で
   クック済みページ、湿潤林が優勢な地点、継承した属性と追加した属性の補間を確認した。
 - 谷の実データを使った別案件で岩の固定と草地の指定、モミの密度の変更を提案した。
   採用した前者だけの差分は 4 区画、格子 131 点、原本 5 ファイル。岩 1 個の固定、
   草 14 株と花 2 群の追加を含み、保留したモミの減少を含まなかった。
   Vulkan の通常表示と診断表示で同じ画素から同じ岩の ID を取得した。
 - 谷の原本を試験先に複製し、最適化した開発検証付きの D3D12 と Vulkan で
-  [GUI の試験](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs)を実施。
+  [GUI の試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs)を実施。
   俯瞰、同じ視点での通常地表とバイオーム色の比較、外部提案の自動取込、採用と一括確定を確認。
   斜面を下げて草地にする案で 2 区画、原本 4 ファイル、地表 121 点の変更と、
   岩 1 個の除外、草 132 株・花 7 群の追加を確認した。実際の制作原本には確定していない。
@@ -3024,17 +3277,17 @@ D3D12 と Vulkan の両方で更新・描画の確保、再確保、解放は各
 
 ## 造成、道・川と断面のレビュー
 
-`sashiko-h0nu.5.1`、当初の基準 `b071ce0b`、[樹木](vegetation.md#vegetation)を含む統合時の基準 `29b3253a`、Windows x64、GeForce RTX 3060、ドライバー 610.88。[操作例](../../examples/echoes-of-the-valley/docs/review.md#terrain-routes)と[経路の設計](../design/open-world-action.md#terrain-routes)に沿って、複製した「残響の谷」で試験した。作品の制作原本と起動版は変更していない。
+`sashiko-h0nu.5.1`、当初の基準 `b071ce0b`、[樹木](vegetation.md#vegetation)を含む統合時の基準 `29b3253a`、Windows x64、GeForce RTX 3060、ドライバー 610.88。[操作例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#terrain-routes)と[経路の設計](../design/open-world-action.md#terrain-routes)に沿って、複製した「残響の谷」で試験した。作品の制作原本と起動版は変更していない。
 
 | 確認したこと | 結果 |
 |---|---|
 | [造成と照会](../../tools/crates/sashiko-world-cook/src/editing/terrain.rs) | 穴を含む選択、境界のすり付け、面の勾配、平滑化、材質の解除、保護点、外周と負座標を検査。経路の下に隠れた造成も保存し、経路を削除すると現れる。 |
 | [経路の検査](../../tools/crates/sashiko-world-cook/src/route.rs) | 直線と曲線、折れ点の岸と水位、流速だけの変更、手置き・固定個体との干渉を検査。上流へ上がる水位、急勾配、交差、範囲・容量超過を拒否。 |
-| [クックと歩行](../../examples/echoes-of-the-valley/src/valley/world/authoring.rs) | 基準 `cbe876795265` → 道と川 `b46567d47831` → 両方を移動 `f2270c2117aa` → 両方を削除して基準と一致。道と川で 536 格子点、クック済みファイルは 7,582,209 → 7,598,444 バイト。地表材質・生成物の除外と水位を照合し、再読込後に道の X = 26 m から 79 m まで 962 tick で区画境界を歩いて越えた。 |
-| [CLI と部分採用](../../examples/echoes-of-the-valley/tests/review.rs) | 道・川・造成と材質の 3 指示から道と川だけを採用。4 区画、切土 1,726.32 m³、盛土 272.76 m³。道は 58.0 m、最大勾配 6.60 ％、川は 61.35 m、最小中心水深 1.03 m。起点から 29 m で幅 18 m を 10 cm 間隔に横断し、座標の重複なしで 181 点。逆勾配の再提案を拒否し、版を保持した。 |
-| [Windows のレビュー](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | Vulkan・D3D12 で指示線を保存し、道だけのプレビュー、道と川の縦横断、保護区域、経路、水深、通常表示と確定を検査。断面は全幅を 128 等分し、川の中央断面で水位の線が両岸まで届くことを画像でも照合した。 |
+| [クックと歩行](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/world/authoring.rs) | 基準 `cbe876795265` → 道と川 `b46567d47831` → 両方を移動 `f2270c2117aa` → 両方を削除して基準と一致。道と川で 536 格子点、クック済みファイルは 7,582,209 → 7,598,444 バイト。地表材質・生成物の除外と水位を照合し、再読込後に道の X = 26 m から 79 m まで 962 tick で区画境界を歩いて越えた。 |
+| [CLI と部分採用](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/review.rs) | 道・川・造成と材質の 3 指示から道と川だけを採用。4 区画、切土 1,726.32 m³、盛土 272.76 m³。道は 58.0 m、最大勾配 6.60 ％、川は 61.35 m、最小中心水深 1.03 m。起点から 29 m で幅 18 m を 10 cm 間隔に横断し、座標の重複なしで 181 点。逆勾配の再提案を拒否し、版を保持した。 |
+| [Windows のレビュー](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | Vulkan・D3D12 で指示線を保存し、道だけのプレビュー、道と川の縦横断、保護区域、経路、水深、通常表示と確定を検査。断面は全幅を 128 等分し、川の中央断面で水位の線が両岸まで届くことを画像でも照合した。 |
 
-[既存レビューと同じ準備](#world-review)で、最新の素材を `$run/game` に用意する。試験のたびに新しい出力先を使う。CLI の版と数量は[ガイドの例](../../examples/echoes-of-the-valley/docs/review.md#terrain-routes)をそのまま実行しても照合できる。
+[既存レビューと同じ準備](#world-review)で、最新の素材を `$run/game` に用意する。試験のたびに新しい出力先を使う。CLI の版と数量は[ガイドの例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#terrain-routes)をそのまま実行しても照合できる。
 
 ```powershell
 cargo test --locked --release -p sashiko-asset --lib world::
@@ -3103,17 +3356,17 @@ Vulkan の表示間隔の p99 は統合後の 20.38 ms から道と川を加え�
 
 ## ワールドレビューの Sashiko UI と部分採用
 
-`sashiko-tsen`、基準 `8d125395`、Windows x64、GeForce RTX 3060、ドライバー 610.88。[残響の谷の操作手順](../../examples/echoes-of-the-valley/docs/review.md#world-review)と[原本・候補・起動版の設計](../design/open-world-action.md#world-review)に従い、複製した素材と試験用の原本で確認した。作品の制作原本には試験用の丘や配置を加えていない。
+`sashiko-tsen`、基準 `8d125395`、Windows x64、GeForce RTX 3060、ドライバー 610.88。[残響の谷の操作手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#world-review)と[原本・候補・起動版の設計](../design/open-world-action.md#world-review)に従い、複製した素材と試験用の原本で確認した。作品の制作原本には試験用の丘や配置を加えていない。
 
 | 確認したこと | 結果 |
 |---|---|
 | [制作ツールの UI](../design/gui-framework.md#studio) | 3D、静止画、比較を同じウィンドウで切り替えた。3 配色、角丸と直角の枠線、SDF 日本語、長文入力、幅変更と折りたたみの復元、ローカル下書きと指示の分離を確認。IME の未確定入力は UI のイベント試験で扱った。 |
-| [実機のレビュー](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | 開発検証付きの最適化ビルドで Vulkan と D3D12 を実行。最初のブラシの軌跡を保持し、1536 × 918 から 1216 × 732 への変更と復帰をまたいで UI を含まない 1280 × 720 の撮影を確認。地形だけの表示、外部提案の自動再読込、左右比較、差分、同じカメラでの 3D 切り替え、注釈の表示切り替え、採用分だけの確認と一括確定を試した。変更前の画像は元の撮影と一致。開発検証で警告・エラー 0 件。 |
-| [視点の復元](../../examples/echoes-of-the-valley/tests/review_gpu.rs) | 両 API で 960 × 540 を各 12 枚撮影。区画の再訪や採用前後の切り替えを含む各 4 組で、同じ API 内の PNG と選択データのハッシュが一致した。正面・裏側・側面の変更と地形だけの表示では画像が変化した。 |
+| [実機のレビュー](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | 開発検証付きの最適化ビルドで Vulkan と D3D12 を実行。最初のブラシの軌跡を保持し、1536 × 918 から 1216 × 732 への変更と復帰をまたいで UI を含まない 1280 × 720 の撮影を確認。地形だけの表示、外部提案の自動再読込、左右比較、差分、同じカメラでの 3D 切り替え、注釈の表示切り替え、採用分だけの確認と一括確定を試した。変更前の画像は元の撮影と一致。開発検証で警告・エラー 0 件。 |
+| [視点の復元](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/review_gpu.rs) | 両 API で 960 × 540 を各 12 枚撮影。区画の再訪や採用前後の切り替えを含む各 4 組で、同じ API 内の PNG と選択データのハッシュが一致した。正面・裏側・側面の変更と地形だけの表示では画像が変化した。 |
 | [書き込みの排他](../../tools/crates/sashiko-world-review-core/src/storage.rs) | Linux で子プロセスにファイル記述子を継承させ、親が閉じるだけでは次の書き込みが拒まれる状況を再現。明示的な解放で次の書き手が取得できた。回帰試験では複製したハンドルを生かしたまま次の更新を始め、そのハンドルを閉じても新しい書き手の排他が続くことを確認した。 |
 | 対象の補正 | (368, 284) は手置きの岩、(576, 206) は要確認の木、(808, 375) は画像のみ、(595, 360) は地形。木の奥を明示して背後の地形を選択できた。 |
 | 人と Codex の往復 | Windows ランチャーから起動して画面全体を保存。CLI で景観と地形の 2 視点を撮影、日本語の指示と地形の提案を各 2 件登録した。2 視点の比較から 1 件を採用、1 件を却下すると採用分は 1 視点、変更ファイルは `2-4/terrain.json` と `3-4/terrain.json` に絞られた。 |
-| [競合・復旧と起動版](../../examples/echoes-of-the-valley/tests/review.rs) | 古い版、原本・起動版の不一致、満たせない依存、異なるトークンを拒否。指示の競合では下書きと外部版の両方を保持できた。原本の交換途中、再クック、同じ確定要求の再実行を試した。確定時に起動中の QA の変更格子は 0 点のまま。再起動後は採用版と同じ格子数で、手置きの配置を保って X/Z (50, 190) m の標高が 2 m 下がった。 |
+| [競合・復旧と起動版](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/tests/review.rs) | 古い版、原本・起動版の不一致、満たせない依存、異なるトークンを拒否。指示の競合では下書きと外部版の両方を保持できた。原本の交換途中、再クック、同じ確定要求の再実行を試した。確定時に起動中の QA の変更格子は 0 点のまま。再起動後は採用版と同じ格子数で、手置きの配置を保って X/Z (50, 190) m の標高が 2 m 下がった。 |
 | [ウィンドウ撮影](../../crates/sashiko-renderer-pbr/tests/window_capture.rs) | 最適化した開発検証あり・なしでそれぞれ 2 件成功。表示色と深度、フィルム、解像度変更、スロットの使用中とリサイズを検証した。 |
 | 配布とシェーダー | 残響の谷のキャッシュ済み素材から Windows の ZIP を作成し、選択された起動版のファイル集合を検証。地形と手動配置を含む試験用の版でも区画ファイルを照合した。標準シェーダー再生成、202 件の WGSL、マニフェストとツール試験に合格した。 |
 
@@ -3144,7 +3397,7 @@ foreach ($api in "vulkan", "d3d12") {
 ## 杉林の日陰での DDGI と林床の受光
 
 2026-12-17、Windows x64、GeForce RTX 3060（12 GB）、ドライバー 610.88。
-[残響の谷の照明と森林撮影](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)を使い、`82034077` に同じカメラ経路と計測用の操作だけを加えた版と、
+[残響の谷の照明と森林撮影](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#valley-ddgi)を使い、`82034077` に同じカメラ経路と計測用の操作だけを加えた版と、
 `sashiko-dx2c` の変更後（`d2db424a`）を比較した。当時は体積霧を無効にしていた。現在の谷で同じ霧に戻すには `--froxel off` を指定する。[木陰の霧の比較](#valley-fog)も参照。ワールドは両方とも `20e9f2b4e45cf7c463305b22e20d342cccec8772a3071987d626eaac31c29775`。
 解像度は 1920×1080、等倍 TAA、標準画質。release の `qa,capture` で、負荷計測時は検証層と画面保存を無効にした。
 
@@ -3163,7 +3416,7 @@ D3D12 の `--forest-tour` で、土とシダを見下ろすフレーム 392 を�
 | 幹と樹冠を含む | 合成 | 0.0842 |
 
 同じ土の範囲で、間接光と合成の RGB は全画素で一致した。間接光の診断表示には格子外の天空補完と環境マップを含めない。
-遮蔽なしの対照では、木の描画と直射の影を残し、[追跡形状](../../examples/echoes-of-the-valley/src/desktop/scene/indirect.rs)への幹・樹冠の追加だけを省いた。
+遮蔽なしの対照では、木の描画と直射の影を残し、[追跡形状](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/indirect.rs)への幹・樹冠の追加だけを省いた。
 [独立した Vulkan 試験](../../tools/crates/sashiko-lighting/tests/ddgi_tracking/sky.rs)では、空を赤、太陽を緑で与え、覆いの下で太陽からの直射がなくても隙間からの天空光と日なたの壁からの反射を床が受けることを確認した。
 この試験の床 32 点の平均は、日陰で直射の緑が 0、間接光の赤が 0.1513、緑が 0.0962 だった。覆いの外の 32 点では直射の緑が 5.8055、間接光の赤が 0.8668 だった。ここでは材質と露出を掛ける前の線形 RGB（E/π）を比較した。
 
@@ -3361,7 +3614,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 バイオーム導入後の起動版と配信・再生・ZIP の結果は[地表と生成物の検証](#biome)を参照。以下は導入前の試験条件と結果。
 
-2026-12-13、Windows x64、GeForce RTX 3060、ドライバー 610.88。対象は[短編のゲーム本体](../design/open-world-action.md#echoes)と[Windows 版](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)。すべて自動操作で、テストプレイヤーの所要時間は未計測。
+2026-12-13、Windows x64、GeForce RTX 3060、ドライバー 610.88。対象は[短編のゲーム本体](../design/open-world-action.md#echoes)と[Windows 版](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)。すべて自動操作で、テストプレイヤーの所要時間は未計測。
 
 | 試験 | 結果 |
 |---|---|
@@ -3382,7 +3635,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 ### 仮想入力と操作の再現
 
-2026-12-14、Windows x64、`sashiko-wxvc`。[再現手順](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)・[入力の設計](../design/game-engine.md#fixed-input)・[プロセス間の照合](../../examples/echoes-of-the-valley/inspect/valley.py)
+2026-12-14、Windows x64、`sashiko-wxvc`。[再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)・[入力の設計](../design/game-engine.md#fixed-input)・[プロセス間の照合](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/inspect/valley.py)
 
 - ヘッドレス、D3D12、Vulkan で 23 イベント、173 入力 tick を記録。各記録を新しいヘッドレスプロセスに渡し、タイトル、開始、歩行、ジャンプ、回避、休息、設定、復帰の 8 地点で `Player` の 18 項目が一致した。歩行で Z が 194 から約 192.41 m に減り、マウス入力で視点が変化。tick 52 で空中。2 tick の一括実行を `dodge_started` で 125 に止め、126 でパッド表示と回避の残り 23 tick を観測した。同時に、保存した 125 のスナップショットから残り 24 tick を読めた。休息中に音量が 6 から 7 に変わってもゲーム時刻は 125 で止まり、復帰後に 165 まで進んだ。
 - 両 API で入力 tick 0、52、131、173 を指定して 1280×720 の PNG を各 4 枚保存した。転送途中の景色を避ける場合は `--qa-wait-scene` で周囲の区画と共用モデルを待つ。release の開発検証付きでも D3D12 の Debug Layer と GPU 検証、Vulkan の Core と同期検証の警告・エラーは終了まで 0 件。状態照合には描画の履歴や画素の一致を含めていない。
@@ -3391,7 +3644,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 #### 入力時刻に合わせた映像、ゲーム音と対話プレイ
 
-2026-12-14、Windows x64、`sashiko-hgfx`。[取得と再生](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)・[履歴の契約](../design/live-inspector.md#valley-media)・[操作クライアント](../../examples/echoes-of-the-valley/inspect/play.py)
+2026-12-14、Windows x64、`sashiko-hgfx`。[取得と再生](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)・[履歴の契約](../design/live-inspector.md#valley-media)・[操作クライアント](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/inspect/play.py)
 
 - D3D12 でタイトルからプレイヤー視点で 17 回判断した。操作方法を読み、道しるべを見て視点を左へ調整し、182 m 先の遺跡に到達した。共鳴の失効後と有効中の両方で調べた。音と表示で花の紋章 1 個の取得を確認し、休息画面を開いた。全 36 入力・2,064 tick が別プロセスで完走した。プレイ後の独立した状態照合で tick 1,977 は未取得、2,013 は checkpoint 1、2,064 は休息中。Vulkan でも同じ 36 入力を再生し、(1904, 2064] の履歴から 80 コマ・左右各 128,000 サンプルと紋章取得（2,013）・休息画面への遷移（2,061）を確認した。攻略全体の検証は従来の通しプレイを参照。
 - このプレイで見つけた案内の残留を修正した。同じ入力で tick 1,964 に光と時間制限の案内、1,965 に消灯と通常案内への切替を確認した。タイトルから移る録画は入力を適用した後に公開済みの地形の転送を待つ。tick 16 からの最初の画像（20）で岩と草を確認。未公開の地形を出すために追加の入力 tick は進めていない。
@@ -3413,7 +3666,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 ### 大気と雲を含む GPU 時間
 
-Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開発検証なし。基準は `c791f277` に同じ計測だけを加えたもの。[起動手順](../../examples/echoes-of-the-valley/docs/play.md#残響の谷を遊ぶ)に従い、タイトル画面で `--gpu-profile --frames 360 --mute`、Vulkan はさらに `--vulkan` を付けた。上空は `--look-up`、雲なしでは `--clear-sky` を追加。時間的 AA、有効な描画枠 2、露出固定、画面保存なし。各起動の先頭 120 枚を除外し、240 枚の GPU タイムスタンプから描画グラフ全体の中央値 / p95 を ms で示す。提示コマンドと表示待ちは含めない。計測専用に各提示後に完了を待ち、サンプルの取りこぼしを検出する。通常のプレイにこの待機はない。
+Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開発検証なし。基準は `c791f277` に同じ計測だけを加えたもの。[起動手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#残響の谷を遊ぶ)に従い、タイトル画面で `--gpu-profile --frames 360 --mute`、Vulkan はさらに `--vulkan` を付けた。上空は `--look-up`、雲なしでは `--clear-sky` を追加。時間的 AA、有効な描画枠 2、露出固定、画面保存なし。各起動の先頭 120 枚を除外し、240 枚の GPU タイムスタンプから描画グラフ全体の中央値 / p95 を ms で示す。提示コマンドと表示待ちは含めない。計測専用に各提示後に完了を待ち、サンプルの取りこぼしを検出する。通常のプレイにこの待機はない。
 
 | API | 視点 | 変更前 | 変更後 |
 |---|---|---:|---:|
@@ -3452,11 +3705,11 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 ### 遠景の植生と時間的アップスケーリング
 
-`sashiko-3w9p`・`sashiko-sxes`。Windows、GeForce RTX 3060（610.88）、1920×1080、release。[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#temporal-upscaling) の `qa,capture`、ポスト処理は既定の balanced。等倍 TAA の変更 `9b8734ff` → `9285e240` では静止時の右・左の草の平均絶対差が D3D12 で 7.403・9.826 → 0.581・0.594、Vulkan の変更後が 0.583・0.596。以下はゲーム側の更新を取り込んだ `a1a80b23` と、時間的な拡大と風の速度も含む `26618668` の比較。描画担当が標本の安定性と復元誤差、GPU 負荷の回帰を確認するための値。
+`sashiko-3w9p`・`sashiko-sxes`。Windows、GeForce RTX 3060（610.88）、1920×1080、release。[残響の谷](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#temporal-upscaling) の `qa,capture`、ポスト処理は既定の balanced。等倍 TAA の変更 `9b8734ff` → `9285e240` では静止時の右・左の草の平均絶対差が D3D12 で 7.403・9.826 → 0.581・0.594、Vulkan の変更後が 0.583・0.596。以下はゲーム側の更新を取り込んだ `a1a80b23` と、時間的な拡大と風の速度も含む `26618668` の比較。描画担当が標本の安定性と復元誤差、GPU 負荷の回帰を確認するための値。
 
 #### 同じ景色を静止・横移動させた比較
 
-[検査用の入力](../../examples/echoes-of-the-valley/inspect/valley.py)でタイトルから Enter を押して離し、120 tick（clock 119）進めて停止。計測用コピーで 3 秒後から提示ごとに DisplayColor を読み戻す。静止は連続 24 枚、移動は非対称投影で景色を 1 コマに 0.5 または 5.25 px ずつ右にずらし、開始位置から 24 コマ進めて 8 コマ停止。時間的合成の標本位置は通常どおり別に適用する。右は左上 (1024,360) の 120×32、左は (830,354) の 66×38。値は 8 bit グレースケールの平均絶対差。静止は隣接コマ、移動中は領域を追従させて整数画素分動いた 2 または 4 コマ間を比較する。
+[検査用の入力](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/inspect/valley.py)でタイトルから Enter を押して離し、120 tick（clock 119）進めて停止。計測用コピーで 3 秒後から提示ごとに DisplayColor を読み戻す。静止は連続 24 枚、移動は非対称投影で景色を 1 コマに 0.5 または 5.25 px ずつ右にずらし、開始位置から 24 コマ進めて 8 コマ停止。時間的合成の標本位置は通常どおり別に適用する。右は左上 (1024,360) の 120×32、左は (830,354) の 66×38。値は 8 bit グレースケールの平均絶対差。静止は隣接コマ、移動中は領域を追従させて整数画素分動いた 2 または 4 コマ間を比較する。
 
 | API・方式・描画倍率 | 静止 右 / 左 | 0.5 px 右 / 左 | 5.25 px 右 / 左 |
 |---|---:|---:|---:|
@@ -3507,7 +3760,7 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 動きがない High の 960×540 → 1920×1080 は D3D12 0.406 ms、Vulkan 0.450 ms（中央値）。8×8 スレッドで 11×11 の近傍を共有する試作は、移動時の Vulkan 4K 出力が 2.816 → 2.985 ms、分岐をループにまとめた別案は D3D12 50% の 1080p 出力が 0.680 → 0.734 ms になった。両案を見送り、必要なテクセルを画像から直接読む方式と品質別の処理を採用した。
 
-「残響の谷」は `cargo build --locked --release -p echoes-of-the-valley --features qa,capture` でビルドし、[同じ素材](../../examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)と各版のシェーダーを使った。各設定を新しい保存先で `--tour --stride 2 --frames 420 --mute --gpu-profile` により再生し、初めの 120 枚を除いた 300 枚の `gpu_ns` を集計。表示処理のうち Graph 後の提示と垂直同期待ちは含めない。出力は 1080p が `26618668`、4K は初期ウィンドウの指定と計測表示を加えた `d038bfc6` の `--4k`。両 API とも各設定の終了時は 840 tick、地形の公開は 12 回。
+「残響の谷」は `cargo build --locked --release -p echoes-of-the-valley --features qa,capture` でビルドし、[同じ素材](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)と各版のシェーダーを使った。各設定を新しい保存先で `--tour --stride 2 --frames 420 --mute --gpu-profile` により再生し、初めの 120 枚を除いた 300 枚の `gpu_ns` を集計。表示処理のうち Graph 後の提示と垂直同期待ちは含めない。出力は 1080p が `26618668`、4K は初期ウィンドウの指定と計測表示を加えた `d038bfc6` の `--4k`。両 API とも各設定の終了時は 840 tick、地形の公開は 12 回。
 
 | 出力・入力・品質 | D3D12 中央値 / p95（ms） | Vulkan 中央値 / p95（ms） |
 |---|---:|---:|
@@ -3527,7 +3780,7 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 1080p の High は等倍から 50% に下げても GPU 時間の短縮は D3D12 で約 4%、Vulkan で約 9% だった。描画寸法を下げても影の 1536×1536 の設定、復元や復元後の出力面の寸法は変わらない。`--post-quality high` で反射とブラーを加えた 1080p の中央値は等倍 → 50% で D3D12 6.25 → 5.98 ms、Vulkan 6.09 → 5.39 ms。4K では 50% の High でD3D12 で 41.5%、Vulkan で 42.0% 短縮した。等倍・67%・50% の順で再生した事前計測でも 4K の中央値は D3D12 15.48 → 10.69 → 8.96 ms、Vulkan 15.73 → 11.02 → 9.19 ms。実測はこの経路での値であり、品質間の小差は実行ごとに変わる。
 
-[ウィンドウの実行例](../../examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)に動的解像度を加え、`--target-gpu-ms 1 --check-resize --post-quality high --world hiz` で 240 枚のうち 2 回リサイズ。D3D12 と Vulkan で上限 100% から 83 → 67 → 50% に切り替わった。下限への到達を調べる負荷試験であり、1 ms の達成は要求していない。別の 22 ms 設定では 100% を維持した。
+[ウィンドウの実行例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)に動的解像度を加え、`--target-gpu-ms 1 --check-resize --post-quality high --world hiz` で 240 枚のうち 2 回リサイズ。D3D12 と Vulkan で上限 100% から 83 → 67 → 50% に切り替わった。下限への到達を調べる負荷試験であり、1 ms の達成は要求していない。別の 22 ms 設定では 100% を維持した。
 
 4K の画質は配布版と同じ素材と `qa,capture` の実行ファイルを使い、`--4k --qa-wait-scene` で上記の入力後 3.5 秒待って静止画を各 1 枚撮影。D3D12 の等倍 High に対する表示画像の絶対誤差の平均（8 bit、Pillow の L 変換）は、中央 (960,670) の 1940×778 と右の草 (2048,720) の 240×64 で、67% High が 1.85 / 4.39、50% High が 2.30 / 3.98、50% FXAA が 3.90 / 11.39。50% High の D3D12 と Vulkan の中央の差は 0.04。等倍画像との差は 36 標本の参照値と区別する。
 

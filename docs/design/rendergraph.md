@@ -1250,7 +1250,7 @@ callbackは保持せず、完成命令は入力を所有する。準備済み容
 
 #### Forward+ の二段階オクルージョンカリング
 
-`StandardConfig::two_pass_occlusion` は、D3D12 と Vulkan の Forward+ で 1× の深度プリパスを使うビューに指定する。ライブラリでの既定値は無効。[残響の谷](../../examples/echoes-of-the-valley/docs/rendering.md#camera-occlusion)は標準で有効にする。シェーダーの選択には `geometry[].two_pass_occlusion` も指定する。
+`StandardConfig::two_pass_occlusion` は、D3D12 と Vulkan の Forward+ で 1× の深度プリパスを使うビューに指定する。ライブラリでの既定値は無効。[残響の谷](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#camera-occlusion)は標準で有効にする。シェーダーの選択には `geometry[].two_pass_occlusion` も指定する。
 
 1. 視錐台で絞った不透明・マスク付き PBR の境界箱をインスタンス統合前に記録する。ライトマップ、肌、眼も含む。前回投入したビューの行列で現在の箱を投影し、前回の Hi-Z で遮蔽された候補だけを保留する。初回、カメラカット、解像度の切り替え直後はすべて描く。
 2. `scene_depth` で先に残した物体を描き、現在の D32 から 4×4 と 16×16 の Hi-Z を作る。対象が空でも深度をクリアして履歴を更新する。保留分を現在の行列とこの深度で再判定する。両方で隠れた場合に限り描画を省く。

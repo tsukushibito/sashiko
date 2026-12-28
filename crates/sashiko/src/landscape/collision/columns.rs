@@ -45,45 +45,49 @@ impl Columns {
         field: Option<&RockField>,
         rocks: &[RockInstance],
     ) -> Self {
+        let mut table = Self::empty(grid);
+        if let Some(field) = field {
+            for p in rocks.iter().filter(|p| p.kind != RockKind::Scree) {
+                let mesh = &field.library.prototypes[p.prototype as usize].collision;
+                table.include(mesh.positions.iter().map(|&v| p.pose.point(v)));
+            }
+        }
+        table
+    }
+    pub(super) fn empty(grid: crate::terrain::TerrainGrid) -> Self {
         let [origin, far] = grid.bounds();
         // At most 128 KiB. Clamp geometry *and* rays to the same end cells,
         // so queries just outside the resident bed are conservative too.
         let size = [far[0] - origin[0], far[1] - origin[1]];
         let rate = 1. / (size[0].max(size[1]) / 128.).max(2.);
         let [width, height] = size.map(|v| ((v * rate).ceil() as usize).clamp(1, 128));
-        let mut table = Self {
+        Self {
             origin,
             rate,
             width,
             height,
             ranges: Box::default(),
-        };
-        let Some(field) = field else {
-            return table;
-        };
-        if rocks.iter().all(|p| p.kind == RockKind::Scree) {
-            return table;
         }
-        table.ranges = vec![Extent::default(); width * height].into_boxed_slice();
-        for p in rocks.iter().filter(|p| p.kind != RockKind::Scree) {
-            let mesh = &field.library.prototypes[p.prototype as usize].collision;
-            let mut span = [Extent::default(); 3];
-            for &v in &mesh.positions {
-                for (e, component) in span.iter_mut().zip(p.pose.point(v).to_array()) {
-                    e.include(component);
-                }
-            }
-            let [x0, z0] = table.cell(span[0].low, span[2].low);
-            let [x1, z1] = table.cell(span[0].high, span[2].high);
-            for z in z0..=z1 {
-                for x in x0..=x1 {
-                    let extent = &mut table.ranges[z * width + x];
-                    extent.include(span[1].low);
-                    extent.include(span[1].high);
-                }
+    }
+    pub(super) fn include(&mut self, vertices: impl IntoIterator<Item = Vec3>) {
+        if self.ranges.is_empty() {
+            self.ranges = vec![Extent::default(); self.width * self.height].into_boxed_slice();
+        }
+        let mut span = [Extent::default(); 3];
+        for v in vertices {
+            for (e, component) in span.iter_mut().zip(v.to_array()) {
+                e.include(component);
             }
         }
-        table
+        let [x0, z0] = self.cell(span[0].low, span[2].low);
+        let [x1, z1] = self.cell(span[0].high, span[2].high);
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let extent = &mut self.ranges[z * self.width + x];
+                extent.include(span[1].low);
+                extent.include(span[1].high);
+            }
+        }
     }
 
     fn cell(&self, x: f32, z: f32) -> [usize; 2] {

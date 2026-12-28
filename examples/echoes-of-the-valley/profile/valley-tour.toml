@@ -1,3 +1,0 @@
-label = "残響の谷・通常ツアー"
-assets = "package"
-args = ["--tour", "--stride", "1", "--mute"]

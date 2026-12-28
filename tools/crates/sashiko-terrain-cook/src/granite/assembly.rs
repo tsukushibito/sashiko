@@ -104,7 +104,7 @@ impl RockRecipe {
             if !pin.pose.valid()
                 || pin.id == 0
                 || !ids.insert(pin.id)
-                || pin.prototype as usize >= PROTOTYPES
+                || pin.prototype as usize >= RIVER_STONES.end
                 || !grid.contains([c.x(), c.z()])
             {
                 return Err(invalid("invalid pinned rock"));
@@ -131,6 +131,11 @@ pub(crate) fn prepare(
         .bedrock()
         .ok_or_else(|| invalid("missing rock strata"))?;
     let grid = strata.grid();
+    let river_stones = recipe
+        .pins
+        .iter()
+        .chain(&recipe.frozen)
+        .any(|p| RIVER_STONES.contains(&(p.prototype as usize)));
     let anchored = |&RockPin {
                         id,
                         prototype,
@@ -142,6 +147,19 @@ pub(crate) fn prepare(
         let s = strata
             .nearest(xz)
             .ok_or_else(|| invalid("rock center outside terrain"))?;
+        let rolled = RIVER_STONES.contains(&(prototype as usize));
+        let mut wetness = shore::moisture(cook.surface(), pose.center, s.wetness);
+        if rolled {
+            // The material's vertical coordinate spans 0.45 across the
+            // entire stone. Leave the sunlit crown drier than the toe.
+            let q = cook
+                .surface()
+                .query(xz)
+                .ok_or_else(|| invalid("missing stream bed"))?;
+            let stage = q.elevation + q.river_depth;
+            let band = 0.47 + 0.45 * (stage - pose.center.y()) / pose.size.y();
+            wetness = (0.14 * wetness + 0.86 * band).clamp(0.22, 0.88);
+        }
         Ok(RockInstance {
             id,
             parent: None,
@@ -151,8 +169,12 @@ pub(crate) fn prepare(
             prototype,
             kind,
             pose,
-            weathering: s.weathering,
-            wetness: shore::moisture(cook.surface(), pose.center, s.wetness),
+            weathering: if rolled {
+                0.58 + 0.38 * s.weathering
+            } else {
+                s.weathering
+            },
+            wetness,
         })
     };
     let mut instances = recipe
@@ -170,10 +192,19 @@ pub(crate) fn prepare(
                     .as_ref()
                     .is_some_and(|r| r.weathering == region.weathering)
         })
-        .and_then(TerrainCook::rocks);
+        .and_then(TerrainCook::rocks)
+        .filter(|field| (field.library.prototypes.len() > PROTOTYPES) == river_stones);
     let library = match cached {
         Some(old) => old.library.clone(),
-        None => Arc::new(library(doc.recipe.seed, region.weathering)?),
+        None => {
+            let mut models = library(doc.recipe.seed, region.weathering)?;
+            if river_stones {
+                for i in RIVER_STONES {
+                    models.prototypes.push(prototype(doc.recipe.seed, i, 0.83)?);
+                }
+            }
+            Arc::new(models)
+        }
     };
     let prior = previous
         .zip(changes)

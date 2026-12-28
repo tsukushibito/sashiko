@@ -1089,7 +1089,11 @@ impl Editor {
                     },
                     Action::NodeDepth => {
                         if let Effect::River { depth, .. } = &mut stroke.effect {
-                            *depth = self.power
+                            use sashiko_world_cook::terrain::RiverProfile;
+                            match depth {
+                                RiverProfile::Constant(d) => *d = self.power,
+                                RiverProfile::Knots(values) => values[k] = self.power,
+                            }
                         } else {
                             return Err("川の制御点を選択してください".into());
                         }

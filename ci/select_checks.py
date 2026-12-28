@@ -34,10 +34,10 @@ CONDITIONAL = re.compile(rb"\b(?:target_\w+|unix|windows|wasm32)\b|"
 def is_prose(p):
     """These paths are documentation only, never Cargo inputs or fixtures."""
     return (p.as_posix() in {"AGENTS.md", "README.md", "docs/README.md",
+                             "examples/rainbound-hart/README.md",
                              ".beads/README.md", ".beads/PRIME.md", "verification/README.md",
                              "verification/scenes/physics/README.md", "verification/scenes/animation/README.md"}
             or (p.suffix == ".md" and p.parts[:-1] in {
-                ("examples", "echoes-of-the-valley", "docs"),
                 ("verification", "scenes", "renderer", "docs"),
             })
             or (p.suffix == ".md" and p.parts[:-1] == ("docs", "verification"))
@@ -91,7 +91,7 @@ def impact(path):
         return {"rust", "webgpu", "workers"}
     if path.startswith(("verification/hosts/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
-    if path.startswith(("examples/echoes-of-the-valley/inspect/", "tools/sashiko-editor/", "verification/hosts/",
+    if path.startswith(("tools/sashiko-editor/", "verification/hosts/",
                         "crates/sashiko-inspect/")):
         return {"rust", "cpu"}
     if path == "xtask/verify/webgpu.py":

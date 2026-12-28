@@ -2,7 +2,7 @@
 
 [操作ガイド](../../../docs/guides/terrain-lab.md)に沿って、ルートから PowerShell 7 で
 `$project`、`$taskRun`、`$assets` を準備する。初期地形は [ravine.json](ravine.json)。
-地形、ロードするモデル、環境の時系列をそろえた独立プロジェクトで、「残響の谷」の素材やセーブは使わない。
+地形、ロードするモデル、環境の時系列をそろえた独立プロジェクトで、サンプルゲームの素材やセーブは使わない。
 GPU を占有する検証は[実機を共有する手順](../../../docs/development/testing.md#shared-gpu)に従う。
 
 <a id="ravine-surveys"></a>
@@ -302,6 +302,8 @@ CPU の固定入力は表示やデバイス出力の確認を含まない。画�
 固定検査も制作画面・表示色の収録・速度計測と同じ仮想シャドウマップ（VSM）を使う。
 表示用の構成では SSR を有効にする。API ごとに同じ実行物と素材で一組を収録する。
 [検査用の出力](../../../docs/guides/visual-qa.md)の `sun`、`vsm_level`、`vsm_fallback` は保存したフレームでも確認できる。
+QA の標準出力は通信に使うため、起動時間や描画統計は標準エラーに出し、収録先の `host.log` に残す。
+川底の小石は `stream-bed`、橋などの構造物は `structures`、外周の地形は `surround` として水面から区別する。
 
 ```powershell
 $api = 'vulkan'  # または d3d12
@@ -469,6 +471,96 @@ cargo sashiko --project examples/terrain-walk package --assets "$meadow/player" 
 `oak-travel`（同じコナラを中心に水平距離 146 m から 5.95 m まで近づき、角度を変えながら戻る）があります。
 いずれも 600 刻みです。`--shots` に `--all-frames` を加えると途中の画像も保存します。
 `path` の終点と始点の間にはカットが入るため、連続した一回の歩行の計測では 600 の倍数だけ準備します。
+
+<a id="satoyama-valley"></a>
+
+### 草原から谷全体を見る
+
+[谷の全景](../../../docs/design/satoyama.md#谷全体の配置)を基準にした、1,024 m 四方の別の原本です。
+主木と踏み跡は元の草原と同じ座標にあります。右ドラッグと WASD、Q/E で飛び回れます。
+Shift を押すと 60 fps で毎秒約 34 m 進みます。数字キーと T は上の草原と同じです。
+
+| キー | 視点 | 見る方向や目印 |
+| --- | --- | --- |
+| F1 | `valley` | 二つの岩峰の奥から橋、草原、下流の集落へ |
+| F2 | `ridge` | 岩峰の間から谷底へ |
+| F3 | `stream` | 上流側のアカマツの根元から渓流へ |
+| F4 | `bridge` | 水際から橋桁と対岸へ |
+| F5 | `forest-road` | 上流に続く林道 |
+| F6 | `fields` | 草原の先の段畑と家並み |
+| F7 | `village` | 集落の道から家屋へ |
+| F8 | `downstream` | 集落の上から草原と岩峰を振り返る |
+| F9 | `pool` | 淵から下流へ。木陰の映り込みと日なたの川底 |
+| F10 | `shallows` | 低い視点で浅瀬と川底の集光模様を確認 |
+| F11 | `rapids` | 落差のある瀬で岩の左右に分かれる流れ |
+| F12 | `deck` | 橋の上から上流と欄干を見渡す |
+
+P で上流から木橋の手前まで水面すれすれを進みます。60 fps なら約 10 秒です。
+途中でもう一度 P を押すか、自分で移動または回転すると、その位置から自由に操作できます。
+定点キーでも移動を中断できます。`--satoyama stream-run` なら起動と同時に同じ経路を進みます。
+谷の自由移動中は風と水の音も聞こえます。`--mute` で消音しても連番収録の `audio.f32` には
+同じ場面のステレオ音声が入ります（48 kHz、32 ビット浮動小数点）。
+里山では撮影しないときも `--sun-minute`（午前 0 時からの分）と `--cloud-cover`（雲量の百分率）を指定できます。
+時刻と雲量は移動中も定点を切り替えた後も同じです。
+
+上のビルド手順の後で `--valley` を付け、新しい出力先を指定します。配布ゲームが不要なら
+`--publish` は省けます。谷の原本を作るコマンドは `& $lab satoyama-source --valley <出力先>` です。
+
+```powershell
+$valley = Join-Path $taskRun 'SatoyamaValley'
+python -B "$project/satoyama.py" --assets $assets --bin $bin --out $valley --valley --publish
+$opts = @('--scene','terrain-rain-gi','--assets',"$valley/assets",
+          '--width','1920','--ground-vt','960','--source',"$valley/Satoyama.json",
+          '--landscape-sectors',"$valley/Sectors",'--frame-thread','high-qos',
+          '--present-mode','fifo','--rain-mm-h','0')
+& $lab @opts --satoyama valley
+& $lab @opts --satoyama shallows --sun-minute 845 --cloud-cover 17
+& $lab @opts --satoyama valley --satoyama-check --mute
+& $lab @opts --satoyama valley-gallery --shots "$valley/Views" --mute
+```
+
+`valley-gallery` は F1～F12 の順に `060.png`～`720.png`、最後に草原の `780.png` を保存します。
+[渓流と木橋の目標図](../../../docs/design/satoyama.md#stream-reach)と同じ構図は F3 と F4 です。
+水面だけを続けて確認する場合、次のコマンドで F3、F10、F9、F11、F4、F12 の順に 6 枚を撮影できます。
+晴天の 6 視点では浅瀬の画面下端で同じ石が二重に見えていないかを検査します。
+また左右の音が途切れず、淵より瀬の方が大きく聞こえることを確認します。
+流れの向きは、F11 の岩の間の水面を固定視点で 10 秒撮影し、泡や光の模様が
+上流から手前へ進むかを調べます。最後の `stream-run` は水面の少し上を瀬から木橋まで移動する連続撮影です。
+全フレームを残す 2 本は 1 本あたり約 3 GB の空きが必要です。
+
+```powershell
+& $lab @opts --satoyama stream-gallery --shots "$valley/StreamViews" --mute
+python -B "$project/check_water.py" --stream-gallery "$valley/StreamViews"
+& $lab @opts --satoyama stream-gallery --sun-minute 845 --cloud-cover 17 --shots "$valley/Afternoon" --mute
+python -B "$project/check_water.py" --stream-gallery "$valley/Afternoon"
+& $lab @opts --satoyama rapids --shots "$valley/Rapids" --all-frames --mute
+python -B "$project/check_water.py" --rapids "$valley/Rapids"
+& $lab @opts --satoyama stream-run --shots "$valley/DownToBridge" --all-frames --mute
+```
+
+川底と映り込みを見分けにくいときは `--satoyama bridge --water-view reflection` で水面の
+反射成分だけを表示できます。F3、F4、F9～F12 や P の操作はそのまま使えます。
+`transmission` は水中で減衰した後に残る光の割合、`refraction` は屈折後の方向、
+`depth` は河床までの水深の平方根に応じて明るくなります。上限は川で 1.5 m、水たまりで約 33 cm です。
+通常表示に戻すには `--water-view` を外して起動します。
+撮影時の `grass.ndjson` にも `water_view` の値が入ります。
+
+晴天の `StreamViews` の直下に、同じカメラで撮影した成分別の画像を保存できます。
+5 回の撮影で全 360 フレームのカメラ、太陽、草と水の状態、音が一致することを照合し、
+各地点で水面に絞って表示の切り替えを検査します。表示用の色から光量や深さを逆算する検査は含みません。
+
+```powershell
+foreach ($mode in 'depth','reflection','transmission','refraction') {
+    & $lab @opts --satoyama stream-gallery --water-view $mode --shots "$valley/StreamViews/$mode" --mute
+}
+python -B "$project/check_water.py" --stream-optics "$valley/StreamViews"
+```
+
+`satoyama-inspect` は川の連続性と流向、道、木橋の往復、橋下の遮蔽と家屋の屋根も調べます。
+原本と区画を一緒に更新してください。家屋は外形と通行の確認用です。段畑には作物や田面水を置いていません。
+`walk` は草原の Z = 18.85 m から −11.15 m までを往復し、Z = 0 の区画境界を 2 回通ります。
+同じ区画内を移動したときのメモリ使用は `approach` で調べます。
+[実機での検査記録](../../../docs/verification/world.md#satoyama-valley)も参照してください。
 
 ### 同じルートの時間を比べる
 
@@ -819,6 +911,8 @@ python -B "$project/check_water.py" --diagnostics $diag
 水の広がりと後退、水膜より長く残る湿り、川の濁りと透過率の変化を調べる。
 [水槽試験](../../../crates/sashiko-renderer-pbr/src/passes/water/gpu.rs)は
 同じ光学関数に水深 0、5 mm、5 cm、29 cm、1.5 m を与え、独立に計算した CPU の値と比較する。
+視線と鉛直の角度は 0、50、82 度で、清水と濁水の双方を使う。透過率と反射率、屈折と
+水底の交点に加え、水中の拡散面から空気側へ出る放射輝度の比も検査する。
 D3D12 と Vulkan を備えた実機で次を実行する。
 
 ```powershell

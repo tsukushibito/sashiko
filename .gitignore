@@ -6,8 +6,6 @@
 .beads/proxieddb/
 *.gate.lock*
 *.sashiko-edit.lock
-/examples/echoes-of-the-valley/.world-transaction/
-/examples/echoes-of-the-valley/.world-stage-*/
 
 # Local downloaded tools
 .tools/
@@ -19,7 +17,6 @@ __pycache__/
 
 # Local sample and verification shaders. Run cargo xtask shaders cook.
 /crates/sashiko-renderer-pbr/standard-shaders/
-/examples/echoes-of-the-valley/material-shaders/
 /tools/sashiko-vegetation-studio/material-shaders/
 /verification/scenes/frame/material-shaders/
 /verification/scenes/terrain/material-shaders/

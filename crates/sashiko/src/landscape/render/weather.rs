@@ -7,6 +7,7 @@ use crate::{
 };
 use geometry::{ROCK, SHRUB, SOIL};
 use sashiko_renderer_pbr::passes::water::{WaterImpulses, WaterLevels};
+mod stream;
 
 const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
 
@@ -26,7 +27,7 @@ pub struct Storm {
     release: Option<Vec3>,
     pub drips: u64,
     grass_tick: u64,
-    next_step: Option<Footfall>,
+    next_step: Option<(Footfall, f32)>,
     pub foot_impacts: u32,
     pub foot_sprays: u32,
     pub rain_impacts: u32,
@@ -128,12 +129,12 @@ impl Storm {
     }
     pub fn walk(&mut self, from: Vec3, to: Vec3) {
         let xz = |p: Vec3| Vec2::new(p.x(), p.z());
-        self.next_step = self.steps.walk(xz(from), xz(to));
+        self.next_step = self.steps.walk(xz(from), xz(to)).map(|step| (step, to.y()));
         self.motion[0] = Some(GrassInteractor {
             id: 0,
             from: xz(from).to_array(),
             to: xz(to).to_array(),
-            foot: self.next_step.map(|p| p.position.to_array()),
+            foot: self.next_step.map(|(p, _)| p.position.to_array()),
             radius: 0.25,
             height: 1.65,
             speed: (xz(to) - xz(from)).length() * 60.,
@@ -267,6 +268,7 @@ impl Storm {
                     let floor = ground.impact(a, b, levels);
                     let rock = ground
                         .rock_hit(a, b - a)
+                        .or_else(|| ground.structure_hit(a, b - a))
                         .filter(|h| floor.is_none_or(|p| h.point.y() > p.y()));
                     let hit = rock.map(|h| h.point).or(floor);
                     if !released && canopy.active() && (b - eye).length() < 3. {
@@ -377,9 +379,15 @@ impl Storm {
                     self.release = Some(leaf.tip);
                 }
             }
-            if let Some(step) = self.next_step.take() {
+            if let Some((step, foot_y)) = self.next_step.take() {
                 let xz = step.position.to_array();
-                if let Some((y, depth)) = ground.contact(xz, levels) {
+                // Walking over the channel on a deck cannot disturb the river below.
+                if let Some((y, depth)) = ground.contact(xz, levels)
+                    && (foot_y <= y + 0.055
+                        || ground
+                            .structure_hit(Vec3::new(xz[0], foot_y + 0.10, xz[1]), -Vec3::Y * 0.30)
+                            .is_none())
+                {
                     let energy = step.energy(depth);
                     if energy > 0. {
                         let origin = Vec3::new(xz[0], y, xz[1]);
@@ -450,6 +458,10 @@ impl Storm {
         }
         self.waves.update(self.rings.waves())?;
         self.sound.rustle(gains, pan)?;
+        if let Some(reach) = ground.scene.stream {
+            let (levels, direction) = stream::levels(ground, reach, lens);
+            self.sound.stream(levels, direction)?;
+        }
         self.sound.update(sampled.ambience(1.))?;
         Ok(())
     }

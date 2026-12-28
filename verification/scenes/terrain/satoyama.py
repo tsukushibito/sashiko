@@ -1,4 +1,4 @@
-"""Rebuild the mixed meadow from published terrain inputs and Studio recipes."""
+"""Rebuild the meadow or the connected valley from terrain inputs and Studio recipes."""
 import argparse
 import filecmp
 import json
@@ -57,6 +57,7 @@ def main():
     parser.add_argument("--assets", type=Path, required=True, help="prepared Terrain Lab game folder")
     parser.add_argument("--out", type=Path, required=True, help="new directory in task-runs")
     parser.add_argument("--publish", action="store_true", help="also publish the Terrain Walk world")
+    parser.add_argument("--valley", action="store_true", help="include the river valley and hamlet")
     args = parser.parse_args()
     lab = args.bin.resolve() / "terrain-lab.exe"
     studio = args.bin.resolve() / "vegetation.exe"
@@ -71,7 +72,7 @@ def main():
     doc = out / "Satoyama.json"
     assets = out / "assets"
     sectors = out / "Sectors"
-    run(lab, "satoyama-source", doc)
+    run(lab, "satoyama-source", *(["--valley"] if args.valley else []), doc)
     shutil.copytree(source, assets, ignore=shutil.ignore_patterns("plants", "shaders"))
     sys.path.insert(0, str(ROOT / "tools/sashiko-cli/python"))
     from desktop_package import shaders

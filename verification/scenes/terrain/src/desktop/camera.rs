@@ -43,11 +43,7 @@ impl GrassRoute {
             }
             Self::Diagonal => unreachable!("the diagonal follows the ground"),
         };
-        Lens {
-            eye: Vec3::new(-4.25, floor + y, 4.5 + z),
-            yaw,
-            pitch,
-        }
+        Lens::new(Vec3::new(-4.25, floor + y, 4.5 + z), yaw, pitch)
     }
 }
 

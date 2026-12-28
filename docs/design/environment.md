@@ -114,7 +114,7 @@ R が 0 のときは新たな雨を発生させない。局地的な対流性の
 ## 描画への受け渡し
 
 ゲームが描画準備時のスナップショットを選び、可視判定から送信の再試行まで同じ値を使う。
-[残響の谷の再生例](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)では太陽と光源の向き、
+[残響の谷の再生例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#valley-weather)では太陽と光源の向き、
 視点の霧、雲の底・厚さ・被覆率、上空の変位、根元の風、微粒子の発生位置の風をここから求める。
 空間の各点で使う値と、視点を代表点にする霧を区別する。
 

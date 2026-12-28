@@ -1,6 +1,46 @@
 # 現行実装の検証状況
 
+## 雨を曳く鹿の通しプレイ
+
+渓流と橋の更新後（`a8145c2cc527`）の[通し検査](world.md#同じ地形でのゲーム進行)でも、結末と集落への帰還までの更新回数は変わらなかった。
+以下は橋を更新する前の `sashiko-ietd`（基準 `fdfa3390`）の記録。
+Windows x64 で[ゲームの手順](../../examples/rainbound-hart/README.md#ソースから起動する)に従い、
+[里山の谷](world.md#satoyama-valley)を生成した。地形の版は `14b59c3b7c9e5437883f269e9f45ababb152b7f9e27fe09d34c03ef5a21a63a1`。
+同じ取得済み素材からオフラインで再生成した場合も一致した。
+
+- **進行**　`--check` は固定 60 Hz で、通常の移動・注目・攻撃・回避を入力する。弓の練習、山犬二頭、泥人形、木橋、落武者、
+  神鹿の追跡、角の三本を順に通過。矢 11 本、太刀 1 回、回避 5 回で 7,799 回目に浄化し、8,159 回目で自動デモの結末、
+  11,240 回目に出発地点から 1.5 m 以内へ帰還した。初見での所要時間は未測定。
+- **操作**　`cargo test --locked --release -p rainbound-hart --features native,development-validation` の 21 件が成功。
+  平面の試験場ではキーの押下・解放から結末まで進めた。別のテストでは各区間で一度ずつやり直し、神鹿の角を一本祓った後も
+  直前の戦闘に戻されずに浄化をやり直せた。音声はオフラインで効果音の合成と再生枠の回収を確認。実際の聞こえ方は未評価。
+- **固定更新**　`cargo run --release --locked -p rainbound-hart --features memory-profiling -- --assets $assets --check`
+  で入力の選択から各更新が戻るまでを合算した。11,240 回の Rust ヒープ確保、ゼロ初期化確保、再確保、解放はいずれも 0 回。
+  起動と素材の読み込み、結果出力、描画、音声はこの集計に含めない。プロセス全体の計数器を使うため、単独で実行した。
+  素材を指定しない平面の試験でも 11,138 回すべてで 4 項目が 0 回。固定更新の計測に描画用シェーダーは不要で、
+  生成済みシェーダーを外した状態で `python -B ci/feature_checks.py clippy vulkan,d3d12,presentation,memory-profiling` を確認した。
+- **実機**　RTX 3060、1,280 × 720、D3D12 と Vulkan で、配布版の `--mute --shots <新規出力先>` を実行した。
+  各 1,565 画面の描画で 8,159 回更新し、20 場面を保存。太刀、木橋、神鹿を追う雨、角に重なる照準、
+  浄化後の空と草原を確認した。両方とも雨量は 36 mm/h に達し、結末での雨粒の接触は 3,375 回だった。
+- **画像差**　ウィンドウのイベント処理を変更した前後で、各 API 内の同じ更新番号を照合した。
+  `cargo sashiko qa diff <前> <後> <新規出力先> --channel-tolerance 2 --changed-fraction 0.001`
+  の探索的な比較で 40 組中 29 組が許容差を超えた。同じバイナリを再実行しても 32 組で超過。
+  どちらも各場面の画素ごとの最大チャンネル差の p99.9 は最大 6 階調。前後で最大だった差は木橋を渡る場面の
+  右手の草（Vulkan、3,975 回目、座標 1020, 414）で 102 階調。同じ入力でも画素単位の一致は保証しない。
+  この比較は家紋の台詞を調整する前に行った。調整後は 3,975 回目に橋で父を思い出し、5,208 回目に正面の落武者の
+  家紋に気づく場面を両 API で確認。台詞と撮影時刻を変更した 2 場面を除く各 18 場面でも p99.9 は最大 6 階調だった。
+- **通し描画のメモリ**　D3D12 の `cargo run --release --locked -p rainbound-hart --features native,memory-profiling -- --assets $assets --demo --mute` で、最初の 32 画面の回収後から
+  8,159 画面目の回収までを集計。イベント処理を含む Rust ヒープの 4 項目と描画オブジェクト、資源、メモリ、記述子の
+  作成・確保と破棄・解放はすべて 0 回、再利用のリセットは 39,310 回。起動・終了、撮影、音声、ドライバー内部は対象外。
+- **配布**　`cargo sashiko --project examples/rainbound-hart package --assets $assets --output "$taskRun/hart-windows"`
+  の一覧にある 1,075 ファイル（約 1.17 GB）の SHA-256 を照合した。`rainbound-hart.exe --check` は素材のパスを指定せず、
+  同梱した地形だけで帰還まで再現できた。
+
+旧作「残響の谷」の記録と再現手順は[削除前の版](https://github.com/tsukushibito/sashiko/tree/28a04fb332e61629d6064ec216fc5344fd957517)を参照。
+
 ## 確認済みの範囲と制限
+
+- **[初夏の里山の谷](world.md#satoyama-valley)**　1,024 m 四方の谷でアカマツの岸から木橋までに浅瀬、淵、岩を回り込む瀬を作りました。F3 と F4 で[目標図](../design/satoyama.md#stream-reach)の構図を見比べ、[P で約 59 m 下れます](../../verification/scenes/terrain/README.md#satoyama-valley)。RTX 3060・1080p での[統合後の再計測](world.md#ゲームと合わせた後の再計測)は木橋と晴雨の水上移動の 6 条件とも平均 60.00 fps。最初の雨天は 57.88～59.80 fps で、[25 ms を超える表示間隔](world.md#水上移動の追試)がありました。木橋を歩いて往復したときの目標と足元の水平距離は 2 cm 未満です。川は固定水位、家屋は外形と衝突まで、外周の山は眺望専用です。
 
 - **[初夏の里山と四種の原木](vegetation.md#woodland)**　コナラ、アラカシ、スギ、ヤマツツジを一本ずつ生成し、原木とゲーム用 5 段を 3 方向で比較しました。投影面積の相対差は中景で最大 6.5%、最遠段で最大 3.2%。スギは手前の小枝を最大 96 本まで原木に差し替えます。コナラに近づいたときの影を 32 枚で移行し、8 枚前との平均輝度差は最大 24.62 から 8.40 階調に減りました。[Terrain Lab](../../verification/scenes/terrain/README.md#satoyama) ではアカマツを含めて計 10,763 本、二つの岩峰と踏み跡を 768 m 四方に配置しました。RTX 3060・1080p・60 Hz で詳細計測を止めた晴天・雨天の 12 条件の平均はそれぞれ約 60 fps。提示間隔が 25 ms を超えたのは計 7,200 区間中 1 回（雨天の歩行で 26.86 ms）です。[移動時の性能と制約](vegetation.md#woodland-performance)も参照してください。
 - **[草原のアカマツ](vegetation.md#akamatsu-meadow)**　近景は GPU で針葉を復元し、[中景・遠景](vegetation.md#pine-card-quality)は枝に合わせてカードを選び、UV に固定した確率判定で針葉の隙間を残します。正面の被覆率は中景 13.86%、遠景 22.18%。固定閾値と比べ、枝先が細く見える一方で動くと粒状感が増えます。29 本で 71.04 MiB を共有します。[簡易 GPU 針葉との比較](vegetation.md#pine-lod-study)も参照してください。
@@ -40,7 +80,7 @@
 
 - **[地形の不透明描画](world.md#terrain-opaque)**　[材質の比較版](../guides/profiling.md#material-diagnostics)で受光や材質の処理を切り分けました。RTX 3060、1080p、雨天 DDGI で地形のみの不透明描画は中央値 2.57〜2.72 ms。地表被覆の省略で 0.83〜0.85 ms、DDGI 受光の省略で 0.95〜0.98 ms 短縮しました。どちらも外観が変わる診断用の比較です。
 
-- **[Terrain Lab](world.md#terrain-lab)**　[制作画面](../guides/terrain-lab.md)で地上 40 cm から[川底の透過、水際、轍の貯水](../design/water.md)を確認できます。晴れた 22 時の満月は水平面で 0.065 lx。月の有無で自動露出の上限は共通です。D3D12・Vulkan の通常版と開発検証版で固定検査 4,192 枚が合格しました。[雨筋と飛沫](world.md#雨筋と着弾の比較)は 0〜90 mm/h の 6 段階で比較しました。RTX 3060、1080p、濡れ連動 DDGI で平均は全景 97.51〜103.15 fps、近接 149.90〜158.40 fps。新版の 14 回で水と雨の CPU p95 は最大 0.827 ms。地形のみの GPU p95 は 2 ms を超えました。草地のある渓谷での[編集時間](world.md#terrain-editing)は DDGI 使用時の p95 で同じ筆跡の再適用が 120〜176 ms、毎回位置を変える盛り土が 229〜261 ms です。D3D12 では[ビルドと重なったときの塗装の遅延](world.md#terrain-edit-stalls)を再現しました。「残響の谷」の移行と景観変更は別作業です。
+- **[Terrain Lab](world.md#terrain-lab)**　[制作画面](../guides/terrain-lab.md)で地上 40 cm から[川底の透過、水際、轍の貯水](../design/water.md)を確認できます。晴れた 22 時の満月は水平面で 0.065 lx。月の有無で自動露出の上限は共通です。D3D12・Vulkan の通常版と開発検証版で固定検査 4,192 枚が合格しました。[雨筋と飛沫](world.md#雨筋と着弾の比較)は 0〜90 mm/h の 6 段階で比較しました。RTX 3060、1080p、濡れ連動 DDGI で平均は全景 97.51〜103.15 fps、近接 149.90〜158.40 fps。新版の 14 回で水と雨の CPU p95 は最大 0.827 ms。地形のみの GPU p95 は 2 ms を超えました。草地のある渓谷での[編集時間](world.md#terrain-editing)は DDGI 使用時の p95 で同じ筆跡の再適用が 120〜176 ms、毎回位置を変える盛り土が 229〜261 ms です。D3D12 では[ビルドと重なったときの塗装の遅延](world.md#terrain-edit-stalls)を再現しました。
 
 - **地形の移行**　[谷の基準](world.md#terrain-baseline)で共有頂点の当たり判定を修正し、変更前後で 5 地点の標高、通しプレイの記録、固定フレームの画像が一致しました。[区画の差分生成と配布](world.md#terrain-layers)、[地質と侵食](world.md#terrain-generation)、[雨水の収支](world.md#terrain-water)を CPU で照合しました。単独 CPU 試験では水系更新の p95 が 4 回中 3 回で 1 ms を超えました。
 
@@ -56,7 +96,7 @@
 
 - **機能別の描画検査**　[物体の移動、カメラカット、LOD、影](runtime.md#frame-scene)をゲーム素材なしで D3D12・Vulkan の通常版と開発検証版で実行した。カットの準備から集計まで 7.08 秒、移動のフレーム計測は 18.15 秒（D3D12、ビルドと共通シェーダー生成済み）。[目的ごとの操作](../guides/examples.md#frame-scene)
 
-- **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](../../examples/echoes-of-the-valley/docs/play.md)
+- **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md)
 
 - **ゲーム制作ツール**　[プロジェクトの発見・素材変換・実機操作](runtime.md#project-tools)で、独立した Cargo プロジェクト、配布先からの起動、谷の前後比較、D3D12・Vulkan の QA とフレーム計測、Tracy 解析を確認した。[SDK の独立配布](../design/sdk.md)は設計段階。
 

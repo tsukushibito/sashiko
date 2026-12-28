@@ -237,9 +237,9 @@ GPU が完了したものから枠を返す。全枠が使用中なら、イベ�
 Windows では `WindowRenderer::draw` のクロージャに同じ Frame を受け取り、シーンと HUD を記録する。
 表示待ちの再試行では、すでに受理した画像を提示する。UI だけを描くフレームでは `draw_overlay` から開始できる。
 
-`WindowRenderer::new_configured` の第 6 引数には `WindowRendererConfig::new(frames_in_flight)` を渡す。`frames_in_flight` は描画と転送で共有する Graph 枠数。`presentation.max_frames` は同時に保持できる提示要求の数で、希望するスワップチェーン画像数 `presentation.desired_images` とも独立している。[残響の谷の比較手順](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)
+`WindowRenderer::new_configured` の第 6 引数には `WindowRendererConfig::new(frames_in_flight)` を渡す。`frames_in_flight` は描画と転送で共有する Graph 枠数。`presentation.max_frames` は同時に保持できる提示要求の数で、希望するスワップチェーン画像数 `presentation.desired_images` とも独立している。[残響の谷の比較手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#world-drawing)
 
-[内部解像度の自動切替](../../examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)のように描画区間だけを使う場合は `WindowRenderer::set_graph_profiling(true)` を指定し、完了した `take_graph_profile` の結果を回収する。提示用のクエリ枠を使わず、フレームごとの完了待ちも加えない。描画区間の GPU 時間には提示と CPU 処理を含まない。
+[内部解像度の自動切替](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)のように描画区間だけを使う場合は `WindowRenderer::set_graph_profiling(true)` を指定し、完了した `take_graph_profile` の結果を回収する。提示用のクエリ枠を使わず、フレームごとの完了待ちも加えない。描画区間の GPU 時間には提示と CPU 処理を含まない。
 
 ウィンドウの GPU 時間を調べるには準備後に `set_profiling(true)` を呼び、各 `draw` の試行と最後の `wait_idle` の後で `take_graph_profile` と `take_presentation_profile` を回収する。Graph と提示用コマンドの GPU 区間を分けて扱い、通常版の提示間隔は計測を無効にした別走で採る。
 
@@ -492,7 +492,7 @@ frame.draw_scene(scene, exposure)?;
 `with_history(false)` は再投影を切って格子内の標本位置を固定する。TAA の設定は独立。
 [実行できるフレーム API の例](../../crates/sashiko-renderer-pbr/tests/froxel.rs)、
 [散乱・合成の範囲と制限](../design/open-world-action.md#froxel)、
-[谷の起動設定と品質](../../examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)を参照。
+[谷の起動設定と品質](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)を参照。
 
 #### 標準 Bloom を追加する
 

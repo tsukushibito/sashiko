@@ -5,6 +5,11 @@
 制作時に必要な原本と素材はプロジェクトに残し、ゲームには選択した版と描画プログラムだけを渡します。
 [初夏の里山の配布例](../../verification/scenes/terrain/README.md#satoyama)では、
 アカマツと四種の樹木、立体草、岩峰を含む地形を読み、幹の周りや踏み跡を歩けます。
+[谷の原本](../../verification/scenes/terrain/README.md#satoyama-valley)を使うと、同じ地点から木橋を渡り、
+対岸の林道や下流の集落まで歩けます。遠くの山並みは歩ける範囲の外側にあります。
+谷の配布版で渓流から歩くには `--start-camera 3`、木橋を望む岸からは `--start-camera 4`、
+橋の上からは `--start-camera 12` を付けます。番号は配布した `scene.cameras` の 0 始まりの添字です。
+視点の水平位置と向きを使い、足元を地面や橋に合わせます。省略すると従来どおり開始点から歩けます。
 
 ## 最初の起動
 
@@ -22,6 +27,20 @@ cargo sashiko --project $p run --assets "$taskRun/walk/game" -- --ddgi --rain
 WASD で移動、ドラッグまたは矢印で視線を変更します。R が雨、N が昼夜、Esc が終了です。
 起動引数は `--vulkan`、`--night`、`--mute`、`--ddgi`、`--rain`。DDGI は Ray Query 対応 GPU で使えます。
 `--check` では画面を作らず、地形の読み込み、足元の高さ、画像参照と降雨後の貯水を検査します。
+
+## 地形にキャラクターを加える
+
+[雨を曳く鹿](../../examples/rainbound-hart/src/play.rs) では、公開済みの谷を読み込むときに
+`TerrainRenderer::open_with_content` にゲーム用のメッシュ数と画面表示用の `FrameCanvas` を渡します。
+初期化時のコールバックでメッシュと材質を登録し、同時に描く最大数の物体を用意します。
+返された `world.objects` の長さを控えておき、各フレームではその後ろにその時点の姿勢の物体を追加します。
+手前の地形と植生は残してください。[モデルの登録と更新例](../../examples/rainbound-hart/src/play/models.rs)
+
+地形の編集用オーバーレイとゲーム用の表示は別々に使います。追加の描画がなければ `TerrainRenderer::open` で起動できます。
+
+[効果音の実装例](../../examples/rainbound-hart/src/play/foley.rs)では、`world.weather.sound.live_controller()` で
+環境音と同じ出力を使い、再生が終わった音の枠を `poll` で戻します。機器が切断されて `None` が返ったら、
+それまでの音源と再生ハンドルの使用を終えます。
 
 ## プロジェクトの素材
 

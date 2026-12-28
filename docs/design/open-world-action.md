@@ -1,5 +1,7 @@
 # オープンワールド3Dアクションの開発計画
 
+この章のゲーム固有の記述は旧作「残響の谷」の設計と検証条件を示す。現在のサンプルは[雨を曳く鹿](rainbound-hart.md)を参照。
+
 Sashiko の共通機能を、屋外を三人称で探索するシングルプレイ作品で育てる。最初のプレイ目標は、拠点から見える遺跡へ向かい、敵の予備動作を見て回避し、近距離の共鳴で道を開き、遺物を持ち帰ること。往路と違う道を選べるようにし、帰路で一度解放した区画に戻る。遠景から足元までの整合と、プレイヤーが世界に残した変化を一回の往復で確かめる。
 
 ## エンジンの開発順と受け入れ条件
@@ -36,7 +38,7 @@ Beads の親課題は `sashiko-h0nu`。**Phase 1〜4 を P1、Phase 5〜7 を P2
 
 ### ゲームとエンジンの接続
 
-[Sashiko の描画 API](vulkan.md#world-drawing)は `sashiko::world` から参照できる。起動時に `SceneAssets::with_world_programs` へ渡し、アプリケーションが `WorldPage::set` で登録・変更・削除したページを、メインシーンの前に `Frame::set_world` で指定する。「残響の谷」の比較モードは 100 m 区画の公開世代に 256 枠を割り当て、最大 9 区画分を使う。1 群につき近景 4 本と遠景 1 枚を切り替える。近景は交差する 2 枚の板、遠景はカメラを向く 1 枚の板で、風の振幅を根元から先端へ増やす。[谷の登録処理](../../examples/echoes-of-the-valley/src/desktop/scene/grove.rs)は各区画の先頭の最大 51 群の `grass` をこのページに移す。標準設定では全群を[通常の草花](#ground-cover)として描く。[比較モードと実行手順](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)
+[Sashiko の描画 API](vulkan.md#world-drawing)は `sashiko::world` から参照できる。起動時に `SceneAssets::with_world_programs` へ渡し、アプリケーションが `WorldPage::set` で登録・変更・削除したページを、メインシーンの前に `Frame::set_world` で指定する。「残響の谷」の比較モードは 100 m 区画の公開世代に 256 枠を割り当て、最大 9 区画分を使う。1 群につき近景 4 本と遠景 1 枚を切り替える。近景は交差する 2 枚の板、遠景はカメラを向く 1 枚の板で、風の振幅を根元から先端へ増やす。[谷の登録処理](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/grove.rs)は各区画の先頭の最大 51 群の `grass` をこのページに移す。標準設定では全群を[通常の草花](#ground-cover)として描く。[比較モードと実行手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#world-drawing)
 
 岩は近景と遠景を一つの配置にまとめ、カメラと同じ縦画角から計算した焦点距離で 1 回だけ LOD を選択する。大きさの 2.5 % を形状差の見積もりとし、画面上の許容値を標準 2 px、高品質 1.4 px とする。`ScreenLod` は許容値の 88〜112 % で影の選択を保持し、遷移帯では二つのメッシュの表示を相補的に変える。地形は 4 m 格子の親三角形に相当する高さから 2 m 格子へ 15 回の描画更新で補間する。区画間の共有辺は詳細側に固定し、未公開時は裾付きの粗い代替地形を残す。衝突形状は補間しない。未編集と編集済みの地形が大きく異なる場合は、粗い代替地形からの切り替えが分かることがある。
 
@@ -120,7 +122,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
   レビューの候補と比較元を分離する。任意メッシュやライトマップでは
   [UV からの要求と汎用の配信](asset-pipeline.md#virtual-textures) を使える。
 
-[谷のカタログ](../../examples/echoes-of-the-valley/world/biomes/catalog.json) は
+[谷のカタログ](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/world/biomes/catalog.json) は
 砂、岩、林床、草、雪を指定する。地形の傾斜と湿度・気温の連続場から混合し、近景と遠景で
 [同じ地表材質](vulkan.md) を使う。100 m 四方ごとに 128 四方の 2 面、各辺の余白は 2 texel。
 制作時に作品のパレットとページ形式に一致することを確認する。素材アトラスは各タイルを独立に
@@ -141,11 +143,11 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 同一配置から描画と衝突形状を作り、草と花は群単位で描画する。目印の花は独立した演出である。
 区画別 `scatter` バイナリには ID、規則スロット、固定フラグ、XZ、回転、尺度を格納する。
 カタログの規則情報はスロットから原本 ID と資産を引くために使う。取込時に所属区画、
-規則、件数、有限性、重複と並び順を照合する。谷では制作時と読込時に[区画別の集計](../../examples/echoes-of-the-valley/src/valley/world/population.rs)を行う。木・岩・低木の合計に件数の上限は設けない。各区画の散布上限はイネ科・シダ・ササの合計 4,800 群と野花 400 株。
+規則、件数、有限性、重複と並び順を照合する。谷では制作時と読込時に[区画別の集計](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/world/population.rs)を行う。木・岩・低木の合計に件数の上限は設けない。各区画の散布上限はイネ科・シダ・ササの合計 4,800 群と野花 400 株。
 
 - 区画の表面に保持する配置と物理ハンドルには、衝突用 1.25 MiB のうち 256 KiB を割り当てる。描画用の個体ごとの変換と LOD 履歴には、区画のホスト側追加枠 2 MiB のうち 1 MiB を充てる。前者は制作・読込時、後者は描画の準備時に件数と実際の型のサイズから必要バイト数を確認する。枠を超えると必要量を示して拒否し、超過分を間引かない。
 - 同時に常駐する区画は最大 9 個。コライダー数と、草花を除いた LOD 遷移中を含む描画数のそれぞれについて、負荷の大きい順に 9 区画分を足す。区画の到着順に依存せず、孤立した密林の最大値を 9 倍する過剰な予約を避けられる。レビューで比較する 2 版の描画には大きい方の枠を使う。
-- [ステージの切り替え](../../examples/echoes-of-the-valley/src/valley.rs)では、入れ替える全区画の予約を取得し、必要なら物理の格納領域を広げる。地形、固定建造物、手置き最大 32 件と生成した当たり判定は新旧両方を収め、昇降床と門を別に確保する。予約に失敗した場合は旧版を維持する。
+- [ステージの切り替え](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley.rs)では、入れ替える全区画の予約を取得し、必要なら物理の格納領域を広げる。地形、固定建造物、手置き最大 32 件と生成した当たり判定は新旧両方を収め、昇降床と門を別に確保する。予約に失敗した場合は旧版を維持する。
 
 録画は起動時のワールド版を保持し、再生時の不一致はゲームを開始する前に報告する。
 プレイヤーの進行データに生成物の一時ハンドルは保存しない。
@@ -173,8 +175,8 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 - [群落](../../tools/crates/sashiko-vegetation-cook/src/herb/patch.rs)の中で回転、大きさと位置をずらす。イネ科は 7 株ずつ 6 群を作り、中景は 1 株、遠景は 7 株を交差する 2 枚で表す。シダとササは中景で曲線の分割を減らし、野花は上から見た花冠を 1 枚に残す。遠景の画像は代表の近景形状から遮蔽を考慮して焼き、種内の 4 原型で共用する。遠くの株の細部や向きの違いは失われる。
 - [谷への出力](../../tools/sashiko-vegetation-studio/src/herbs.rs)では、編集用の設計から種類ごとにシード 42～45 の 4 原型を生成する。[`HerbAsset`](../../tools/crates/sashiko-vegetation-cook/src/herb/mesh.rs) は生成時の種類とシードを保持し、単株と群落を区別する。[原型の登録](../../crates/sashiko-vegetation/src/cooked/herb.rs)では実際のシードと番号の対応、種類ごとの単株・群落の指定、風揺れを含む半径 0.01～5 m、各メッシュの大きさを確認する。半径は全 LOD と影の頂点から生成時に求める。上限を超える設計も編集できるが、谷用の草花全 20 原型が揃うまでファイルは書き換えない。保存時は種類と番号順に登録した結果をそのまま使い、同じカタログの再検査を省く。
 - 草・シダ・ササと野花にそれぞれ色と被覆率の 1,024²、法線 XY・遮蔽・透過の 512² を 1 組使う。両面のマスク材質、深度プリパスと PBR を樹木と共有する。最後の 14% の距離で被覆率を下げる。背の高いシダとササだけ、24 m 以内で光源からの可視性を判定し、静止した不透明な簡略形状を影に使う。
-- [林床と草地](../../examples/echoes-of-the-valley/src/valley/trees/ground.rs)は区画をまたぐ周囲の木から日照を近似し、樹幹内の未固定候補を除く。林内ではシダが大きくなり、明るい場所ではイネ科と花が増える。水分はササの採用率や寸法と花色の分布に作用する。色のまとまりにはワールド座標、間引きと原型選択には同じ安定 ID の別のビットを使う。道や目的地の保護と演出用の花は残す。
-- [資産の取り込み](../../examples/echoes-of-the-valley/src/desktop/scene/herbs.rs)では[共通のカタログ仕様](../../crates/sashiko-vegetation/herbs.json)に従い、原型数、キーとシード、三角形上限、半径、頂点・索引、画像の寸法と mip 長を確認する。変更した原型は一式を再生成して再起動する。読み込み後は不変の形状を参照し、配置の世代が替わると根元の変換と 10 m の空間区分を作り直す。描画時は区分、次いで株を判定する。風は時刻と根元の座標から求め、群落の高さに比例して横にずらす。根は動かず、群落内で個別の葉先の位相差は出ない。
+- [林床と草地](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/trees/ground.rs)は区画をまたぐ周囲の木から日照を近似し、樹幹内の未固定候補を除く。林内ではシダが大きくなり、明るい場所ではイネ科と花が増える。水分はササの採用率や寸法と花色の分布に作用する。色のまとまりにはワールド座標、間引きと原型選択には同じ安定 ID の別のビットを使う。道や目的地の保護と演出用の花は残す。
+- [資産の取り込み](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/herbs.rs)では[共通のカタログ仕様](../../crates/sashiko-vegetation/herbs.json)に従い、原型数、キーとシード、三角形上限、半径、頂点・索引、画像の寸法と mip 長を確認する。変更した原型は一式を再生成して再起動する。読み込み後は不変の形状を参照し、配置の世代が替わると根元の変換と 10 m の空間区分を作り直す。描画時は区分、次いで株を判定する。風は時刻と根元の座標から求め、群落の高さに比例して横にずらす。根は動かず、群落内で個別の葉先の位相差は出ない。
 - 配置数の見積もりには 5 m 格子の累積和を用い、全域で 55 m 圏と 24 m 圏をそれぞれ囲む矩形を走査する。表示は遷移用に 2 枠、影は対象ごとに 1 枠を見込む。これに演出の花と固定物の枠を加え、読み込み順や視野による追加確保を避ける。標準の描画経路で既存の LOD 履歴、変換と動きベクトル、資源の転送・退役を再利用し、Vulkan 固有の描画経路や同期の変更はない。
 
 <a id="vegetation"></a>
@@ -229,7 +231,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 生成器第 7 版でも[共通の縮小処理](../../tools/crates/sashiko-material-cook/src/mip.rs)で樹皮色と枝葉色を線形光に戻して平均し、sRGB に戻す。枝葉の色はアルファで重み付けする。区画ごとの被覆補正、葉柄の保持、葉の詳細マップと樹皮の高さからの法線生成は樹木側に残す。`renderer` 機能を有効にした Studio と谷は[画像形式と材質の定義](../../crates/sashiko-vegetation/src/cooked/renderer.rs)を共有する。樹皮色と枝葉色を sRGB、法線や遮蔽値を線形のデータとして読み込み、幹は片面で法線強度 0.65、葉は両面でマスクと透過光を使う。Studio は環境光を補う係数だけを加える。
 
-[配信用頂点](../../crates/sashiko-vegetation/src/cooked.rs)はリトルエンディアンで 28 B。位置と UV は float32、法線・接線は成分ごとに符号付き 10 ビット、接線の最上位ビットは従法線の符号。座標の有限性、方向の長さ、直交性と予約ビットを[モデル読込](../../examples/echoes-of-the-valley/src/desktop/geometry.rs)で検査し、描画用の形式に一度だけ展開する。GPU の頂点は従来の PBR 形式を使う。カタログとメッシュ、材質は同時に再生成する。設計 JSON とワールドの版は独立している。glTF には float32 の接線・法線、標準の法線・遮蔽マップを書き出す。[標準の両面材質](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#double-sided)では裏面で法線が反転する。専用の透過光は出力に含まない。
+[配信用頂点](../../crates/sashiko-vegetation/src/cooked.rs)はリトルエンディアンで 28 B。位置と UV は float32、法線・接線は成分ごとに符号付き 10 ビット、接線の最上位ビットは従法線の符号。座標の有限性、方向の長さ、直交性と予約ビットを[モデル読込](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/geometry.rs)で検査し、描画用の形式に一度だけ展開する。GPU の頂点は従来の PBR 形式を使う。カタログとメッシュ、材質は同時に再生成する。設計 JSON とワールドの版は独立している。glTF には float32 の接線・法線、標準の法線・遮蔽マップを書き出す。[標準の両面材質](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#double-sided)では裏面で法線が反転する。専用の透過光は出力に含まない。
 
 <a id="tree-shadows"></a>
 
@@ -237,13 +239,13 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 [影用メッシュ](../../tools/crates/sashiko-vegetation-cook/src/tree/mesh/shadow.rs)は、表示用の木と同じ骨格と遠景の葉群から作る。幹は根張りから先端まで最大 9 節を残し、主枝は太さと長さの積が大きい順に付け根と先端を残す。葉群ごとに枝の向きに沿う三角形を置く。葉のアトラスを 4 区画に分け、各区画でマスクを通過した画素の比率に応じて三角形の幅を決める。幹・枝込みで 512 三角形を超える場合は葉群を空間順に間引き、残した葉群の幅を上限付きで補う。投影面積の近似なので、葉の隙間や個々の葉の影は粗くなる。
 
-谷の生成木ではこのメッシュを `{key}-shadow.mesh` として原型ごとに共有し、両面の不透明材質で描く。影の深度を描くときに葉のテクスチャを参照せず、α テストも行わない。[LOD の重なり](../../examples/echoes-of-the-valley/src/desktop/scene/lod.rs)では影を担当する層が一つ決まる。その層で影用メッシュを選ぶと、表示側の影を止め、元の配置変換で一度だけ投影する。画面への描画、ピッキング、間接光用の遮蔽、幹の衝突判定は従来の形状を保つ。LOD のディザ量は影用メッシュの履歴に入らない。手置きの生成木も同じ規則で、スキャン木は元の材質と形状のまま。標準は全距離で簡易モデルを使う 4 段 CSM とした。[比較方法](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)・[速度と画質](../verification/vegetation.md#tree-shadow-cost)
+谷の生成木ではこのメッシュを `{key}-shadow.mesh` として原型ごとに共有し、両面の不透明材質で描く。影の深度を描くときに葉のテクスチャを参照せず、α テストも行わない。[LOD の重なり](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/lod.rs)では影を担当する層が一つ決まる。その層で影用メッシュを選ぶと、表示側の影を止め、元の配置変換で一度だけ投影する。画面への描画、ピッキング、間接光用の遮蔽、幹の衝突判定は従来の形状を保つ。LOD のディザ量は影用メッシュの履歴に入らない。手置きの生成木も同じ規則で、スキャン木は元の材質と形状のまま。標準は全距離で簡易モデルを使う 4 段 CSM とした。[比較方法](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)・[速度と画質](../verification/vegetation.md#tree-shadow-cost)
 
 <a id="sugi-stand"></a>
 
 #### 温帯針葉樹林のスギ
 
-[谷の森](../../examples/echoes-of-the-valley/world/biomes/forest.json)は日本のスギ人工林をモデルにした。針葉樹全般に共通する寸法は置かない。[山形県のスギ育林技術体系図（少雪地位 3）](https://www.pref.yamagata.jp/documents/3838/r03okitamachiiki_3.pdf#page=23)では 40、50、60 年生の樹高が 18.0、21.0、23.3 m、胸高直径が 22.7、26.5、29.8 cm。幹の太さは地上 1.2 m の直径、生枝下高は地面から生きた最下主枝の付け根までを測る。垂れた枝葉の下端はさらに低い。
+[谷の森](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/world/biomes/forest.json)は日本のスギ人工林をモデルにした。針葉樹全般に共通する寸法は置かない。[山形県のスギ育林技術体系図（少雪地位 3）](https://www.pref.yamagata.jp/documents/3838/r03okitamachiiki_3.pdf#page=23)では 40、50、60 年生の樹高が 18.0、21.0、23.3 m、胸高直径が 22.7、26.5、29.8 cm。幹の太さは地上 1.2 m の直径、生枝下高は地面から生きた最下主枝の付け根までを測る。垂れた枝葉の下端はさらに低い。
 
 [群馬県の調査表 3](https://www.pref.gunma.jp/uploaded/attachment/45838.pdf#page=4)と[過密人工林の調査表 2](https://www.pref.gunma.jp/uploaded/attachment/646953.pdf#page=3)を目安に、[4 種類の成長条件](../../tools/crates/sashiko-vegetation-cook/src/tree/stand.rs)で枝を残す最初の年、隣木間隔、枝の伸び、末端の太さを変える。樹冠長率は樹高に占める生きた樹冠の長さの割合。林齢や施業歴も異なるため、本数だけで成長を予測する用途には使えない。
 
@@ -254,31 +256,31 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 | 林内 | 1,065 本/ha、樹高 22.5 m、胸高直径 28.3 cm、生枝下高 12.7 m | 樹冠長率約 43% |
 | 過密林 | 1,550～1,950 本/ha、上層木の樹高 22～23 m、直径 24～26 cm | 樹冠長率 28～31% から、生枝下高を約 15～17 m と推定 |
 
-- [散布設定](../../examples/echoes-of-the-valley/world/biomes/catalog.json)の `sugi` は成木。半径 10 m 未満の円内で自分を含む上層木を区画境界越しに数える。[相対幹距と生枝下高の関係](https://www.jstage.jst.go.jp/article/jjfs1953/67/10/67_10_391/_article/-char/ja)を参考に、1 ha 換算本数に `(円内の平均尺度 / 3)²` を掛ける。尺度を相対樹高と見なすゲーム用の近似で、220、740、1,350 本/ha を境に上表の順で選ぶ。配置前の頂点と衝突半径を実寸の 1/3 にし、配置尺度 2.55～3.45 で元の寸法の 85～115% にする。
+- [散布設定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/world/biomes/catalog.json)の `sugi` は成木。半径 10 m 未満の円内で自分を含む上層木を区画境界越しに数える。[相対幹距と生枝下高の関係](https://www.jstage.jst.go.jp/article/jjfs1953/67/10/67_10_391/_article/-char/ja)を参考に、1 ha 換算本数に `(円内の平均尺度 / 3)²` を掛ける。尺度を相対樹高と見なすゲーム用の近似で、220、740、1,350 本/ha を境に上表の順で選ぶ。配置前の頂点と衝突半径を実寸の 1/3 にし、配置尺度 2.55～3.45 で元の寸法の 85～115% にする。
 - `species.stem_form = "sugi"` では [Nagahama・Kondoh の表 2](https://www.forestplanning.jp/jfp/files/JFP19-2.pdf#page=10)の全スギの係数を使う。樹高 H、地上高 h、`x = (H − h) / (H − 1.2)` とし、`f(x) = 1.0168x − 0.9764x² + 0.4585x³` を胸高の値で正規化する。胸高より上では荷重から求めた半径を上限にする。[根張りと枝の折れ跡](../../tools/crates/sashiko-vegetation-cook/src/tree/mesh/bole.rs)は形状の補足で、折れ跡は近・中景の枝の三角形予算に含む。生枝には数えない。
 - [スギの樹皮](https://www.pref.yamagata.jp/documents/36116/060304mori.pdf#page=18)には灰褐色から赤褐色まで幅がある。樹皮の凹凸を抽出した後、明るい繊維ほど彩度を落とす。谷ではシードに応じて灰褐色、基本色、赤褐色を使い分ける。同一原型は全 LOD で同じ色を使う。
-- `sapling` は小さく配置した通常のスギで、上層の本数から除く。`fern` と `sasa` は[林床の草花](#ground-cover)として配置し、当たり判定は持たない。[地表のページ合成](../../examples/echoes-of-the-valley/src/valley/world.rs)で林床の重みの一部を草地に移し、道の処理を最後に適用する。
+- `sapling` は小さく配置した通常のスギで、上層の本数から除く。`fern` と `sasa` は[林床の草花](#ground-cover)として配置し、当たり判定は持たない。[地表のページ合成](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/world.rs)で林床の重みの一部を草地に移し、道の処理を最後に適用する。
 
 [谷での配置結果と再現条件](../verification/vegetation.md#sugi-stand)
 
 #### ワールドでの選択と描画
 
-[原型の選択](../../examples/echoes-of-the-valley/src/valley/trees.rs)は 25 区画の散布結果を読み込んだ時点で完了する。草地と岩場の `fir` はアカマツ、他の `fir` はスギ、砂漠以外の `tree` はケヤキに対応する。砂漠と手置きの `tree` はクイバーツリー、手置きの `fir` は開放地のスギを使う。
+[原型の選択](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/trees.rs)は 25 区画の散布結果を読み込んだ時点で完了する。草地と岩場の `fir` はアカマツ、他の `fir` はスギ、砂漠以外の `tree` はケヤキに対応する。砂漠と手置きの `tree` はクイバーツリー、手置きの `fir` は開放地のスギを使う。
 
-クイバーツリーはスキャン素材 `quiver_tree_01` から[配信前に 3 段階を作る](../../examples/echoes-of-the-valley/pipeline/quiver.py)。元の各面からの距離の二乗に面積の平方根を掛けて累積し、誤差が小さい辺を既存の端点にまとめる。反転する面を生む移動は除く。法線と UV は元の端点の値を使う。テクスチャの継ぎ目では対応する頂点の組を維持し、対応がない場合に移動先の別の UV を使うのは遠景に限る。幹と葉はどちらも元の不透明材質で、頂点は他のスキャン素材と同じ 32 B。散布分と手置き分の両方に、生成木と共通の遠景生成、LOD 選択と表示判定を使う。[配布時の検査](../../examples/echoes-of-the-valley/pipeline/package.py)は全原型の 3 段階で幹と葉を合わせた三角形数とファイル長を確認し、生成木はカタログの三角形数とも照合する。
+クイバーツリーはスキャン素材 `quiver_tree_01` から[配信前に 3 段階を作る](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/pipeline/quiver.py)。元の各面からの距離の二乗に面積の平方根を掛けて累積し、誤差が小さい辺を既存の端点にまとめる。反転する面を生む移動は除く。法線と UV は元の端点の値を使う。テクスチャの継ぎ目では対応する頂点の組を維持し、対応がない場合に移動先の別の UV を使うのは遠景に限る。幹と葉はどちらも元の不透明材質で、頂点は他のスキャン素材と同じ 32 B。散布分と手置き分の両方に、生成木と共通の遠景生成、LOD 選択と表示判定を使う。[配布時の検査](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/pipeline/package.py)は全原型の 3 段階で幹と葉を合わせた三角形数とファイル長を確認し、生成木はカタログの三角形数とも照合する。
 
 - 通常木は、対象と他の木の尺度の和の 2 倍より近い成木が 0 本なら開放地、1～2 本なら林縁、3 本以上なら林内。尺度の上限 4 から探索半径は最大 16 m。全区画を共通の 16 m 格子に登録し、隣接する格子を含む 3 × 3 の範囲を探す。3 本目で林内と確定して探索を打ち切る。林縁の固定されていない個体は +X 側を開けた方角へ向ける。個体差は配置 ID から選ぶ。レビューで記録する散布の ID、座標、回転、尺度、固定フラグは変えない。
-- [描画資源の準備](../../examples/echoes-of-the-valley/src/desktop/scene/landscape.rs)では、変更前後の 2 つの世界と手置き用に必要な原型の和集合を常駐させる。テクスチャは使う樹種ごとに 1 組だけ準備する。スギ林では必要な樹皮色ごとに材質定数を変えたハンドルを共有する。[森林ページ](forest.md)では配置列と同じ順に、個体ごとの変換と LOD 履歴を 1 組ずつ持つ。遠景画像は縮小段階ごとに 1 組のアトラスへまとめる。原型のハンドルを区画に複製せず、表示対象だけを原型表から幹・葉・影用メッシュに展開する。描画枠は遷移中を含めて樹木 5（表示 4、影専用 1）、岩 2、低木 3、シダ 1 で計上する。配信中の一時資源と常駐原型の費用は別に計測する。
+- [描画資源の準備](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/landscape.rs)では、変更前後の 2 つの世界と手置き用に必要な原型の和集合を常駐させる。テクスチャは使う樹種ごとに 1 組だけ準備する。スギ林では必要な樹皮色ごとに材質定数を変えたハンドルを共有する。[森林ページ](forest.md)では配置列と同じ順に、個体ごとの変換と LOD 履歴を 1 組ずつ持つ。遠景画像は縮小段階ごとに 1 組のアトラスへまとめる。原型のハンドルを区画に複製せず、表示対象だけを原型表から幹・葉・影用メッシュに展開する。描画枠は遷移中を含めて樹木 5（表示 4、影専用 1）、岩 2、低木 3、シダ 1 で計上する。配信中の一時資源と常駐原型の費用は別に計測する。
 - レビューで選択する際はディザーの両側を候補にし、D32 と比較して画素を帰属させる。大きな平行移動で丸め差が出ないよう、[剛体の頂点](../../tools/crates/sashiko-world-review-core/src/view.rs)はシェーダーと同じくモデルからワールド、ワールドからクリップ空間の順に変換する。計算は撮影時だけ行う。
-- 樹木には [Sashiko の投影誤差と階層選択](forest.md) を使う。1 本の幹・枝・葉で同じ LOD を使い、切替中の影は片側の表現だけが担当する。幹の当たり判定は従来どおり原型の半径を使う箱。低木・草花と同じ[風](environment.md)を根元で求め、根元の高さを固定して木全体を水平風の方向に傾ける。近景では部品ごとにモーション ID を付ける。レビューでは視点履歴を引き継がず、常駐する木を個別に選択できる。岩の LOD と距離フェードは[区画側](../../examples/echoes-of-the-valley/src/desktop/scene/lod.rs)が担当する。
+- 樹木には [Sashiko の投影誤差と階層選択](forest.md) を使う。1 本の幹・枝・葉で同じ LOD を使い、切替中の影は片側の表現だけが担当する。幹の当たり判定は従来どおり原型の半径を使う箱。低木・草花と同じ[風](environment.md)を根元で求め、根元の高さを固定して木全体を水平風の方向に傾ける。近景では部品ごとにモーション ID を付ける。レビューでは視点履歴を引き継がず、常駐する木を個別に選択できる。岩の LOD と距離フェードは[区画側](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/lod.rs)が担当する。
 - 谷の木とほかの標準メッシュは同じ [Forward+ パイプライン](rendergraph.md#standard-depth)を使う。生成した木の幹は不透明、リーフカードは両面のアルファマスク。どちらも手前から距離帯ごとに並べ、深度プリパスで被覆を確定する。色のパスでは深度をテストし、書き込みを省く。カードの抜けと LOD のディザーは両パスで一致させる。
-- [樹木の表示判定](../../examples/echoes-of-the-valley/src/desktop/scene/forest.rs)では、原型の読込時に全 LOD の幹・葉、方向別の板、使用する影用メッシュ、風による揺れを覆う球を作る。群木には集約した幅と高さから求めた球を使う。球の中心を `P`、太陽に向かう単位ベクトルを `L` として、`P − tL`（`t ≥ 0`）がカメラの 4 側面の内側を通る区間を CPU で求める。各面は球の半径、投影のジッター、影のフィルターとバイアスを考慮して広げる。画面外の木が視野内に落とす影も残す。影が最後のカスケード（前方 92 m）までの範囲に届かない場合でも、木が見えていれば本体を残す。表示または影に寄与する木だけ LOD の履歴を進める。残った部品は Renderer がカメラと各カスケードの境界で個別に判定する。[林内の計測](../verification/vegetation.md#forest-density)
+- [樹木の表示判定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/forest.rs)では、原型の読込時に全 LOD の幹・葉、方向別の板、使用する影用メッシュ、風による揺れを覆う球を作る。群木には集約した幅と高さから求めた球を使う。球の中心を `P`、太陽に向かう単位ベクトルを `L` として、`P − tL`（`t ≥ 0`）がカメラの 4 側面の内側を通る区間を CPU で求める。各面は球の半径、投影のジッター、影のフィルターとバイアスを考慮して広げる。画面外の木が視野内に落とす影も残す。影が最後のカスケード（前方 92 m）までの範囲に届かない場合でも、木が見えていれば本体を残す。表示または影に寄与する木だけ LOD の履歴を進める。残った部品は Renderer がカメラと各カスケードの境界で個別に判定する。[林内の計測](../verification/vegetation.md#forest-density)
 
 <a id="world-review"></a>
 
 ## Phase 5 のワールドレビュー
 
-5.1〜5.4 で撮影、注釈、指示ボックス、比較と採否を扱い、5.9〜5.10 でバイオームと生成物を対象に加える。制作者はゲームのセーブを開かずに、保存した視点と対象を Codex に渡す。Codex は操作列を提案し、制作者が指示単位で採否を決める。[操作手順](../../examples/echoes-of-the-valley/docs/review.md#world-review)・[実機と復旧の検証](../verification/world.md#world-review)
+5.1〜5.4 で撮影、注釈、指示ボックス、比較と採否を扱い、5.9〜5.10 でバイオームと生成物を対象に加える。制作者はゲームのセーブを開かずに、保存した視点と対象を Codex に渡す。Codex は操作列を提案し、制作者が指示単位で採否を決める。[操作手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#world-review)・[実機と復旧の検証](../verification/world.md#world-review)
 
 ### 共通部分と作品の境界
 
@@ -292,7 +294,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 - [sashiko-asset の world](../../crates/sashiko-asset/src/world.rs) は格子、区画、レイヤー、配置 ID、索引とバイナリの読込を持つ。 `sashiko-world-cook`  が[テキストの読込とクック](../../tools/crates/sashiko-world-cook/src/cook.rs)を受け持つ。[制作操作](../../tools/crates/sashiko-world-cook/src/editing.rs)は地形ブラシ、造成、材質、経路や個体の編集を複製に適用する。ブラシを適用する規則とゲーム固有の検査は作品側から渡す。
 - [視点と選択](../../tools/crates/sashiko-world-review-core/src/view.rs)は `sashiko-world-review-core` に置く。Rust の `sashiko-world-review-core` に[指示ボックス](../../tools/crates/sashiko-world-review-core/src/inbox.rs)、[注釈](../../tools/crates/sashiko-world-review-core/src/annotation.rs)、[比較](../../tools/crates/sashiko-world-review-core/src/render.rs)、[一括確定](../../tools/crates/sashiko-world-review-core/src/publish.rs)を置く。[CLI](../../tools/sashiko-world-review/src/cli.rs) と [Sashiko UI の画面](../../tools/sashiko-world-review/src/studio.rs) が同じ操作と版管理を使う。`Project` はチェックアウト、原本、配置の種類、初期視点と作品固有の操作を指定する。案件から実行ファイルやスクリプトを指定できない。
-- [谷のアダプター](../../examples/echoes-of-the-valley/src/review.rs)は[通常版のワールド](../../examples/echoes-of-the-valley/src/valley/world.rs)と同じ `Layout`、基礎地形、保護区域、配置間隔、容量を使う。`review-cli` で画面のない制作操作、`review-studio` で UI とローカル保存、Windows の `review` で[独立した実機描画](../../examples/echoes-of-the-valley/src/desktop/review/studio.rs)を追加する。ゲームの進行やセーブは動かさない。
+- [谷のアダプター](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/review.rs)は[通常版のワールド](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/world.rs)と同じ `Layout`、基礎地形、保護区域、配置間隔、容量を使う。`review-cli` で画面のない制作操作、`review-studio` で UI とローカル保存、Windows の `review` で[独立した実機描画](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/review/studio.rs)を追加する。ゲームの進行やセーブは動かさない。
 
 ### レビュー画面と指示の共有
 
@@ -304,7 +306,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 ### 区画原本と起動版
 
-[world.json](../../examples/echoes-of-the-valley/world/world.json) はX/Z の最小座標、区画数、区画幅、地形の格子間隔、作品名と基礎地形の版を定める。谷は X/Z ともに −250 m から 100 m 四方の 5 × 5 区画。各 `<x>-<z>/terrain.json` は `[[格子X,格子Z],高さ差cm]` の配列、`placements.json` は ID、種類、整数 m の座標、倍率と向きを持つ配列。空のレイヤーは省略する。中央を格子 (0,0) とする 2 m 間隔の全域格子で隣接区画が同じ標高を参照する。内側の境界は正方向の区画が所有し、最外周の端点は最後の区画が所有する。法線の計算範囲を含めた変更判定で、関係する表示面と衝突を更新する。
+[world.json](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/world/world.json) はX/Z の最小座標、区画数、区画幅、地形の格子間隔、作品名と基礎地形の版を定める。谷は X/Z ともに −250 m から 100 m 四方の 5 × 5 区画。各 `<x>-<z>/terrain.json` は `[[格子X,格子Z],高さ差cm]` の配列、`placements.json` は ID、種類、整数 m の座標、倍率と向きを持つ配列。空のレイヤーは省略する。中央を格子 (0,0) とする 2 m 間隔の全域格子で隣接区画が同じ標高を参照する。内側の境界は正方向の区画が所有し、最外周の端点は最後の区画が所有する。法線の計算範囲を含めた変更判定で、関係する表示面と衝突を更新する。
 
 手置き ID は作品内で一意な英数字・ハイフン・下線の 1〜64 文字。移動先の区画、画面内の並びや物理ハンドルに依存しない。谷では 8,192 格子点、±12 m、手置き最大 32 件に制限し、個人用編集と同じ保護区域と配置規則を使う。自動生成物は変更後の地表から位置を求める。[道・川のスプライン](#terrain-routes)はこの格子に反映する。区画単位の差分再ベイクは未実装。
 
@@ -320,7 +322,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 ### 地形の造成と道・川
 
-[操作例](../../examples/echoes-of-the-valley/docs/review.md#terrain-routes)・[検証結果](../verification/world.md#terrain-routes)
+[操作例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#terrain-routes)・[検証結果](../verification/world.md#terrain-routes)
 
 制作者は起点、終点、通したい場所や避けたいものを絵と言葉で指定する。地形を対象に描いた経路は、元画像の画素中心を筆順に逆変換して `target.paths` に残す。消しゴム、空、対象外の画素で分割する。Codex はこの点列と地形の計測から制御点を決め、指示ごとに提案する。選択範囲の `grid_spans` は順序を持たない面として使い分ける。採用・保留・却下・再修正と最終確定は制作者の判断に従う。
 
@@ -332,7 +334,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 クック済みの `routes.json` は原本の制御点と造成記録のダイジェスト、標高・幅・接線・累積距離付きの測点列を保持する。索引にこのファイルのハッシュを含め、流速だけの変更や道の下に隠れる編集も別の版にする。経路がない場合は項目を省く。原本と生成物の各ファイルは 8 MiB まで、経路は 128 件、測点は全体で 16,384 点までとする。[読み込みとクック](../../crates/sashiko-asset/src/world/route.rs)は共通の構築処理を通し、検査したデータだけを公開する。格子 8 × 8 点を単位に候補線分を索引化し、合計 524,288 組を上限とする。索引は版ごとに構築し、ファイルには含めない。経路の移動、削除や採用の組み替えで新しい版に切り替える。現状は全体をクックする。
 
-[水面](../../examples/echoes-of-the-valley/src/desktop/geometry.rs)は一つの版の全河川をまとめた半透明のメッシュで、通常の PBR 描画を使う。比較時は基準と候補の両方を準備する。診断色または地形のみの表示では水面を外す。`Routes::water` は[同じ岸の頂点と三角形](../../crates/sashiko-asset/src/world/route/water.rs)で水位を補間し、地面より上に水がある地点で水深と線分方向の流速を返す。流体計算、波、反射・屈折の専用表現、泳ぎや浮力、合流、橋や立体交差は含まない。[Vulkan の資源と寿命の方針](vulkan.md)に従い、メッシュと材質は準備時に登録し、通常フレームで作り直さない。バックエンドや同期方針に変更はない。
+[水面](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/geometry.rs)は一つの版の全河川をまとめた半透明のメッシュで、通常の PBR 描画を使う。比較時は基準と候補の両方を準備する。診断色または地形のみの表示では水面を外す。`Routes::water` は[同じ岸の頂点と三角形](../../crates/sashiko-asset/src/world/route/water.rs)で水位を補間し、地面より上に水がある地点で水深と線分方向の流速を返す。流体計算、波、反射・屈折の専用表現、泳ぎや浮力、合流、橋や立体交差は含まない。[Vulkan の資源と寿命の方針](vulkan.md)に従い、メッシュと材質は準備時に登録し、通常フレームで作り直さない。バックエンドや同期方針に変更はない。
 
 [測量と断面](../../tools/crates/sashiko-world-review-core/src/survey.rs)はレビューの基準・候補・採用分の版を明示して照合する。縦断は経路の累積距離、横断は選んだ全幅を使い、画面では 128 等分して両端と中央を含める。CLI は指定間隔で測り、最後に端点を含める。断面を開いている間はその版の標高と経路を再利用し、案件の更新時に閉じる。[検査結果](../../tools/crates/sashiko-world-review-core/src/survey/check.rs)は最終格子の標高差に格子面積を掛けた切土・盛土の概算と、法線に関わる隣接点や移動前後の経路を含む影響区画を持つ。路面の最大勾配と隣接測点の高低差、川の水位勾配・中心水深・岸の低い箇所を測る。格子への丸めで生じる指定勾配との差、狭すぎる幅や浅い川などを警告として出し、制作者は数値と比較画像を合わせて判断する。
 
@@ -367,48 +369,48 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 ## 短編「残響の谷」
 
-[起動と操作](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)・[実機の検証結果](../verification/world.md#echoes)・[ゲーム本体](../../examples/echoes-of-the-valley/src/lib.rs)
+[起動と操作](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)・[実機の検証結果](../verification/world.md#echoes)・[ゲーム本体](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/lib.rs)
 
 約 500 m 四方の谷を 60 Hz で進む。西の花の遺跡は共鳴で現れる三つの石を調べる。東の渓谷は音と石の高さを手掛かりに五音を再現し、石の舟で渡る。どちらを先に解いても北の神殿に入れる。守護者の予備動作に合わせて回避し、隙に近くで共鳴する。三つの封印を解き、遺物を取ると帰還洞窟の門が開く。入口と出口を通過し、キャンプで記録を提出するとエンディングになる。
 
-- [入力](../../examples/echoes-of-the-valley/src/controls.rs)はマウスの移動量と押下を固定更新で一度だけ消費する。フォーカスを失うと入力を解除し休息に入る。感度、音量、描画距離は旅の進行とは別の `SaveSlot` に保存する。再開時は到達地点と紋章・封印などの達成状態を復元し、体力と未完の旋律、足場の位相は初期化する。
-- [入力 QA](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa) はウィンドウ版とヘッドレス版で割り当て、[メニュー遷移](../../examples/echoes-of-the-valley/src/menu.rs)、キャラクターの固定更新を共有する。仮想入力の時刻は休息中も進む。地形の準備待ちでは同じ入力でシミュレーションを再試行する。指定時刻の静止画には既存の読み戻しと PNG 保存を使い、ジョブが終了するまで入力の進行を止める。
-- [地形](../../examples/echoes-of-the-valley/src/valley.rs)は 100 m 四方の 25 区画。中央と隣接する最大 9 区画を 9 枠で管理し、区画をまたいだ tick に不足分を依頼する。読み込みワーカーが 1 区画の `HeightGrid` と、その境界と対角線を共有する 5,000 三角形の衝突形状を一緒に準備する。次の tick から 1 区画ずつ、返信順を固定して高さと静的配置を公開する。生成が間に合わなければ同じ tick で再試行し、入力の押下とマウス移動を保持する。初期配置は生成物を公開する前に復元する。
+- [入力](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/controls.rs)はマウスの移動量と押下を固定更新で一度だけ消費する。フォーカスを失うと入力を解除し休息に入る。感度、音量、描画距離は旅の進行とは別の `SaveSlot` に保存する。再開時は到達地点と紋章・封印などの達成状態を復元し、体力と未完の旋律、足場の位相は初期化する。
+- [入力 QA](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa) はウィンドウ版とヘッドレス版で割り当て、[メニュー遷移](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/menu.rs)、キャラクターの固定更新を共有する。仮想入力の時刻は休息中も進む。地形の準備待ちでは同じ入力でシミュレーションを再試行する。指定時刻の静止画には既存の読み戻しと PNG 保存を使い、ジョブが終了するまで入力の進行を止める。
+- [地形](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley.rs)は 100 m 四方の 25 区画。中央と隣接する最大 9 区画を 9 枠で管理し、区画をまたいだ tick に不足分を依頼する。読み込みワーカーが 1 区画の `HeightGrid` と、その境界と対角線を共有する 5,000 三角形の衝突形状を一緒に準備する。次の tick から 1 区画ずつ、返信順を固定して高さと静的配置を公開する。生成が間に合わなければ同じ tick で再試行し、入力の押下とマウス移動を保持する。初期配置は生成物を公開する前に復元する。
 - 取消済みの返信は剛体を追加せずに破棄する。読み込み中の編集で対象の高さが変わった場合は、公開前に表示用の地形と衝突形状の両方を最新の配置で作り直す。この編集時の再構築は同期処理。未公開の床への移動を止め、退役時に剛体を外す。舟は固定剛体を移動し、接地している間だけ差分を要求変位に加える。
-- [地表と植生](../../examples/echoes-of-the-valley/src/desktop/scene/landscape.rs)は衝突と同じ三角形に[バイオームの地表材質](#biome)を重ねる。草花と生成した樹石の位置は原本のクック時に確定する。幹と大岩には近似した箱を使い、低木や草花には当たり判定を付けない。
-- [区画の描画](../../examples/echoes-of-the-valley/src/desktop/scene/stream.rs)は旅人または編集カーソルが中心。木の表示範囲は森林側で決める。詳細な砂地と崖、低木・岩や草花の配置、地表の材質と画像、拡散・鏡面の環境光を区画単位で入れ替える。野花の原型は付近の需要で読み替える。地形の到着までは 4 m 格子の遠景を表示する。背景の山、目印、空、共通の地表・樹木・岩・低木・イネ科・シダ・ササの原型、人物、UI は常駐する。遠景用の格子数と生成時の配置候補の走査量は谷の広さに依存する。
-- [旅人のアニメーション](../../examples/echoes-of-the-valley/src/traveller.rs)は、通常版・配置エディター・ヘッドレスで同じ [UAL2 Standard の男性マネキンの 64 関節と 51 動作](../../examples/echoes-of-the-valley/characters/valley.json)を使う。描画と実メッシュのテストではスキンも組み込む。待機は UAL1 Standard の `Idle_Loop` を使う。60 Hz で 150 フレーム。[変換と接地](animation.md)・[待機と移動の検証](../verification/animation.md#valley-ual2)
-- [ローカル変換した Erika Archer](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley) を使うのは `--local-traveller` を指定したときだけ。起動時に骨格とスキン、脚・手・装備の接続先、動作の周期、通知、同期点、回避の各 tick の移動を照合する。標準側は `MotionManifest::timeline` で必要な情報を読み、表示する側の姿勢だけを全展開する。
+- [地表と植生](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/landscape.rs)は衝突と同じ三角形に[バイオームの地表材質](#biome)を重ねる。草花と生成した樹石の位置は原本のクック時に確定する。幹と大岩には近似した箱を使い、低木や草花には当たり判定を付けない。
+- [区画の描画](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/stream.rs)は旅人または編集カーソルが中心。木の表示範囲は森林側で決める。詳細な砂地と崖、低木・岩や草花の配置、地表の材質と画像、拡散・鏡面の環境光を区画単位で入れ替える。野花の原型は付近の需要で読み替える。地形の到着までは 4 m 格子の遠景を表示する。背景の山、目印、空、共通の地表・樹木・岩・低木・イネ科・シダ・ササの原型、人物、UI は常駐する。遠景用の格子数と生成時の配置候補の走査量は谷の広さに依存する。
+- [旅人のアニメーション](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller.rs)は、通常版・配置エディター・ヘッドレスで同じ [UAL2 Standard の男性マネキンの 64 関節と 51 動作](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/characters/valley.json)を使う。描画と実メッシュのテストではスキンも組み込む。待機は UAL1 Standard の `Idle_Loop` を使う。60 Hz で 150 フレーム。[変換と接地](animation.md)・[待機と移動の検証](../verification/animation.md#valley-ual2)
+- [ローカル変換した Erika Archer](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley) を使うのは `--local-traveller` を指定したときだけ。起動時に骨格とスキン、脚・手・装備の接続先、動作の周期、通知、同期点、回避の各 tick の移動を照合する。標準側は `MotionManifest::timeline` で必要な情報を読み、表示する側の姿勢だけを全展開する。
 - 移動は加速 24 m/s²、制動 36 m/s²。支持面の移動を除いたカプセルの実変位から足の位相を進める。10 点の速度場で待機、歩行、ジョグ、ダッシュ、横・後方移動を合成する。前進 1.30 / 2.05 / 3.30 / 6.20 m/s の一周期は 1.40 / 1.65 / 2.38 / 4.00 m。横移動は 70%、後退は 80% の歩幅で位相を進め、斜め移動では移動方向に応じて補間する。注視中は横・後方を 3.30 m/s に抑える。
 - [カプセルの向き](../../crates/sashiko/src/space/third_person.rs)は通常の移動入力を受けた tick に切り替える。注視中は目標を向き、回避中は回避の軌道に従う。表示側は頭と胸が旋回を先取りし、腰と足が続く。歩行と走行の方向転換では、要求角が 0.82 rad を超えたら専用の動作を検索する。
-- [発進・停止・旋回](../../examples/echoes-of-the-valley/src/traveller/transitions.rs)の素材は 100STYLE の Neutral_FW、Neutral_FR、Neutral_TR1 から 18 区間を選ぶ。[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `paired_clips` には支持脚とリサンプル後の左右の接地区間を半開区間で記録する。左右を反転するときは接地区間も入れ替える。歩行・ジョグ・ダッシュごとに発進、停止、支持脚から離れる旋回、支持脚側に回る旋回、両方式の深い切り返しがあり、左右を合わせて 36 本。注視しながらの横移動と後退には 100STYLE の方向別ループ 6 本を使う。
+- [発進・停止・旋回](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/transitions.rs)の素材は 100STYLE の Neutral_FW、Neutral_FR、Neutral_TR1 から 18 区間を選ぶ。[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `paired_clips` には支持脚とリサンプル後の左右の接地区間を半開区間で記録する。左右を反転するときは接地区間も入れ替える。歩行・ジョグ・ダッシュごとに発進、停止、支持脚から離れる旋回、支持脚側に回る旋回、両方式の深い切り返しがあり、左右を合わせて 36 本。注視しながらの横移動と後退には 100STYLE の方向別ループ 6 本を使う。
 - [Motion Matching](animation.md#motion-matching) は動作を切り替えるときにだけ行う。各動作の先頭 6 フレームから計 216 候補を準備する。接地の重み、固定の有無と実際の隙間から支持脚を選ぶ。支持脚が明確ならその側に限定し、動作の種類と旋回方向で絞る。残った候補は前回の IK 後の骨盤と足首の位置・速度、0.1、0.2、0.35 秒先の変位と向き、要求速度で比較する。姿勢履歴は地上移動の中断と転送時に破棄する。
-- [旋回の再生](../../examples/echoes-of-the-valley/src/traveller/turn.rs)では、真後ろ付近の要求に対して軸足が腰より前か後ろかを制動中の移動分も含めて判断し、回る側を選ぶ。実測ヨーと経過時間を使い、16〜23 tick で向き直る。新しい入力で中断でき、前の姿勢を 4 tick かけて弱める。着地時の予測位置へ遊脚を運び、踏み替え後の位相に合わせてループに戻る。旋回中に足首を急に固定しないよう、ロックの重みの増加は 1 tick あたり最大 0.4 に抑える。旋回とその直後は、両 tick の接地の重みと前回の IK 後の足位置を使って着地する靴を減速させる。両脚が交差しそうな場合は足を残す力を弱める。必要なら靴を接地点の周りで回して、地面に沿った基準姿勢との差を 0.20 rad 以内にする。走行中の旋回は支持区間の前後 1 tick も地面に沿わせる。足の固定時間は延ばさず、着地した側の足裏が接地開始時点で十分に減速するようにする。
-- [表示ルートと重心](../../examples/echoes-of-the-valley/src/traveller/balance.rs)では、加減速、単発動作の移動量と実変位の差、前回の支持状態から水平位置を調整する。カプセルからのずれは半径 14 cm 以内で、跳躍・回避・転送時は解消する。動作のつなぎ目だけ腰の上下速度をなだらかにする。補正した姿勢は描画パスと足の IK で共用する。
+- [旋回の再生](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/turn.rs)では、真後ろ付近の要求に対して軸足が腰より前か後ろかを制動中の移動分も含めて判断し、回る側を選ぶ。実測ヨーと経過時間を使い、16〜23 tick で向き直る。新しい入力で中断でき、前の姿勢を 4 tick かけて弱める。着地時の予測位置へ遊脚を運び、踏み替え後の位相に合わせてループに戻る。旋回中に足首を急に固定しないよう、ロックの重みの増加は 1 tick あたり最大 0.4 に抑える。旋回とその直後は、両 tick の接地の重みと前回の IK 後の足位置を使って着地する靴を減速させる。両脚が交差しそうな場合は足を残す力を弱める。必要なら靴を接地点の周りで回して、地面に沿った基準姿勢との差を 0.20 rad 以内にする。走行中の旋回は支持区間の前後 1 tick も地面に沿わせる。足の固定時間は延ばさず、着地した側の足裏が接地開始時点で十分に減速するようにする。
+- [表示ルートと重心](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/balance.rs)では、加減速、単発動作の移動量と実変位の差、前回の支持状態から水平位置を調整する。カプセルからのずれは半径 14 cm 以内で、跳躍・回避・転送時は解消する。動作のつなぎ目だけ腰の上下速度をなだらかにする。補正した姿勢は描画パスと足の IK で共用する。
 - IK 後の頭、体幹、左右の腕・手・脚・足の質量を[身体部分の係数](https://doi.org/10.1016/0021-9290%2895%2900178-6)を参考に関節へ配分し、骨格ごとに近似した全身重心とその速度を求める。支持脚への荷重、地面の傾き、二つの踏み面の高低差、加速度から、次の tick で重心を寄せる向きを決める。起動時に待機姿勢の足首の位置と向き、両足の中点から重心までのずれを求める。平地の停止動作ではこの足位置を目標にして、靴先の開きと片脚に寄せた重心を保つ。両足で支えられ、かつ斜面や別の踏み面への着地で元の立ち方から離れたときは、足場に合わせて重心を両足の間に戻す。片足の下が欠けたときは存在する面の法線を使う。姿勢の評価と IK は各 tick に一度ずつ。
 - 前進は UAL1 の `Walk_Loop`、`Jog_Fwd_Loop`、`Sprint_Loop` を 66 / 48 / 40 サンプルで使う。歩行とダッシュはかかとの接地に合わせて位相をそれぞれ 1 サンプル遅らせ、1 サンプル進める。腰の基準高をそれぞれ 16 / 10 mm 下げ、脚を伸ばす余地を残す。ジョグは腰から足首への前後距離を 55%、腰の上下動を 40% に抑える。[変換時の調整](animation.md)により支持中の動きとゲームの移動距離を合わせる。旅人の胴は足元の法線に合わせて傾けない。
 - 歩行の接地には Footbase 方式を使う。[変換時](../../tools/sashiko-asset-cook/python/motion/cook.py) に左右のかかと接地マーカーから次の一歩までを調べる。加工後の足首と足指の付け根の下にある靴底の高低差が 1 mm 以下になったら前足部を接地させ、かかとが 2 mm を超えて上がったら解放する。短い重なりは着地側を動かさずに 2 サンプルまで延ばす。足首と足指の関節にそれぞれの支持区間を記録し、両方が重なる間だけ足裏を固定する。
-- [実行時の接地](../../examples/echoes-of-the-valley/src/traveller/feet.rs) は、かかとから前足部へ支点を移しながら足首を回す。方向・速度別の支持区間に合わせて固定の重みを滑らかに変え、両足の靴底が地面を抜けないようにする高さ補正を固定の有無にかかわらず行う。歩行では足を振り出す間に最大 3 cm の余裕を加える。横移動と後退では歩幅の差を接地の前後で吸収する。
+- [実行時の接地](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/feet.rs) は、かかとから前足部へ支点を移しながら足首を回す。方向・速度別の支持区間に合わせて固定の重みを滑らかに変え、両足の靴底が地面を抜けないようにする高さ補正を固定の有無にかかわらず行う。歩行では足を振り出す間に最大 3 cm の余裕を加える。横移動と後退では歩幅の差を接地の前後で吸収する。
 - 靴の前後と左右で地面を調べる。足指の付け根から靴先までの長さと半幅は UAL2 のマネキンで 92 / 66 mm、Erika で 112 / 65 mm。マネキンはかかととつま先の丸みを考慮し、靴底の基準を 6 mm 下げる。比較用の Erika は靴先が基準面よりも下にあるため、足裏を水平にそろえる重みに応じて 3〜9 mm 持ち上げる。連続面ではかかとと靴先を通る面を求め、坂の頂点がその面を突き抜ける場合は靴を持ち上げる。段差では上下の踏み面の間を水平方向に調べ、上りは靴が縁を越える高さまで上げ、下りはかかとが抜けてから下げる。縁をまたいでいる間の足は固定しない。
 - 制動時には前の tick の位置補正が残るため、足を下げる前に移動後の靴の下も調べる。0.40 m/s を下回ると、次のかかと接地を待たずに下段へ足を伸ばせるよう、速度に応じて腰の補正範囲を広げる。停止後は次の段の先読みをやめ、靴が縁にかかったときはカプセルの高さを基準に踏み面を選ぶ。縁を越える位置補正が終わり、下段の足まで届くように腰が下がるのを待ってから固定する。停止時の足首の位置と靴の向きには待機姿勢から取得した値を使う。両足の前後差が 5 cm を超えるときは、待機で後ろに置く足を基準に踏み替える。
 - 腰の上下は両脚の届く範囲、直下と進行方向の段差、カプセルの高さの変化に合わせる。接地 IK による腰の上下補正は最大 23.5 cm。足を固定したまま届かなくなったら補正を弱め、次の支持区間まで固定し直さない。段を上がる減速中は待機姿勢へ戻る速さを抑える。下降中の短い支持切れ（直下 36 cm 以内に地面があり、9 tick 以内）は歩行を継続する。足の IK による姿勢補正は物理の接地判定に反映しない。
-- [段差での停止](../../examples/echoes-of-the-valley/src/traveller/stop.rs)は地上で移動入力を離した瞬間に一度だけ計画する。進行方向の前後に踏み面と 4〜35 cm のほぼ垂直な段があり、候補の足場の四隅も支えられるときに限る。直立時の重心の目安をカプセルの中心軸とし、上りでは段に向かう速度の 0.30 秒分と現在の高さから最後の一歩を判断する。下りでは縁との距離で踏み面を選ぶ。目標までの水平距離は最大 34 cm。通常の加減速・衝突・区画の移動制限を通してカプセルを動かし、再入力、跳躍・回避、支持の消失などで中止する。
+- [段差での停止](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/stop.rs)は地上で移動入力を離した瞬間に一度だけ計画する。進行方向の前後に踏み面と 4〜35 cm のほぼ垂直な段があり、候補の足場の四隅も支えられるときに限る。直立時の重心の目安をカプセルの中心軸とし、上りでは段に向かう速度の 0.30 秒分と現在の高さから最後の一歩を判断する。下りでは縁との距離で踏み面を選ぶ。目標までの水平距離は最大 34 cm。通常の加減速・衝突・区画の移動制限を通してカプセルを動かし、再入力、跳躍・回避、支持の消失などで中止する。
 - 停止位置は検証用と表示用の骨格で共有し、足の順序だけを表示姿勢に合わせる。前進で上段へ乗るときは支持脚を先に決め、各足が踏み面に届いてから 8 tick 以上かけて固定する。元の動作の靴先が次の段を検出しても、固定済みの足の下に同じ踏み面が残るかを調べる。[階段での身体の制御](https://www.dgp.toronto.edu/public_user/JamesStewart/papers/ewas92.html)と[重心速度を含む安定性の指標](https://pubmed.ncbi.nlm.nih.gov/15519333/)を参考にした。表示用の重心補正はカプセルの停止位置に影響しない。全身の運動方程式や床反力は解かない。[停止姿勢と接地の検証](../verification/animation.md#valley-matching)。
 - 足音のマーカーが指定した足に支持点ができたときに一度だけ発音し、同じ足裏に砂埃を出す。単発動作とループの両方が同じ接地を示しても、次に足が離れるまで発音しない。UAL1 の `Jump_Start` を離陸と下降に分け、着地に `Jump_Land` を使う。離陸後は下降速度に合わせて膝を伸ばし、着地の沈み込みを最大 45% の重みで合成してから移動姿勢へ戻す。ジャンプと回避中は足の固定を解き、靴が地面に沈むときだけ持ち上げる。地形が未準備の tick に動作やイベントを先に進めない。
 - 回避は `Slide_Start` と `Slide_Exit` をつないだ全身のスライドで 46 tick。準備した移動差分でカプセルを 3.66 m 進め、衝突で止まった分の追い付きや姿勢からの再加算は行わない。開始を 0 とした 5〜25 tick に守護者の攻撃を避けられる。再使用は 54 tick。全身動作は先行中の共鳴を中断する。回避末尾の 9 tick に受理した共鳴は、全身枠が空いてから上半身へ加算する。共鳴には `Chest_Open` から手を前方に伸ばす 48 tick の動作を作り、16 tick に到達マーカーを置く。左手の光は手首から指先へ動き、到達マーカーから 12 tick で減衰する。[動作の検証](../verification/animation.md#character-motion)
 - 壁でカメラが肩から 3 m 以内に押し戻される場合は、天井までの空きに応じて視点を最大 2.45 m 上げる。水平の向きを維持するため注視点を少し前に移す。頭上にも空きがなく視点が体幹から 0.85 m 未満まで近づいたときは、人物と手の光を画面から外す。姿勢、接地、共鳴の更新は継続する。
-- [人物の描画](../../examples/echoes-of-the-valley/src/desktop/scene/actors.rs) は確定した姿勢をメッシュの関節順でパレットに書き込み、装備位置を役割から求める。守護者は手続き的に動かす。守護者は見通しが遮られたら神殿の歩行面で経路を引き直す。戦闘の判定と音や画面の合図は同じ状態を使う。
+- [人物の描画](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/actors.rs) は確定した姿勢をメッシュの関節順でパレットに書き込み、装備位置を役割から求める。守護者は手続き的に動かす。守護者は見通しが遮られたら神殿の歩行面で経路を引き直す。戦闘の判定と音や画面の合図は同じ状態を使う。
 - [ゲームプレイ](../../crates/sashiko/src/gameplay.rs)の `nearest` で、範囲内の有効な操作対象を距離順に選び、同距離なら定義順を優先する。操作ヒントと実行に同じ判定を使う。`ActionWindow` は共鳴に 5 tick、回避と跳躍に 4 tick の先行入力を認め、1 回の押下を一度だけ消費する。`Objectives<3>` は三つの花の紋章を従来どおり整数で保存し、読込時に範囲外のビットを拒否する。
-- [地形・配置エディター](../../examples/echoes-of-the-valley/src/desktop/editor.rs)では 1 m 格子に木・岩・低木を最大 32 個置ける。種類、座標、倍率、向きに加え、[地形ブラシ](../../tools/crates/sashiko-world-cook/src/sculpt.rs)で変更した最大 8,192 点の格子座標と元の地形からの差分を cm 単位で [Layout](../../examples/echoes-of-the-valley/src/valley/layout.rs) に保存する。旧データは差分ゼロと扱う。昇降台、キャンプ、主要遺跡、帰還洞窟の基礎と外周を保護し、読込時に座標、順序、重複、±12 m の上限を検査する。街道上に木や岩を置く操作も拒否する。
+- [地形・配置エディター](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/editor.rs)では 1 m 格子に木・岩・低木を最大 32 個置ける。種類、座標、倍率、向きに加え、[地形ブラシ](../../tools/crates/sashiko-world-cook/src/sculpt.rs)で変更した最大 8,192 点の格子座標と元の地形からの差分を cm 単位で [Layout](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/layout.rs) に保存する。旧データは差分ゼロと扱う。昇降台、キャンプ、主要遺跡、帰還洞窟の基礎と外周を保護し、読込時に座標、順序、重複、±12 m の上限を検査する。街道上に木や岩を置く操作も拒否する。
 - 隆起、掘削、中心標高への平坦化、隣接 4 点による平滑化、元の地形への復元を選べる。1 ストロークは同じ変更前の標高を参照し、半径に応じて重みを減らす。点数を超えたら全体を棄却する。[EditHistory](../../tools/crates/sashiko-authoring/src/history.rs) が地形と配置をまとめて最大 64 状態保持する。影響範囲は区画の境界と法線計算用の隣接点を含む。編集中は旅を停止し、確定時に該当区画の地形と剛体を更新する。草木や配置物の高さを同じ三角形から求める。復帰時は旅人の足元が有効になるまで固定更新を進めない。道や川の編集、区画別の再ベイクは Phase 5 の対象。
-- [Live Inspector によるプレイ](../../examples/echoes-of-the-valley/docs/inspection.md#valley-media-qa)は、タイトルから仮想デバイスの入力を与える。画面と音だけを使う判断と、状態・イベントも使う QA を分ける。[直前の履歴](live-inspector.md#valley-media)は 5 秒で入れ替わる。花の紋章を共鳴中に調べる案内は、取得できる 60 tick に同期する。
-- [自動操作](../../examples/echoes-of-the-valley/src/route.rs)では世界を書き換えずに入力を作る。[入力記録](../../examples/echoes-of-the-valley/src/tour.rs)は起動版、開始時の進行、地形の差分と追加物の配置、更新周波数、入力列を保持し、再生時は帰還した tick も照合する。配置で剛体とその登録順が変わるため、記録した配置を読込時に検査し、最初の区画の公開前に復元する。ロード中の再試行は入力を進めない。
+- [Live Inspector によるプレイ](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#valley-media-qa)は、タイトルから仮想デバイスの入力を与える。画面と音だけを使う判断と、状態・イベントも使う QA を分ける。[直前の履歴](live-inspector.md#valley-media)は 5 秒で入れ替わる。花の紋章を共鳴中に調べる案内は、取得できる 60 tick に同期する。
+- [自動操作](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/route.rs)では世界を書き換えずに入力を作る。[入力記録](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/tour.rs)は起動版、開始時の進行、地形の差分と追加物の配置、更新周波数、入力列を保持し、再生時は帰還した tick も照合する。配置で剛体とその登録順が変わるため、記録した配置を読込時に検査し、最初の区画の公開前に復元する。ロード中の再試行は入力を進めない。
 
 <a id="valley-audio"></a>
 
 ### 谷の音楽と効果音
 
-[楽譜と音色の原本](../../examples/echoes-of-the-valley/sound/)から作る曲は 100 BPM、4 拍子。1 拍はゲームの 36 tick、48 kHz で 28,800 フレーム。東の響石の「シ・ソ・レ・ソ・シ」が共通の動機になる。[曲の切り替え](../../examples/echoes-of-the-valley/src/audio/score.rs)には音声側の時計を使う。場所の境界は入る距離と離れる距離を変え、境界を歩いても短い切り替えを繰り返さないようにする。
+[楽譜と音色の原本](https://github.com/tsukushibito/sashiko/tree/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/sound/)から作る曲は 100 BPM、4 拍子。1 拍はゲームの 36 tick、48 kHz で 28,800 フレーム。東の響石の「シ・ソ・レ・ソ・シ」が共通の動機になる。[曲の切り替え](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/audio/score.rs)には音声側の時計を使う。場所の境界は入る距離と離れる距離を変え、境界を歩いても短い切り替えを繰り返さないようにする。
 
 | 場面 | 音の変化 |
 |---|---|
@@ -417,9 +419,9 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 | 守護者 | 「石脈」20 小節。50 ms 以上先の拍頭から入る。構えの初めに警告バスを優先し、伴奏を下げる。 |
 | 解放・帰路・帰還 | 三つ目の封印が解けたら、解放音を聴かせて次の切り替え拍のさらに 1 拍後に「灯を持ち帰る」24 小節を開始。記録提出時は曲をフェードし、五音から広がる終止句を鳴らす。 |
 
-[足音と合図](../../examples/echoes-of-the-valley/src/audio/foley.rs)は確定した更新に合わせる。足裏の接地位置で草地・砂礫・石を選び、左右各 3 種を使い分ける。石と守護者はワールド座標で定位する。38 秒の谷風と遠い鳥の層に、区画別の 4 秒の地鳴りや葉擦れを重ねる。区画の入れ替えで鳥の鳴き出しが繰り返されることはない。
+[足音と合図](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/audio/foley.rs)は確定した更新に合わせる。足裏の接地位置で草地・砂礫・石を選び、左右各 3 種を使い分ける。石と守護者はワールド座標で定位する。38 秒の谷風と遠い鳥の層に、区画別の 4 秒の地鳴りや葉擦れを重ねる。区画の入れ替えで鳥の鳴き出しが繰り返されることはない。
 
-[共通のミキサー](../../examples/echoes-of-the-valley/src/audio.rs)で常駐音と区画音を合わせて 192 MiB まで登録する。区画音には別途、[区画の転送・退役予算](#stream-memory)も適用する。音源の ID、形式、長さとループ範囲は梱包時と登録時に照合する。通常プレイは出力を開けない場合も無音で継続し、録音では欠損をエラーにする。[音楽制作室と録音手順](../development/production-tools.md#audio-production)・[測定結果](../verification/gameplay.md#valley-audio)
+[共通のミキサー](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/audio.rs)で常駐音と区画音を合わせて 192 MiB まで登録する。区画音には別途、[区画の転送・退役予算](#stream-memory)も適用する。音源の ID、形式、長さとループ範囲は梱包時と登録時に照合する。通常プレイは出力を開けない場合も無音で継続し、録音では欠損をエラーにする。[音楽制作室と録音手順](../development/production-tools.md#audio-production)・[測定結果](../verification/gameplay.md#valley-audio)
 
 ## 小規模な往復例の試し方
 
@@ -453,9 +455,9 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 #### 区画をまたぐメモリ予約
 
-[処理別規約](memory.md)の適用例として、谷の[配信判定](../../examples/echoes-of-the-valley/src/desktop/scene/stream/budget.rs)は現在地を `Required`、先読みを `Deferrable` とする。更新ごとの時間目標は 1,200 µs。残り 200 µs でも現在地の見積もり 350 µs を受け付け、残りを 0 にして 650 µs の先読みを延期する。CPU・GPU の予約、I/O、転送量、実際の空きは常に必要になる。再提示時は未受理の転送 1 件と残り枠だけを引き継ぐ。通常更新で古い再試行を破棄しても転送済み資源の所有権は移動しない。
+[処理別規約](memory.md)の適用例として、谷の[配信判定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/stream/budget.rs)は現在地を `Required`、先読みを `Deferrable` とする。更新ごとの時間目標は 1,200 µs。残り 200 µs でも現在地の見積もり 350 µs を受け付け、残りを 0 にして 650 µs の先読みを延期する。CPU・GPU の予約、I/O、転送量、実際の空きは常に必要になる。再提示時は未受理の転送 1 件と残り枠だけを引き継ぐ。通常更新で古い再試行を破棄しても転送済み資源の所有権は移動しない。
 
-[地形の変更](../../examples/echoes-of-the-valley/src/valley.rs)では全変更区画を仮予約し、生成物の衝突数から物理の必要量を決める。生成物を除く初期枠に、最大 9 区画の配置物と剛体 ID が区画ごとの 256 KiB に収まる個数を加味する。剛体枠には旧地形と新地形の重複を含め、ワールド再構築中はさらに新旧の枠の合計を上限の 2 倍までに制限する。これは問い合わせ用の剛体数の予算で、下記の配信ペイロードのバイト予算やプロセスの実使用量とは区別する。編集時は `Busy` だけを再試行する。物理の準備に失敗した編集は取り消す。
+[地形の変更](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley.rs)では全変更区画を仮予約し、生成物の衝突数から物理の必要量を決める。生成物を除く初期枠に、最大 9 区画の配置物と剛体 ID が区画ごとの 256 KiB に収まる個数を加味する。剛体枠には旧地形と新地形の重複を含め、ワールド再構築中はさらに新旧の枠の合計を上限の 2 倍までに制限する。これは問い合わせ用の剛体数の予算で、下記の配信ペイロードのバイト予算やプロセスの実使用量とは区別する。編集時は `Busy` だけを再試行する。物理の準備に失敗した編集は取り消す。
 
 デスクトップの `capacity-diagnostics` では公開後のレイアウト変更と、区画ごとの衝突登録から同期完了までを別々に計時し、各 1,200 µs を警告の目安にする。配信の見積もりと個々の同期処理の実測値は異なる。ワーカーの読込時間や提示間隔は別途計測する。
 
@@ -463,7 +465,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 `StreamReservation` は複製できない。要求、ワーカーの返信、転送、公開中の資産、退役待ちへ所有権を移す。共有する場合は共有先のデータに一つだけ持たせる。`shrink_to` で展開用の一時領域を返せる。最後の所有者を破棄すると残額が戻る。要求の取消やエリアの離脱と、データを解放できる時点は異なる。フレームごとの I/O、作業時間の見積もりと転送量には引き続き `StreamBudget` を使う。
 
-[残響の谷の設定](../../examples/echoes-of-the-valley/src/streaming.rs)では、次の費用を加算して **CPU 194,507,280 B（約 185.50 MiB）、GPU 108 MiB** を上限にする。上限分のメモリを事前に割り当てる処理はない。プレイ中の再開でも同じ予算を使い、予約状態はセーブに含めない。
+[残響の谷の設定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/streaming.rs)では、次の費用を加算して **CPU 194,507,280 B（約 185.50 MiB）、GPU 108 MiB** を上限にする。上限分のメモリを事前に割り当てる処理はない。プレイ中の再開でも同じ予算を使い、予約状態はセーブに含めない。
 
 | 対象 | CPU の見積もり | GPU の見積もり | 返却する時点 |
 |---|---|---|---|
@@ -486,9 +488,9 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 | `light-NN.tile` | 64×32 の拡散光と 256×128 からの鏡面光 5 mip。非有限値や欠損時は空の共通照明 |
 | `ambient-NN.tile` | 12 kHz、4 秒のモノラル PCM。欠損時も音楽と効果音を継続 |
 
-`.tile` の読み込み時に固定長、種別、区画番号を照合し、欠損時は再訪時に再試行する。[環境音](../../examples/echoes-of-the-valley/src/audio/ambient.rs)は中心区画を 2 件の要求枠で読み替える。環境音は 12,000 出力フレームで交差させ、フェード中の最大 4 件は再生と完了通知が参照を返してから解放する。
+`.tile` の読み込み時に固定長、種別、区画番号を照合し、欠損時は再訪時に再試行する。[環境音](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/audio/ambient.rs)は中心区画を 2 件の要求枠で読み替える。環境音は 12,000 出力フレームで交差させ、フェード中の最大 4 件は再生と完了通知が参照を返してから解放する。
 
-最大 9 区画と転送中の 1 区画分を予約する。区画ごとの論理予算には地表の詳細ページ分 131,072 B を含める。[花の共用モデル](../../examples/echoes-of-the-valley/src/desktop/scene/stream/flowers.rs)は 85 m 内の初回需要で 2 種の計 24 メッシュ、1,024² と 512² の画像の全 mip を読み込み、需要が途切れたら両方の登録を解く。追加のインスタンスは `SceneAssets::reserve_pbr_instances` で材質の枠と分けて準備する。
+最大 9 区画と転送中の 1 区画分を予約する。区画ごとの論理予算には地表の詳細ページ分 131,072 B を含める。[花の共用モデル](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/stream/flowers.rs)は 85 m 内の初回需要で 2 種の計 24 メッシュ、1,024² と 512² の画像の全 mip を読み込み、需要が途切れたら両方の登録を解く。追加のインスタンスは `SceneAssets::reserve_pbr_instances` で材質の枠と分けて準備する。
 
 画像転送と `AssetCandidate` を直列化し、描画更新ごとに最大 1 MiB、1 送信。転送の完了をポーリングし、画像と対応するメッシュ、材質が揃った時点で公開する。最終利用まで画像の所有権と退役中の GPU 資源を保持する。再構成と終了時は画像の転送結果を回収してから[ウィンドウの変更処理](vulkan.md#windows-presentation)へ渡す。
 
@@ -532,7 +534,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 独自 Graph では `TemporalResolve::reserve` を呼び、`record` に `TemporalInput` を渡す。`jitter` には投影に使った `TemporalJitter` を指定し、寸法変更時やフレーム番号が飛んだ場合は `with_previous` に前回の標本を渡す。外部の標本位置は `from_offset` で作れる。等倍で投影をずらさない場合に限り `None` も使える。現在色と移動量は RGBA16F。現在色のアルファは前回に対する事前露出の比。`TemporalHistory` は RGBA16F の RGB と線形奥行き、および RGBA8 UNORM の統計の組。別の書き込み先を用意し、受理したフレームだけを `previous` とする。高品質モードの追加画像は `TemporalArchive::new` にジッターなしの 3 時点のカメラと露出比を渡す。
 
-初回、カメラカット、出力寸法の変更、事前露出比が 1/16〜16 倍を外れる場合は以前の色を使わない。対応がない画素では移動量の Z をゼロにする。描画寸法だけを切り替えるときは互換な表示寸法の履歴を引き継ぐ。[解像度の設定](../../examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)・[描画順と履歴の所有権](vulkan.md#camera-post)
+初回、カメラカット、出力寸法の変更、事前露出比が 1/16〜16 倍を外れる場合は以前の色を使わない。対応がない画素では移動量の Z をゼロにする。描画寸法だけを切り替えるときは互換な表示寸法の履歴を引き継ぐ。[解像度の設定](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#temporal-upscaling)・[描画順と履歴の所有権](vulkan.md#camera-post)
 
 ### 大気散乱
 
@@ -542,7 +544,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 [透過と経路上の散乱光](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/functions.glsl.html)を分け、各層で透過率 T = exp(−光学的厚さ) を用いて、奥の放射輝度 × T と散乱源 × (1 − T) を足す。低負荷を優先し、分子層の手前に薄いエアロゾル層を置く近似を採用した。画素ごとの大気の多段階積分や新しい LUT は不要。多重散乱や地面からの照り返しは簡易な拡散項、太陽円盤は輝度を制限した近似である。[天体と昼夜の設定](environment.md#sky)を渡すと太陽・月と星を背景に合成する。地上からの観察を対象にする。
 
-「残響の谷」では写真の天球を廃止した。[時刻と天候](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)から視点の基準消散係数を求める。空気の高さ尺度は 23 m。地形の分布に従って西の砂塵（+0.0038 /m、29 m）、東の靄（+0.005 /m、22 m）を順に補間する。簡略地形にも詳細地形と同じ高低差から求めた法線を使う。[プレイ時の照明](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)は太陽の法線面照度 90,000 lx、天空の水平面照度 13,326 lx を基準とする。レイクエリ対応機では、幹や樹冠の遮蔽を含む [DDGI](ddgi.md) から地表と霧の間接光、粗い面の反射を求める。鋭い鏡面反射や非対応機の間接光には HDR 環境マップを使う。太陽高度、月と谷の原点での雲量による照度変化を全域に適用する。局所的な靄はプローブに反映しない。
+「残響の谷」では写真の天球を廃止した。[時刻と天候](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#valley-weather)から視点の基準消散係数を求める。空気の高さ尺度は 23 m。地形の分布に従って西の砂塵（+0.0038 /m、29 m）、東の靄（+0.005 /m、22 m）を順に補間する。簡略地形にも詳細地形と同じ高低差から求めた法線を使う。[プレイ時の照明](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#valley-ddgi)は太陽の法線面照度 90,000 lx、天空の水平面照度 13,326 lx を基準とする。レイクエリ対応機では、幹や樹冠の遮蔽を含む [DDGI](ddgi.md) から地表と霧の間接光、粗い面の反射を求める。鋭い鏡面反射や非対応機の間接光には HDR 環境マップを使う。太陽高度、月と谷の原点での雲量による照度変化を全域に適用する。局所的な靄はプローブに反映しない。
 
 <a id="froxel"></a>
 
@@ -561,7 +563,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 [合成](../../crates/sashiko-renderer-pbr/shaders/post/froxel/froxel_transfer.hlsli)は視点で放射輝度 0、透過率 1 とし、受光点の深度までを補間する。遠方の解析的なエアロゾル光路長から格子内の区間を引き、分子層と遠景を通した背景へ手前の霧を合成する。空と雲はそれぞれ空の深度と雲の代表距離を使う。不透明・MASK と投影デカールの後、標準 BLEND は各面の深度、ワールドの粒子・リボンは各フラグメントの深度で同じ格子を引く。加算描画には透過だけを掛ける。画面の演出と HUD は対象外。
 
-単一散乱と無彩色の局所消散の近似であり、格子より細い領域、急な濃度変化、移動する遮蔽物にはぼけや短い残像が生じ得る。霧自身が光源からの光路を遮る効果は計算しない。[有効化と画質の選択](../../examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)・[比較と実機試験](../verification/vegetation.md#froxel)
+単一散乱と無彩色の局所消散の近似であり、格子より細い領域、急な濃度変化、移動する遮蔽物にはぼけや短い残像が生じ得る。霧自身が光源からの光路を遮る効果は計算しない。[有効化と画質の選択](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)・[比較と実機試験](../verification/vegetation.md#froxel)
 
 <a id="froxel-ddgi"></a>
 
@@ -573,9 +575,9 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 ### GPU による演出
 
-Phase 7 の演出を `sashiko-m4n1` で共通化した。[残響の谷の発生条件](../../examples/echoes-of-the-valley/src/desktop/scene/effects.rs)は歩行時の砂埃と足跡、回避中の残光、共鳴時の光、紋章発見と封印解除、風に流れる微粒子、取得時の HUD を含む。地形の公開待ちとポーズ中は進行を止める。足跡はその場で描かれた地表の深度に従う。空気の透過と散乱は地形と同じ係数を使い、加算発光には透過だけを適用する。
+Phase 7 の演出を `sashiko-m4n1` で共通化した。[残響の谷の発生条件](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/effects.rs)は歩行時の砂埃と足跡、回避中の残光、共鳴時の光、紋章発見と封印解除、風に流れる微粒子、取得時の HUD を含む。地形の公開待ちとポーズ中は進行を止める。足跡はその場で描かれた地表の深度に従う。空気の透過と散乱は地形と同じ係数を使い、加算発光には透過だけを適用する。
 
-[素材と再生 API](game-engine.md#game-vfx)・[切り替えと負荷試験](../../examples/echoes-of-the-valley/docs/rendering.md#game-vfx)
+[素材と再生 API](game-engine.md#game-vfx)・[切り替えと負荷試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#game-vfx)
 
 ### 体積雲
 

@@ -1,6 +1,7 @@
 //! The meadow is a terrain document. No background mesh, sky photograph
 //! or camera-space planting. The same file can be cooked for Terrain Walk.
 use crate::Result;
+pub mod valley;
 use sashiko::{
     math::Vec3,
     terrain::{
@@ -38,7 +39,7 @@ fn path(points: &[[f32; 2]], radius: f32, core: f32) -> BrushPath {
     }
 }
 
-fn hills(doc: &mut TerrainDocument) -> Result<()> {
+fn hills(doc: &mut TerrainDocument, wide: bool) -> Result<()> {
     // At 1.5 m base spacing the 16 tiles cover 0.59 km². Road relief
     // is refined independently; rock meshes own the non-heightfield faces.
     doc.recipe.grid = GridSpec {
@@ -142,7 +143,7 @@ fn hills(doc: &mut TerrainDocument) -> Result<()> {
     ridge(
         &[[228., -158.], [132., -48.], [125., 69.], [174., 102.]],
         86.,
-        18.,
+        if wide { 7. } else { 18. },
     );
     ridge(&[[188., -270.], [305., -225.], [366., -213.]], 98., 10.7);
     ridge(
@@ -199,7 +200,7 @@ fn hills(doc: &mut TerrainDocument) -> Result<()> {
     ridge(
         &[[-201., 122.], [-58., 112.], [27., 142.], [121., 127.]],
         75.,
-        18.,
+        if wide { 3.5 } else { 18. },
     );
     ridge(
         &[
@@ -448,7 +449,11 @@ fn granite(doc: &mut TerrainDocument, land: &TerrainCook) -> Result<()> {
     Ok(())
 }
 
-fn forest(doc: &mut TerrainDocument, surface: &TerrainSnapshot) -> Result<()> {
+fn forest(
+    doc: &mut TerrainDocument,
+    surface: &TerrainSnapshot,
+    valley: Option<&valley::Valley>,
+) -> Result<()> {
     let scene = &mut doc.scene;
     let pine: sashiko_vegetation_cook::tree::pine::Design =
         serde_json::from_str(include_str!("../../satoyama-pine.json"))?;
@@ -574,6 +579,9 @@ fn forest(doc: &mut TerrainDocument, surface: &TerrainSnapshot) -> Result<()> {
             yaw: i as f32,
         });
     }
+    if let Some(v) = valley {
+        v.landmarks(scene, &stock);
+    }
     let first = scene.plants.len();
     let edge = |[x, z]: [f32; 2]| {
         let f = 0.16 * (x - 6.);
@@ -591,6 +599,9 @@ fn forest(doc: &mut TerrainDocument, surface: &TerrainSnapshot) -> Result<()> {
     .scatter(scene, surface, &stock, |p| {
         let [x, z] = p.xz;
         let range = hero(p.xz);
+        if valley.is_some_and(|v| !v.inner(p.xz)) {
+            return None;
+        }
         let edge = edge(p.xz) + p.variation(1) * 0.09;
         if edge < 1.
             || runnel(p.xz) < 0.9
@@ -823,6 +834,9 @@ fn forest(doc: &mut TerrainDocument, surface: &TerrainSnapshot) -> Result<()> {
         };
         Some((kind, 0.37 + 0.37 * p.variation(2)))
     })?;
+    if let Some(v) = valley {
+        v.woodland(scene, surface, &stock)?;
+    }
     let families = stock.each_ref().map(|s| {
         let d = sashiko_vegetation_cook::tree::woodland::Design::preset(s.material)
             .expect("known stock");
@@ -841,15 +855,20 @@ fn forest(doc: &mut TerrainDocument, surface: &TerrainSnapshot) -> Result<()> {
 }
 
 pub fn document() -> Result<TerrainDocument> {
+    generate(false)
+}
+
+fn generate(wide: bool) -> Result<TerrainDocument> {
     let mut doc = super::ravine();
     super::pine::plant(&mut doc, true);
-    hills(&mut doc)?;
+    hills(&mut doc, wide)?;
+    let valley = wide.then(|| valley::Valley::shape(&mut doc)).transpose()?;
     // Solve the layers, drainage and erosion before placing anything.
     // Even a centimetre of difference can bury a stone in the trail.
     doc.bedrock = Some(BedrockSettings::default());
     let land = TerrainCook::new(doc.clone())?;
     granite(&mut doc, &land)?;
-    forest(&mut doc, land.surface())?;
+    forest(&mut doc, land.surface(), valley.as_ref())?;
     doc.scene.start = Some(EYE);
     doc.scene.daylight = Some(sashiko::terrain::Daylight {
         latitude_deg: 34.8,
@@ -861,9 +880,9 @@ pub fn document() -> Result<TerrainDocument> {
         cloud_depth_m: 403.,
         cloud_optical_depth: 1.62,
         wind_mps: 6.85,
-        haze_per_km: 0.59,
+        haze_per_km: if wide { 0.41 } else { 0.59 },
         haze_height_m: 223.,
-        compensation_ev: 0.518,
+        compensation_ev: if wide { 0.15 } else { 0.518 },
     });
     doc.scene.cameras = vec![sashiko::terrain::CameraSite {
         eye: [EYE[0], 1.74, EYE[1]],
@@ -998,6 +1017,9 @@ pub fn document() -> Result<TerrainDocument> {
             radius,
             paint,
         });
+    }
+    if let Some(v) = valley {
+        v.finish(&mut doc, &land)?;
     }
     doc.validate()?;
     Ok(doc)

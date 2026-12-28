@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 #[test]
 fn fracture_shells_are_closed_and_oriented_at_every_level() {
-    for i in 0..PROTOTYPES {
+    for i in 0..RIVER_STONES.end {
         let rock = prototype(426781, i, 0.43).unwrap();
         assert_eq!(rock, prototype(426781, i, 0.43).unwrap());
         assert!(rock.error[1] > 0. && rock.error[2] < 0.42);

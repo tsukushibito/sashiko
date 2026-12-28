@@ -4,24 +4,11 @@
 
 描画機能の個別検査には[小さなシーン用の準備](examples.md#frame-scene)だけで済みます。以下はゲームや各検証プロジェクトを扱う場合の手順です。
 
-## 残響の谷
+## サンプルゲーム
 
-[初回に必要な素材とライセンス](../../examples/echoes-of-the-valley/docs/play.md)を確認してください。固定された入力を初めて取得するときは Git LFS とネットワークを使用します。
-
-[標準シェーダーのクック環境](../development/shaders.md#sample-cook)を用意し、ゲーム素材を作る前に両 API の分を生成します。
-
-```powershell
-cargo xtask shaders cook
-cargo xtask shaders materials --project valley
-$project = "examples/echoes-of-the-valley"
-$prepared = cargo sashiko --project $project cook --output "$taskRun/valley" --json | ConvertFrom-Json
-if ($LASTEXITCODE) { throw "Asset preparation failed" }
-$game = $prepared.assets
-cargo sashiko --project $project run --assets $game
-```
-
-同じ出力先に取得済みの原本が揃っていれば `cook --output "$taskRun/valley" -- --offline` で再生成できます。ハッシュが合わない場合や不足がある場合は、配布元を確認して再取得します。
-
+[雨を曳く鹿](examples.md#雨を曳く鹿)は集落と木橋を含む初夏の里山の公開データを読み込みます。
+ゲームの `cook` で準備するか、同じ版の Terrain Lab で公開した谷の `player` を指定します。
+里山の地形を `terrain-walk` に渡す手順は[地形をゲームに組み込む](terrain-runtime.md)を参照してください。
 <a id="audio-demo"></a>
 
 ## 音源を聴く

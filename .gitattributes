@@ -39,12 +39,9 @@
 # are usable without the optional texture originals.
 /tools/sashiko-vegetation-studio/materials/*.png filter=lfs diff=lfs merge=lfs -text
 
-# Listen-ready Valley banks. Code, arrangement, patches and source hashes stay in Git.
-/examples/echoes-of-the-valley/sound/banks/*.zip filter=lfs diff=lfs merge=lfs -text
-
-# Authoring source only. Play and CI use the cooked character assets.
-/examples/echoes-of-the-valley/characters/source/quaternius/UAL1_Standard.glb filter=lfs diff=lfs merge=lfs -text
-/examples/echoes-of-the-valley/characters/source/quaternius/UAL2_Standard.glb filter=lfs diff=lfs merge=lfs -text
+# Pinned CC0 inputs for the shared motion cooker.
+/tools/sashiko-asset-cook/python/motion/source/quaternius/UAL1_Standard.glb filter=lfs diff=lfs merge=lfs -text
+/tools/sashiko-asset-cook/python/motion/source/quaternius/UAL2_Standard.glb filter=lfs diff=lfs merge=lfs -text
 
 # Bistro source, verified interchange assets and bundled environment.
 /verification/scenes/renderer/assets/bistro/source/*.zip filter=lfs diff=lfs merge=lfs -text
@@ -77,12 +74,8 @@
 # Cooked texels and joint palettes have byte-exact sizes and content.
 /crates/sashiko/tests/fixtures/characters/*.rgba binary
 /crates/sashiko/tests/fixtures/characters/*.skin binary
-/examples/echoes-of-the-valley/characters/*.sclip binary
 /verification/fixtures/characters/*.sclip binary
-/examples/echoes-of-the-valley/characters/*.smesh binary
 /verification/fixtures/characters/*.smesh binary
-/examples/echoes-of-the-valley/characters/*.srig -text
 /verification/fixtures/characters/*.srig -text
-/examples/echoes-of-the-valley/characters/*.json text eol=lf
 /verification/fixtures/characters/*.json text eol=lf
 /tools/sashiko-asset-cook/python/motion/*.py text eol=lf

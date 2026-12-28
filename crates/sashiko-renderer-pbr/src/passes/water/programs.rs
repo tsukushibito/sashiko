@@ -265,9 +265,9 @@ impl WaterPrograms {
                 pair(21, 22),
             ],
             color_outputs: if quality {
-                &[HDR, ImageFormat::Rgba8Unorm, HDR]
+                &[HDR, ImageFormat::Rgba8Unorm, ImageFormat::Rgba8Unorm, HDR]
             } else {
-                &[HDR]
+                &[HDR, ImageFormat::Rgba8Unorm]
             },
             depth: DepthState::Required {
                 compare: CompareOp::Always,
@@ -315,7 +315,7 @@ impl WaterPrograms {
             return Err(GraphError::invalid_input("water capture layout mismatch"));
         }
         Meshes::reserve_imports(p, 1)?;
-        p.add_graph_requirements(GraphRequirements::imports(LAND, 1, 1)?)?;
+        p.add_graph_requirements(GraphRequirements::imports(LAND, 1, 2)?)?;
         for key in [CHART, RELIEF] {
             p.add_graph_requirements(GraphRequirements::imports(key, 1, 1)?)?;
         }
@@ -400,6 +400,7 @@ impl WaterPrograms {
         p.reserve_raster_pass(RESOLVE, SampleCount::X1, |pass| {
             pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
             pass.transient_attachment(COLOR, ImageDesc::rgba16_float(w, h))?;
+            pass.transient_attachment(REACTIVE, ImageDesc::rgba8(w, h))?;
             if quality {
                 pass.attachment()?;
                 pass.attachment()?;

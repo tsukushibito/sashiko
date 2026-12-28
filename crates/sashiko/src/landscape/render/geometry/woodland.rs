@@ -8,6 +8,7 @@ mod district;
 mod floor;
 mod horizon;
 mod pages;
+mod reflections;
 mod ridge;
 use crate::vegetation::{
     Mesh,

@@ -15,7 +15,7 @@ class SelectionTests(unittest.TestCase):
                      "docs/development/ci.md", "docs/guides/projects.md",
                      "verification/README.md", "verification/scenes/physics/README.md",
                      "verification/scenes/animation/README.md",
-                     "examples/echoes-of-the-valley/docs/play.md",
+                     "examples/rainbound-hart/README.md",
                      "verification/scenes/renderer/docs/viewer.md",
                      "docs/verification/current.md", "docs/README.md"):
             self.assertEqual(impact(path), {"docs"})
@@ -25,7 +25,7 @@ class SelectionTests(unittest.TestCase):
 
         self.assertIn("asset", impact("verification/scenes/renderer/assets/bistro/README.md"))
         self.assertIn("rust", impact("verification/scenes/renderer/docs/fixture.json"))
-        self.assertIn("rust", impact("examples/echoes-of-the-valley/profile/sugi-poses.json"))
+        self.assertIn("rust", impact("examples/rainbound-hart/sashiko.toml"))
 
     def test_policy_and_code_use_the_union_of_checks(self):
         policy = impact("AGENTS.md")
@@ -34,7 +34,7 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(any(result[key] for key in ("rust", "workers", "webgpu", "asset",
                                                      "dependencies", "check", "backend")))
         self.assertEqual(select(policy | impact(".github/workflows/ci.yml")), select(ALL))
-        result = select(policy | impact("examples/echoes-of-the-valley/inspect/play.py"))
+        result = select(policy | impact("verification/hosts/inspector-media/play.py"))
         self.assertTrue(result["docs"] and result["cpu_release"] and result["check"])
 
     def test_project_and_capture_owners_select_their_contracts(self):

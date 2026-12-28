@@ -200,7 +200,7 @@ fn attach_jobs(config: &EngineConfig, world: &mut PhysicsWorld) -> std::io::Resu
 
 「残響の谷」は起動時に用意したチームを配置処理と標準レンダラーで共有する。主スレッドが森林を更新する間に、ワーカーは区画ごとに岩や草花の LOD と描画候補を求める。カメラ、光源、時刻は同じフレームの値を共有し、LOD 履歴と予約済みの出力は区画ごとに分ける。合流後は区画の走査順、森林の順で結合し、描画 ID と検査用の対応を保つ。配置の比較画面は選択対象の記録を含めて直列で処理する。
 
-`prepare_scene_jobs` で指定した件数以上のビューでは、オブジェクトごとのカメラと影の可視判定を分担する。前から順に描くカスケードシャドウのビューで矩形光源の影がなければ、主スレッドが影の再利用を調べる間に、全カスケードを候補として描画順を作る。元の添字で同順位を決め、再利用する影だけに寄与する描画を合流後に除く。Graph の資源登録、履歴の確定、送信と提示は主スレッドに残る。[設定方法](../../examples/echoes-of-the-valley/docs/play.md)と[実測](../verification/runtime.md#valley-render-jobs)
+`prepare_scene_jobs` で指定した件数以上のビューでは、オブジェクトごとのカメラと影の可視判定を分担する。前から順に描くカスケードシャドウのビューで矩形光源の影がなければ、主スレッドが影の再利用を調べる間に、全カスケードを候補として描画順を作る。元の添字で同順位を決め、再利用する影だけに寄与する描画を合流後に除く。Graph の資源登録、履歴の確定、送信と提示は主スレッドに残る。[設定方法](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md)と[実測](../verification/runtime.md#valley-render-jobs)
 
 ```rust,ignore
 system.scope(|s| {
@@ -321,7 +321,7 @@ host.run();
 
 ### 固定更新の入力
 
-[sashiko-input](../../crates/sashiko-input/src/lib.rs) はウィンドウ、描画、OS に依存せず、ゲームからは `sashiko::input` で使う。ホストが物理キーを USB HID usage、パッドを標準配置の `PadState` に変換する。Windows は XInput のスロットを選ぶ。ボタンは複数の割り当てを合成し、最後の入力が離れたときに解放する。`DeviceInput::sample` は次の固定更新まで保持した押下・解放を一度だけ消費する。スティックには半径方向のデッドゾーンを適用する。[残響の谷の操作](../../examples/echoes-of-the-valley/src/controls.rs)・[操作の記録と状態の照合](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)
+[sashiko-input](../../crates/sashiko-input/src/lib.rs) はウィンドウ、描画、OS に依存せず、ゲームからは `sashiko::input` で使う。ホストが物理キーを USB HID usage、パッドを標準配置の `PadState` に変換する。Windows は XInput のスロットを選ぶ。ボタンは複数の割り当てを合成し、最後の入力が離れたときに解放する。`DeviceInput::sample` は次の固定更新まで保持した押下・解放を一度だけ消費する。スティックには半径方向のデッドゾーンを適用する。[残響の谷の操作](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/controls.rs)・[操作の記録と状態の照合](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)
 
 マウス位置はクライアント領域の物理ピクセルで、未取得時は `None`。相対移動は `motion()`、行とピクセルを別々に累積したスクロールは `wheel()` で読む。`sample` のコールバックは読み取り専用で、終了時に `actions()` の押下・解放と両方の移動量をまとめて消費する。ドラッグを扱う UI は `PointerCapture` に対象と開始ボタンを保存し、同じボタンの解放または `Cancel` まで領域外でもその対象に送る。フォーカス喪失時は UI のキャプチャをキャンセルし、デバイス側も保留中の変化・位置・軸値を破棄する。
 
@@ -337,7 +337,7 @@ WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄�
 
 ## カメラのポスト処理
 
-ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer-pbr/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](../../examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](../../examples/echoes-of-the-valley/docs/rendering.md#camera-post)を参照。
+ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer-pbr/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#camera-post)を参照。
 
 1. `PostProcessSettings` と `PostProcessVolume` を Rust で指定するか、`profile-serde` を有効にした Renderer の型へ JSON を読み込む。`PostProcessProfile::new` が有限値、レンズと露出の範囲、領域寸法を検査する。領域は優先度の小さい順、同順位なら入力順に適用する。球と軸平行ボックスの内側は重み 1、外側は表面から `blend` m まで滑らかに 0 に落とす。領域ごとに色調、露出補正、ブルーム強度を上書きできる。
 2. 準備時に `PostProcessPrograms::import` へプロファイル、形式、シェーダーの読み込み関数を渡す。`SceneAssets::with_post_programs` と `with_display_programs` を使う。GTAO、SSR、被写界深度、ブラーとフレアには透視投影・1 サンプルの深度を使う。ブラーにはさらに `with_temporal_programs` が必要で、時間的 AA が不要なら `TemporalPrograms::atmosphere_only` を選べる。
@@ -358,7 +358,7 @@ WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄�
 描画側はその時刻の発生記録を読む。提示の再試行、同じ時刻の複数カメラ、停止中の再描画で二重に発生しない。
 GPU の結果をゲームの判定やセーブには使わない。従来の `Effects` は任意の値の寿命を管理する独立した API である。
 
-1. `VfxAsset` を Rust で作り `VfxLibrary::new` に渡すか、[残響の谷の定義](../../examples/echoes-of-the-valley/vfx.json)と同じ JSON を `from_json` に渡す。1 ライブラリにつき 1 枚の RGBA アトラスを使う。ロード時に `validate_atlas` で素材 ID と寸法を確認する。`rect` は正規化した左上と幅・高さで、`frames` 枚を横に並べる。
+1. `VfxAsset` を Rust で作り `VfxLibrary::new` に渡すか、[残響の谷の定義](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/vfx.json)と同じ JSON を `from_json` に渡す。1 ライブラリにつき 1 枚の RGBA アトラスを使う。ロード時に `validate_atlas` で素材 ID と寸法を確認する。`rect` は正規化した左上と幅・高さで、`frames` 枚を横に並べる。
 2. 共有するライブラリ、`VfxCapacity`、1 秒の tick 数から `VfxWorld` を作る。`play(名前, 所有者, 位置, seed)` は遅延ゼロの発生をその場で処理する。`set_transform` と `set_angle` で位置と角度を渡す。移動を反映した後に `tick` を 1 回呼ぶ。ワールドと UI は別々に進められる。
 3. `stop` で新規発生を止め、既存の粒子は寿命まで残す。`cancel_owner` で所有者の演出を即時に消す。画面遷移で全てを消すには `clear` を使う。古いハンドルや別ワールドのハンドルは再利用した枠に作用しない。
 4. `VfxPrograms::import` で使用 API の検証済みシェーダー 5 個とワールド、画面レイヤーごとの容量を渡し、`SceneAssets::with_vfx_programs` で予約する。各ワールドを `VfxLayer` に預け、常駐アトラスをフレームの Graph に取り込む。シーンは `Frame::draw_scene_vfx`、画面は `draw_vfx_overlay` で描く。HUD を挟む場合は前後の順にレイヤー容量を指定する。独自 Graph には `VfxPrograms::reserve` と `VfxLayer::draw_world`、`draw_screen` を使う。
@@ -367,7 +367,7 @@ GPU の結果をゲームの判定やセーブには使わない。従来の `Ef
 
 `local` で発生済みの粒子を発生源の移動に追従させる。リボンはワールド座標の過去の位置を結び、同じ位置の連続標本は省く。各線分と各デカールは粒子枠を 1 つずつ使う。容量の既定値は再生 128 件、発生記録 128 件、粒子 4,096 個。再生枠不足なら `PlayError::Full`、発生記録・粒子枠不足なら新しい発生分を制限する。`stats()` の `rejected` と `dropped` で区別できる。`recorded_draws()` は GPU で可視数がゼロになる間接コマンドも数える。
 
-[描画と同期の設計](vulkan.md#game-vfx)・[実装例と調整](../../examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[計測結果](../verification/renderer.md#game-vfx)
+[描画と同期の設計](vulkan.md#game-vfx)・[実装例と調整](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[計測結果](../verification/renderer.md#game-vfx)
 
 <a id="game-audio"></a>
 

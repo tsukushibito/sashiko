@@ -666,10 +666,12 @@ fn modify(
             depth,
             speed,
         } => {
+            let depth = depth.at(hit);
+            let speed = speed.at(hit);
             s.elevation = hit.level(levels) - depth;
             s.cover = [0; 5];
             s.material = [30, 20, 0, 205];
-            s.river_depth = *depth;
+            s.river_depth = depth;
             s.flow = hit.tangent.map(|v| v * speed);
         }
         Smooth | Protect { .. } | Restore => unreachable!(),
@@ -848,7 +850,7 @@ impl<'a> Raster<'a> {
                     // The banks meet the same water surface as the centreline.
                     // Interpolating depth alone would put water up the banks.
                     cell.sample.river_depth =
-                        (hit.level(levels) - cell.sample.elevation).clamp(0., *depth);
+                        (hit.level(levels) - cell.sample.elevation).clamp(0., depth.at(&hit));
                     if cell.sample.river_depth == 0. {
                         cell.sample.flow = [0.; 2];
                     }

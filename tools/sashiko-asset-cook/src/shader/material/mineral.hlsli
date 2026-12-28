@@ -8,6 +8,7 @@ struct MineralPlane {
     float4 albedo;
     float4 relief;
     float4 weather;
+    float4 crust;
 };
 MineralPlane mineral_plane(float2 p,float2 dx,float2 dy,float width,
         Texture2D<float4> color,SamplerState cs,uint ct,
@@ -20,6 +21,11 @@ MineralPlane mineral_plane(float2 p,float2 dx,float2 dy,float width,
     // Staining has a larger physical scale than individual quartz grains.
     UvGradient broad = {p*.283,dx*.283,dy*.283};
     a.weather=material_texel(weather,ws,wt,broad);
+    // At river level, cushions of moss break into irregular tufts long
+    // before individual crystals become visible. Use the same metric chart
+    // but keep their footprint independent of the metre-wide runoff mask.
+    UvGradient fine = {p*3.32,dx*3.32,dy*3.32};
+    a.crust=material_texel(weather,ws,wt,fine);
     return a;
 }
 
@@ -58,6 +64,7 @@ MaterialClosure mineral_surface(MaterialClosure bed,MaterialFrame f,
     MineralPlane z=mineral_plane(p.xy,dx.xy,dy.xy,width,color,cs,ct,relief,rs,rt,weather,ws,wt);
     float4 albedo=x.albedo*w.x+y.albedo*w.y+z.albedo*w.z;
     float4 masks=x.weather*w.x+y.weather*w.y+z.weather*w.z;
+    float4 tufts=x.crust*w.x+y.crust*w.y+z.crust*w.z;
     float2 cavity=x.relief.zw*w.x+y.relief.zw*w.y+z.relief.zw*w.z;
     MaterialClosure rock=material_base(f,float3(0.,0.,1.),1.,0.,.7,1.52,1.,1.,cavity.y,0.,0u,.7);
 #ifndef SASHIKO_DIAG_NO_NORMAL
@@ -119,12 +126,40 @@ MaterialClosure mineral_surface(MaterialClosure bed,MaterialFrame f,
     stone*=lerp(1.0.xxx,float3(.29,.30,.38),wash);
     stone*=lerp(1.0.xxx,float3(.81,.70,.67),oxide*wall*source);
     stone=lerp(stone,float3(.117,.103,.082),sediment*.68);
-    stone=lerp(stone,lerp(float3(.134,.152,.103),float3(.026,.041,.013),saturate(retained+damp)),lichen);
+    // Keep mineral contrast across a damp, weathered rind. Mica and
+    // quartz remain visible through thin lichen. A carpet of moss holds
+    // water, but its raised tips scatter more broadly than bare, wet stone.
+    float rind=smoothstep(.37,.68,age)*smoothstep(.04,.20,damp+.17*retained);
+    float grain=dot(albedo.rgb,float3(.2126,.7152,.0722));
+    float quartz=smoothstep(.26,.45,grain);
+    float fissure=saturate((.57-cavity.x)*2.3 + .23*masks.g);
+    float speckle=saturate(.29+2.1*(grain-.17)+.26*cavity.x);
+    float pores=saturate(.49*tufts.r+.84*tufts.g+.43*tufts.b+.63*tufts.a-.19);
+    float growth=colony+.22*ledge+.16*retained+.17*fissure+.52*pores-.40*speckle;
+    float cushion=smoothstep(.448,.653,growth)*ledge*rind*(1.-smoothstep(.42,.61,damp));
+    float3 grey=lerp(stone,grain.xxx,.38);
+    grey*=lerp(.35,.89,quartz)*(.87+.36*speckle)*(1.-.56*fissure);
+    grey*=lerp(1.08,.38,pores);
+    float scales=smoothstep(.615,.78,.72*tufts.r+.75*tufts.b+.37*quartz+.14*ledge);
+    grey=lerp(grey,float3(.32,.31,.26)*(.59+.65*speckle),scales*.62);
+    stone=lerp(stone,grey,rind);
+    float3 crust_colour=lerp(float3(.134,.152,.103),float3(.026,.041,.013),saturate(retained+damp));
+    stone=lerp(stone,crust_colour*(.46+.92*speckle),lichen*(1.-.54*rind));
+    float shoots=saturate(1.37*speckle+.29*tufts.b-.79*pores-.45*fissure+.16);
+    float3 mat=lerp(float3(.013,.019,.004),float3(.125,.151,.021),shoots);
+    stone=lerp(stone,mat*(.54+.82*crust.g+.48*runoff.b+.36*tufts.r),cushion);
+    rock.ao*=1.-.39*pores*rind;
     float cover=saturate(site.x-1.);
     float breakUp=.77*(masks.g-.3)+.42*(cavity.x-.48)+.48*(crust.g-.32);
     float coat=smoothstep(.05,.97,cover+breakUp*cover*(1.-cover)*3.5);
     rock.diffuse=stone*lerp(1.,.48,wet)*lerp(1.,.71,wick);
     rock.rough=lerp(saturate(albedo.a+.12*lichen),.21+.25*lichen+.14*albedo.a-.067*wash,wet);
+    float meniscus=smoothstep(.446,.54,damp+.064*fissure-.057*quartz-.054*pores);
+    float film_on_stone=max(film,meniscus);
+    float dry=saturate(albedo.a+.09+.14*fissure);
+    float polished=.37+.18*fissure+.12*lichen+.15*pores+.04*speckle;
+    rock.rough=lerp(rock.rough,lerp(dry,polished,film_on_stone),rind);
+    rock.rough=lerp(rock.rough,.86-.12*film,cushion);
     rock.diffuse_rough=rock.rough;
     // At a buried rim the neighbouring terrain evaluates these same
     // samples with the same grain chart, including the gravel normal.

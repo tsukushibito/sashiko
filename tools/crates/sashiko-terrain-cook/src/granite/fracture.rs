@@ -6,6 +6,7 @@ struct Block {
     faces: Vec<(Vec3, f32)>,
     split: Option<(Vec3, f32)>,
     age: f32,
+    rolled: bool,
     bedded: bool,
     joints: [(Vec3, f32); 3],
 }
@@ -72,7 +73,8 @@ impl Block {
                 faces.push((n, bevel + 0.30 * rand(93 + 4 * k)));
             }
         }
-        let split = (!index.is_multiple_of(3)).then(|| {
+        let rolled = RIVER_STONES.contains(&index);
+        let split = (!rolled && !index.is_multiple_of(3)).then(|| {
             let n = if index % 3 == 1 {
                 Vec3::new(1., dip + 0.09, 0.25 * rand(7) - 0.12)
             } else {
@@ -90,6 +92,7 @@ impl Block {
             faces,
             split,
             age,
+            rolled,
             bedded,
             joints,
         }
@@ -135,6 +138,37 @@ impl Block {
     // Star-shaped fragments guarantee a closed sheet even on the fracture
     // plane. The reciprocal of the support distance is a maximum of planes.
     fn vertex(&self, d: Vec3, side: f32) -> Vec3 {
+        if self.rolled {
+            // Preferential wear on convex corners rounds the joints into a
+            // continuous shell. Every LOD, shadow, ray and collision proxy
+            // evaluates this same radial field, including on cube seams.
+            let p = d.normalize_or_zero();
+            let power = 2.14 + 0.94 * unit(self.seed ^ 34);
+            let radius = 0.47
+                / p.to_array()
+                    .map(|v| v.abs().powf(power))
+                    .iter()
+                    .sum::<f32>()
+                    .powf(power.recip());
+            // The last few remnants of a planar fracture survive transport.
+            // Round the transition by a few percent of the stone diameter.
+            // The smooth cap keeps the contour continuous at every LOD.
+            let mut trim = 0_f32;
+            for &(normal, height) in &self.faces {
+                let excess = p.dot(normal) * radius - height;
+                let overlap = (0.046 - (trim - excess).abs()).max(0.);
+                trim = trim.max(excess) + overlap * overlap / (4. * 0.046);
+            }
+            let radius = radius - 0.78 * trim;
+            let broad = noise(self.seed ^ 75, p * 1.38);
+            let chips = noise(self.seed ^ 40, p * 3.82);
+            let fines = noise(self.seed ^ 183, p * 9.4);
+            let (axis, h) = self.joints[0];
+            let vein = (p.dot(axis) - h + 0.12 * chips).abs();
+            let wear =
+                0.15 * broad + 0.059 * chips + 0.023 * fines - 0.072 * smooth(1. - vein / 0.10);
+            return p * (radius * (1. + wear)) + Vec3::new(0.067 * p.y(), 0., 0.035 * p.x());
+        }
         let origin = self
             .split
             .map_or(Vec3::ZERO, |(n, h)| n * (h * 0.5 + side * 0.24));
@@ -292,7 +326,7 @@ fn deviation(fine: &Surface, low: &Surface, n: usize, m: usize) -> f32 {
 }
 
 pub fn prototype(seed: u64, index: usize, weathering: f32) -> io::Result<RockPrototype> {
-    if index >= PROTOTYPES || !(0. ..=1.).contains(&weathering) {
+    if index >= RIVER_STONES.end || !(0. ..=1.).contains(&weathering) {
         return Err(invalid("invalid rock prototype settings"));
     }
     let block = Block::new(seed, index, weathering);

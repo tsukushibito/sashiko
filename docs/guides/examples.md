@@ -1,24 +1,24 @@
 # サンプルゲームと機能別の検証
 
-リポジトリのルートで `cargo sashiko list` を実行すると、公開サンプル「残響の谷」の場所と操作が分かります。エンジンの一部を確認したいときは `cargo sashiko list --verification` で検証用プロジェクトを探します。どちらも一覧を表示するだけで、ゲームや素材の変換は起動しません。
+リポジトリのルートで `cargo sashiko list` を実行すると、サンプルと対応する操作が分かります。
+`cargo sashiko list --verification` では検証用プロジェクトを探せます。どちらも一覧を表示するだけです。
 
-<a id="echoes-of-the-valley"></a>
+## 雨を曳く鹿
 
-## 残響の谷
-
-Windows の三人称ゲームです。[起動と遊び方](../../examples/echoes-of-the-valley/docs/play.md)でフォント、樹木、音源を取得し、[素材を変換](assets.md)して、返されたゲーム素材の場所を `$game` に設定してから起動します。
+[初夏の里山で神鹿を追うゲーム](../design/rainbound-hart.md)の[プロジェクト](../../examples/rainbound-hart/README.md)です。
+猟師を操作して蹄の跡を追い、神鹿の角に刺さった黒い矢を祓います。画面は Windows x64 の D3D12 と Vulkan に対応しています。
+最初に[里山の生成手順](../../examples/rainbound-hart/README.md#ソースから起動する)で `$assets` を用意します。
 
 ```powershell
-cargo sashiko --project examples/echoes-of-the-valley run --assets $game
+cargo sashiko --project examples/rainbound-hart doctor --json
+cargo sashiko --project examples/rainbound-hart run --assets $assets
+cargo sashiko --project examples/rainbound-hart run --assets $assets -- --check
 ```
 
-<a id="world-review"></a>
-<a id="gui-hud-terminal"></a>
-
-- [ワールド編集と提案の採否](../../examples/echoes-of-the-valley/docs/review.md)では地形を変え、木や岩を配置します。
-- [入力と再生](../../examples/echoes-of-the-valley/docs/inspection.md)では同じ経路でゲームの状態を調べます。
-- [森林、画面効果、HUD と端末](../../examples/echoes-of-the-valley/docs/rendering.md)ではカメラや描画設定を比較します。
-
+WASD で移動し、F で注目、J を押して離すと射ます。[遊び方と全操作](../../examples/rainbound-hart/README.md#遊び方)。
+`--check` は画面なしで通し検査、`--demo` は画面付きの自動操作です。
+ゲームは公開データを読み取るだけです。[Terrain Lab](terrain-lab.md) で地形の制作を、[terrain-walk](terrain-runtime.md) で歩行の確認を続けられます。
+描画の QA や性能計測には、以下の検証用プロジェクトを使います。
 <a id="frame-scene"></a>
 
 ## 描画機能を一つだけ調べる

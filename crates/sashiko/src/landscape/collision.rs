@@ -6,6 +6,52 @@ use std::collections::BTreeMap;
 pub(super) mod columns;
 pub(super) mod stream;
 
+/// One bounded BVH, shared by both query worlds across sector changes.
+/// A span must not disappear when its midpoint leaves the local window.
+pub(super) struct Structures {
+    pub(super) mesh: PreparedStaticMesh,
+    pub(super) top: f32,
+    columns: columns::Columns,
+    collider: crate::physics::ColliderId,
+}
+
+impl Structures {
+    pub(super) fn prepare(
+        blocks: &[crate::terrain::TerrainBlock],
+        grid: crate::terrain::TerrainGrid,
+        world: &mut PhysicsWorld,
+    ) -> Result<Option<Self>> {
+        if blocks.is_empty() {
+            return Ok(None);
+        }
+        let mut vertices = Vec::with_capacity(blocks.len() * 8);
+        let mut triangles = Vec::with_capacity(blocks.len() * 12);
+        let mut top = f32::NEG_INFINITY;
+        let mut columns = columns::Columns::empty(grid);
+        for block in blocks {
+            let offset = vertices.len() as u32;
+            let corners = block.corners();
+            columns.include(corners);
+            for v in corners {
+                top = top.max(v.y());
+                vertices.push(v);
+            }
+            for face in crate::terrain::TerrainBlock::FACES {
+                let [a, b, c, d] = face.map(|i| offset + i as u32);
+                triangles.extend([[a, b, c], [a, c, d]]);
+            }
+        }
+        let mesh = PreparedStaticMesh::new(Pose3::IDENTITY, &vertices, &triangles)?;
+        let collider = mesh.install(world)?.1;
+        Ok(Some(Self {
+            mesh,
+            top,
+            columns,
+            collider,
+        }))
+    }
+}
+
 /// Sweep the authored horizontal sections in the same frame as the
 /// render instance. Sink the first row to avoid a gap on a slope.
 pub(super) fn stem(
@@ -147,9 +193,28 @@ impl TerrainRuntime {
             .ray(from, delta, Bodies::Fixed)
             .filter(|h| self.physics.rock_colliders.contains(&h.collider))
     }
+    /// Closed spans and roofs stay resident even at a sector crossing.
+    pub fn structure_hit(&self, from: Vec3, delta: Vec3) -> Option<crate::physics::Hit> {
+        let s = self.physics.structures.as_ref()?;
+        if !s.columns.touches(from, from + delta) {
+            return None;
+        }
+        self.physics
+            .world
+            .ray(from, delta, Bodies::Fixed)
+            .filter(|h| h.collider == s.collider)
+    }
     /// Local rain sampling starts a few metres above the camera. Do not
     /// seed artificial drops between an overhanging roof and the ground.
     pub fn sheltered(&self, point: Vec3) -> bool {
+        if let Some(s) = &self.physics.structures
+            && point.y() <= s.top
+            && self
+                .structure_hit(point, Vec3::Y * (s.top - point.y() + 0.1))
+                .is_some()
+        {
+            return true;
+        }
         let ceiling = self.local().map_or(self.physics.highest_rock, |l| l.top);
         point.y() <= ceiling
             && self

@@ -2,6 +2,10 @@
 use crate::TerrainGrid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+mod block;
+pub use block::{BlockFinish, TerrainBlock};
+mod surround;
+pub use surround::{TerrainRing, TerrainSurround};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -13,6 +17,15 @@ pub struct TerrainLayout {
     pub daylight: Option<Daylight>,
     pub probes: Option<ProbeSite>,
     pub rocks: Vec<Boulder>,
+    /// Fixed world-space solids, e.g. bridge decks and simple buildings.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<TerrainBlock>,
+    /// Bounded area of detailed bed load and local flow around solid rocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<StreamReach>,
+    /// Optional low-resolution terrain outside the simulation grid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surround: Option<TerrainSurround>,
     pub plants: Vec<Plant>,
     /// A tree instanced with its own materials and local bark.
     /// Other plants share the static terrain atlas.
@@ -25,6 +38,25 @@ pub struct TerrainLayout {
     pub woodland: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meadow: Option<crate::Meadow>,
+}
+
+/// World-space detail window. The actual water sheet sets the wet limits.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamReach {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub seed: u32,
+}
+
+impl StreamReach {
+    /// Signed distance to the nearest side within the window.
+    pub fn margin(self, [x, z]: [f32; 2]) -> f32 {
+        (x - self.min[0])
+            .min(self.max[0] - x)
+            .min(z - self.min[1])
+            .min(self.max[1] - z)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -188,6 +220,7 @@ impl TerrainLayout {
         {
             return Err("invalid rock placement");
         }
+        self.validate_scenery(g)?;
         let mut ids = BTreeSet::new();
         if self.plants.len() > Self::PLANT_CAPACITY
             || self
@@ -242,6 +275,23 @@ impl TerrainLayout {
             if !(1..=Self::GROVE_CAPACITY).contains(&count) {
                 return Err("missing grove instances or too many trees");
             }
+        }
+        Ok(())
+    }
+
+    pub fn validate_scenery(&self, g: TerrainGrid) -> Result<(), &'static str> {
+        if self.surround.as_ref().is_some_and(|s| !s.valid()) {
+            return Err("invalid outer terrain rings");
+        }
+        if let Some(r) = self.stream
+            && (!g.contains(r.min)
+                || !g.contains(r.max)
+                || !(0..2).all(|i| (1.0..=96.0).contains(&(r.max[i] - r.min[i]))))
+        {
+            return Err("invalid detailed stream extent");
+        }
+        if self.blocks.len() > TerrainBlock::LIMIT || !self.blocks.iter().all(|b| b.valid(g)) {
+            return Err("invalid solid placement or capacity");
         }
         Ok(())
     }
