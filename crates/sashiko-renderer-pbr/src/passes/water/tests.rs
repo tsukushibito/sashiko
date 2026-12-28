@@ -7,6 +7,7 @@ fn rejected_face_does_not_leave_an_incomplete_triangle() {
         bed: [0.; 3],
         river_level: 0.1,
         current: [0.; 2],
+        aeration: 0.,
     };
     let x = WaterVertex {
         bed: [1., 0., 0.],
@@ -21,6 +22,12 @@ fn rejected_face_does_not_leave_an_incomplete_triangle() {
         ..z
     };
     assert!(mesh.triangle([v, x, bad], None).is_err());
+    for aeration in [-0.01, 1.01, f32::NAN] {
+        assert!(
+            mesh.triangle([v, x, WaterVertex { aeration, ..z }], None)
+                .is_err()
+        );
+    }
     assert!(mesh.triangle([v, x, z], Some(MAX_BASINS as u32)).is_err());
     assert!(mesh.vertices.is_empty() && mesh.indices.is_empty());
     let bounds = Bounds::new([0.; 3], [1.; 3]).unwrap();
@@ -37,6 +44,7 @@ fn adjacent_faces_reuse_only_identical_corners_in_draw_order() {
         bed: [x, 0., z],
         river_level: 0.1,
         current: [0.; 2],
+        aeration: 0.,
     });
     mesh.triangle([a, b, c], None).unwrap();
     mesh.triangle([c, b, d], None).unwrap();
@@ -56,6 +64,10 @@ fn adjacent_faces_reuse_only_identical_corners_in_draw_order() {
     mesh.triangle([c, b, d], Some(1)).unwrap();
     assert_eq!(mesh.indices, [0, 1, 2, 2, 1, 3, 0, 1, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(mesh.vertices.len(), 11);
+    mesh.triangle([a, b, WaterVertex { aeration: 1., ..c }], None)
+        .unwrap();
+    assert_eq!(&mesh.indices[15..], &[0, 1, 11]);
+    assert_eq!(mesh.vertices.len(), 12);
 }
 
 #[test]

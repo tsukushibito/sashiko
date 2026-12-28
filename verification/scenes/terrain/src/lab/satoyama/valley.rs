@@ -5,6 +5,8 @@ use sashiko::terrain::TerrainLayout;
 use sashiko_world_cook::terrain::TerrainLayer;
 
 mod relief;
+mod stream;
+pub use stream::{STREAM_STEPS, stream_run};
 mod structures;
 mod surround;
 mod woods;
@@ -17,7 +19,7 @@ pub fn document() -> Result<TerrainDocument> {
 }
 
 /// Stations after the existing meadow camera, in travel order.
-pub const VIEWS: usize = 8;
+pub const VIEWS: usize = 12;
 
 pub fn views(scene: &TerrainLayout) -> Option<&[sashiko::terrain::CameraSite]> {
     scene.surround.as_ref()?;
@@ -26,6 +28,7 @@ pub fn views(scene: &TerrainLayout) -> Option<&[sashiko::terrain::CameraSite]> {
 
 fn stations(land: &TerrainSnapshot) -> Result<[sashiko::terrain::CameraSite; VIEWS]> {
     use sashiko::terrain::CameraSite;
+    let (pool, downstream) = stream_run(168);
     let site = |x, z, h| -> Result<[f32; 3]> {
         Ok([
             x,
@@ -45,11 +48,12 @@ fn stations(land: &TerrainSnapshot) -> Result<[sashiko::terrain::CameraSite; VIE
             target: [12., 1., 68.],
         },
         CameraSite {
-            eye: site(88., -36., 1.69)?,
+            // Match the two survey plates even after regrading the bed.
+            eye: [88., 1.7945745, -36.],
             target: [112., 1.55, -42.],
         },
         CameraSite {
-            eye: site(61., -15., 1.72)?,
+            eye: [61., 1.3044609, -15.],
             target: [66., 0.72, 2.],
         },
         CameraSite {
@@ -67,6 +71,22 @@ fn stations(land: &TerrainSnapshot) -> Result<[sashiko::terrain::CameraSite; VIE
         CameraSite {
             eye: [-175., 120., 343.],
             target: [16., 11., 19.],
+        },
+        CameraSite {
+            eye: pool.to_array(),
+            target: downstream.to_array(),
+        },
+        CameraSite {
+            eye: [95.65, 0.88, -31.23],
+            target: [98.18, 0.06, -32.55],
+        },
+        CameraSite {
+            eye: [71.2, 0.22, -18.32],
+            target: [77.35, -0.51, -24.1],
+        },
+        CameraSite {
+            eye: [65.65, DECK + 1.58, 0.58],
+            target: [65., -0.32, -10.7],
         },
     ])
 }
@@ -242,22 +262,17 @@ impl Valley {
             );
         }
         doc.layers.push(roads);
-        let river = line(CHANNEL, 8.4, 0.225);
+        let (river, profile) = stream::river();
+        // Resolve the exact same underwater triangles for placement and shipping.
+        doc.scene.stream = Some(stream::WINDOW);
         let stream = GrassStroke {
-            path: river.polyline().collect(),
+            // Keep the original floodplain outline for woodland and geology.
+            path: line(CHANNEL, 8.4, 0.225).polyline().collect(),
             radius: 5.35,
             paint: GrassPaint::Exclude(true),
         };
         let mut channel = TerrainLayer::new(5, "渓流から集落へ");
-        stroke(
-            &mut channel,
-            river,
-            TerrainEffect::River {
-                levels: CHANNEL.iter().map(|p| p[2]).collect(),
-                depth: 0.81,
-                speed: 1.55,
-            },
-        );
+        stroke(&mut channel, river, profile);
         doc.layers.push(channel);
         Ok(Self { lanes, stream })
     }
@@ -292,6 +307,7 @@ impl Valley {
             });
         }
         relief::boulders(doc, land.surface(), &self.stream)?;
+        stream::dress(doc, bed, &river)?;
         structures::build(&mut doc.scene);
         doc.scene.cameras.extend(stations(land.surface())?);
         Ok(())

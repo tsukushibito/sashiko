@@ -46,7 +46,8 @@ fn stage_bed(
         let water = std::thread::Builder::new()
             .name("terrain-channel".into())
             .spawn_scoped(scope, || {
-                geometry::channel(detail, river).map_err(|e| e.to_string())
+                geometry::channel(detail, river, old.scene.stream, old.rocks.as_deref())
+                    .map_err(|e| e.to_string())
             })?;
         edit_timing::step("habitat");
         let habitat = old.edited_habitat(detail, drainage, &changes)?;

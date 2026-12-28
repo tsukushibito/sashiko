@@ -14,3 +14,9 @@ float3 extinction(float3 clear_a,float3 clear_s,float3 silt_absorb,float3 silt_s
 float3 beer(float3 sigma,float distance_m) {
     return exp(-max(distance_m,0.)*sigma);
 }
+// A radiance ray leaves a scattering or diffuse substrate in water.
+// Snell's law changes the projected solid angle at the exit interface.
+// The Fresnel term alone would conserve flux but overstate radiance.
+float leaving_transmission(float ior,float reflected) {
+    return (1.-reflected)/(ior*ior);
+}

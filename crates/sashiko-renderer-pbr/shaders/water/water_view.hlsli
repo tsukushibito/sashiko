@@ -14,5 +14,5 @@ cbuffer WaterView : register(WATER_VIEW) {
     float4 inspection;  // river and pool tokens, debug channel, camera Y
     float4 shore;       // capillary height on soil and gravel, ripple centre
     float4 substrate;   // detail scale, grain amplitude, chart enabled
-    float4 optical_flags; // screen reflection enabled, reserved
+    float4 optical_flags; // screen reflection, local XZ, inverse local scale
 };

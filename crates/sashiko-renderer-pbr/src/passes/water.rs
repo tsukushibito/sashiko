@@ -59,6 +59,7 @@ const SKY: &str = "water sky";
 const RANGE: &str = "water depth bounds";
 const RESOLVE: &str = "water optics";
 const COLOR: &str = "water radiance";
+const REACTIVE: &str = "water temporal reactivity";
 const DEPTH: &str = "water resolved depth";
 const CONTEXT: &str = "water view";
 const LEVELS: &str = "water basins";
@@ -150,6 +151,8 @@ pub struct WaterVertex {
     pub bed: [f32; 3],
     pub river_level: f32,
     pub current: [f32; 2],
+    /// Unitless bow wave and wake strength in [0, 1], beside the flow vector.
+    pub aeration: f32,
 }
 /// Build a registered, indexed water mesh once per terrain revision.
 #[derive(Default)]
@@ -179,12 +182,15 @@ impl WaterMesh {
                 v.river_level,
                 v.current[0],
                 v.current[1],
-                0.,
+                v.aeration,
                 basin.map_or(-1., |i| i as f32),
             ]
         });
         if !records.as_flattened().iter().all(|n| n.is_finite()) {
             return Err(GraphError::invalid_input("non-finite water vertex"));
+        }
+        if vertices.iter().any(|v| !(0. ..=1.).contains(&v.aeration)) {
+            return Err(GraphError::invalid_input("invalid water aeration"));
         }
         for record in records {
             // Adjacent bed faces tend to share an edge. Keep the search local
@@ -364,6 +370,13 @@ pub struct WaterSurface<'a> {
     pub mesh: MeshHandle,
     pub levels: &'a WaterLevels,
     pub terrain: &'a ImportImage,
+    /// Optional square bound of the local reflection columns in mip 1.
+    /// World minimum X, minimum Z, side length in metres. Mip 0 always
+    /// retains the original bed elevation used by the wetting model.
+    /// Each column holds bottom and top elevation, signed reflectance
+    /// (positive foliage, negative solid) and coverage. Premultiply the
+    /// first three channels by coverage for filtering across gaps.
+    pub reflection_window: Option<[f32; 3]>,
     pub bank: Option<WaterBank<'a>>,
     pub origin: [f32; 2],
     pub size: [f32; 2],
@@ -386,10 +399,9 @@ pub struct WaterSurface<'a> {
     pub view: WaterView,
 }
 impl WaterSurface<'_> {
-    /// Pack a terrain fallback texel with reflectance and metric elevation.
-    pub fn land_texel(rgb: [f32; 3], height: f32) -> [u8; 8] {
-        let [r, g, b] = rgb;
-        [r, g, b, height]
+    /// Encode a terrain, local reflector or bank-chart texel as RGBA16F.
+    pub fn pack_texel(channels: [f32; 4]) -> [u8; 8] {
+        channels
             .map(|v| half::f16::from_f32(v).to_le_bytes())
             .as_flattened()
             .try_into()
@@ -423,6 +435,23 @@ impl WaterSurface<'_> {
             [b.uv_scale[0], b.uv_scale[1], b.amplitude_m, 1.]
         } else {
             [0.; 4]
+        };
+        let local = match self.reflection_window {
+            Some([x, z, d])
+                if x.is_finite()
+                    && z.is_finite()
+                    && d.is_finite()
+                    && d > 0.
+                    && self.terrain.desc().mip_levels >= 2 =>
+            {
+                [x, z, d.recip()]
+            }
+            Some(_) => {
+                return Err(GraphError::invalid_input(
+                    "invalid water reflection coverage",
+                ));
+            }
+            None => [0.; 3],
         };
         let [x, y, z] = view.eye();
         let density = (PATCH / 16) as f32 / Self::PATCH_M;
@@ -459,7 +488,12 @@ impl WaterSurface<'_> {
                 self.ripple_center[1],
             ],
             substrate,
-            [u8::from(self.screen_reflections) as f32, 0., 0., 0.],
+            [
+                u8::from(self.screen_reflections) as f32,
+                local[0],
+                local[1],
+                local[2],
+            ],
         ];
         if !params.as_flattened().iter().all(|x| x.is_finite()) {
             return Err(GraphError::invalid_input("non-finite water inputs"));

@@ -12,14 +12,17 @@ use sashiko_renderer_pbr::{
 use std::{sync::Arc, time::Instant};
 
 mod compact;
+pub(super) mod joinery;
 mod minerals;
 mod surround;
+mod swatches;
 pub use minerals::Minerals;
 
 #[derive(Default)]
 pub(super) struct Scenery {
     pub structures: Option<MaterialHandle>,
     pub surround: Option<MaterialHandle>,
+    pub bed: Option<MaterialHandle>,
 }
 
 pub const ROCK_SIZE: usize = 1024;
@@ -122,6 +125,7 @@ pub struct Baked {
     // Preserve the matching offscreen terrain and grain coordinates. A
     // local brush edit need not query every triangle in the watershed.
     pub horizon: Vec<[u8; 8]>,
+    reflection_window: Option<[f32; 3]>,
     pub chart: Vec<[u8; 8]>,
     pub variation: std::sync::Arc<[i8]>,
     pub bank: Vec<f32>,
@@ -130,7 +134,7 @@ pub struct Baked {
     pub extra: Vec<u8>,
 }
 
-fn noise(x: f32, y: f32) -> f32 {
+pub(super) fn noise(x: f32, y: f32) -> f32 {
     let value = |x: u32, y: u32| {
         let mut n = x.wrapping_mul(0x237b_f2a5) ^ y.wrapping_mul(0x8235_db87);
         n = (n ^ (n >> 16)).wrapping_mul(0x7feb_352d);
@@ -190,6 +194,7 @@ impl Baked {
             color: vec![0; rw * rh * 4],
             cover: vec![0; cw * ch * 4],
             horizon: vec![[0; 8]; rw * rh],
+            reflection_window: None,
             chart: vec![[0; 8]; rw * rh],
             variation: patches([cw, ch]).into(),
             bank: Vec::new(),
@@ -545,12 +550,12 @@ impl Baked {
         });
         let rgb = crate::terrain::GroundCover(weights).albedo(rgb, palette);
         let index = j * rw + i;
-        self.horizon[index] = WaterSurface::land_texel(rgb, y);
+        self.horizon[index] = WaterSurface::pack_texel([rgb[0], rgb[1], rgb[2], y]);
         let [u, v] = grain_chart(p);
         let compaction = self.cover[pixel + 1] as f32 / 255.;
         let retention = 1. - 0.34 * f - 0.09 * compaction;
         self.chart[index] =
-            WaterSurface::land_texel([u - p[0] * 1.25, v + p[1] * 1.25, f], retention);
+            WaterSurface::pack_texel([u - p[0] * 1.25, v + p[1] * 1.25, f, retention]);
         Ok(())
     }
 
@@ -699,7 +704,7 @@ impl Baked {
                 weights.into(),
                 details.into(),
             ],
-            horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?.into(),
+            horizon: upload(renderer, self.horizon_desc(), self.horizon.as_flattened())?.into(),
             chart: upload(renderer, self.reflected(), self.chart.as_flattened())?.into(),
             field,
             baked: self,
@@ -853,6 +858,14 @@ impl Baked {
     fn reflected(&self) -> ImageDesc {
         let [x, y] = self.cells.map(|n| n as u32 * 2);
         ImageDesc::rgba16_float(x, y)
+    }
+    fn horizon_desc(&self) -> ImageDesc {
+        self.reflected()
+            .with_mip_levels(if self.reflection_window.is_some() {
+                2
+            } else {
+                1
+            })
     }
 }
 pub fn ravine_sky(moonlit: bool) -> Result<PreparedSky> {
@@ -1041,7 +1054,7 @@ impl Maps {
         materials: &mut Materials,
         (handles, outcrop, scenery): (&[MaterialHandle; 5], Option<MaterialHandle>, Scenery),
         (interactive, moonlit, plan): (bool, bool, Option<super::ground_pages::Plan>),
-        grass: &meadow::Grass,
+        (grass, woodland): (&meadow::Grass, Option<&WoodlandSource>),
     ) -> Result<Self> {
         let sky = ravine_sky(moonlit)?;
         let [w, h] = Atlas::EXTENT;
@@ -1058,6 +1071,12 @@ impl Maps {
         };
         let stone = read("stone")?;
         let mut baked = Baked::for_ground(ground, &stone)?;
+        // Woodland scenes use immutable terrain. Keep the residency,
+        // dimensions and all brush editing of the base level unchanged.
+        if let (Some(area), Some(source)) = (ground.scene.stream, woodland) {
+            baked.reflection_window =
+                Some(source.reflectors(area, ground, baked.cells, &mut baked.horizon));
+        }
         let names = [
             "soil",
             "soil_n",
@@ -1117,9 +1136,13 @@ impl Maps {
                 descs.push(desc);
                 (h, desc, r.tint)
             });
+        let stones = scenery.bed.map(|h| {
+            let colour = swatches::gravel_desc();
+            descs.push(colour);
+            (h, colour)
+        });
         let swatches = scenery.structures.map(|h| {
-            let colour = ImageDesc::rgba8_srgb(ground.scene.blocks.len() as u32, 1);
-            let normal = ImageDesc::rgba8(1, 1);
+            let [colour, normal] = joinery::descs(&ground.scene.blocks);
             descs.extend([colour, normal]);
             (h, colour, normal)
         });
@@ -1135,7 +1158,7 @@ impl Maps {
             descs.extend([
                 baked.tint(),
                 baked.mask(),
-                baked.reflected(),
+                baked.horizon_desc(),
                 baked.reflected(),
             ]);
         } else {
@@ -1145,7 +1168,7 @@ impl Maps {
                     baked.mask(),
                     baked.mask(),
                     baked.mask(),
-                    baked.reflected(),
+                    baked.horizon_desc(),
                     baked.reflected(),
                 ]);
             }
@@ -1301,6 +1324,7 @@ impl Maps {
                 ],
             )?;
         }
+        let pebble_normal = stones.as_ref().map(|_| tex("stone_n")).transpose()?;
         if let Some((handle, desc, tint)) = hills {
             let rgb = upload(renderer, desc, &surround::cover(tint))?;
             materials.bind_pbr(
@@ -1309,18 +1333,23 @@ impl Maps {
             )?;
             images.push(rgb);
         }
+        if let Some((handle, colour)) = stones {
+            let rgb = upload(renderer, colour, &swatches::gravel())?;
+            materials.bind_pbr(
+                handle,
+                &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal.unwrap())],
+            )?;
+            images.push(rgb);
+        }
         if let Some((handle, colour, normal)) = swatches {
-            let texels: Vec<u8> = ground
-                .scene
-                .blocks
-                .iter()
-                .map(|b| b.tint)
-                .flat_map(|[r, g, b]| [r, g, b, 255])
-                .collect();
+            let [texels, relief] = joinery::texels(&ground.scene.blocks);
             let rgb = upload(renderer, colour, &texels)?;
-            let flat = upload(renderer, normal, &[128, 128, 255, 255])?;
-            materials.bind_pbr(handle, &[("rock", fixed(&rgb)?), ("rock_n", fixed(&flat)?)])?;
-            images.extend([rgb, flat]);
+            let grain = upload(renderer, normal, &relief)?;
+            materials.bind_pbr(
+                handle,
+                &[("rock", fixed(&rgb)?), ("rock_n", fixed(&grain)?)],
+            )?;
+            images.extend([rgb, grain]);
         }
         let mut hdr = |name, desc| -> Result<_> {
             let tex = upload(renderer, desc, &source.read(&format!("{name}.hdr16"))?)?;
@@ -1495,6 +1524,9 @@ impl Maps {
             };
             ((w as u16 * 100 + 127) / 255) as u8
         })
+    }
+    pub(super) fn reflection_window(&self) -> Option<[f32; 3]> {
+        self.surface.baked.reflection_window
     }
     pub fn bank(&self) -> sashiko_renderer_pbr::passes::water::WaterBank<'_> {
         sashiko_renderer_pbr::passes::water::WaterBank {

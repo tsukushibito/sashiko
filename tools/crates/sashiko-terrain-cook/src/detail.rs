@@ -126,7 +126,15 @@ impl TerrainDocument {
         let refine = |[x, z]: [usize; 2]| {
             let wet = [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]
                 .map(|p| src.vertex(p).river_depth > 0.);
-            if wet.contains(&true) && wet.contains(&false) {
+            // Keep short waves, river gravel, and the collision bed on
+            // matching detailed faces even in a completely submerged cell.
+            if wet.contains(&true)
+                && (wet.contains(&false)
+                    || self
+                        .scene
+                        .stream
+                        .is_some_and(|r| r.margin(g.world([x, z])) >= -g.spacing()))
+            {
                 return DetailLevel::Eighth;
             }
             let center = g.world([x, z]).map(|v| v + 0.5 * g.spacing());

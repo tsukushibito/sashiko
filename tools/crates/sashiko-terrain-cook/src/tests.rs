@@ -196,8 +196,8 @@ fn protected_road_and_downhill_river_share_control_points() {
             3,
             TerrainEffect::River {
                 levels: vec![2., 1., 2.],
-                depth: 0.4,
-                speed: 1.
+                depth: 0.4.into(),
+                speed: 1.0.into()
             }
         )])
         .is_err()
@@ -207,8 +207,8 @@ fn protected_road_and_downhill_river_share_control_points() {
             3,
             TerrainEffect::River {
                 levels: vec![2., 1., 0.],
-                depth: 0.4,
-                speed: 1.,
+                depth: 0.4.into(),
+                speed: 1.0.into(),
             },
         )])
         .unwrap()
@@ -219,6 +219,55 @@ fn protected_road_and_downhill_river_share_control_points() {
     assert!(q.flow[0] > 0.);
     assert_eq!(r.surface().height([0.; 2]), Some(2.5));
     check_full(&r);
+}
+
+#[test]
+fn river_profile_uses_the_same_stations_for_depth_velocity_and_level() {
+    use RiverProfile::Knots;
+    let source = TerrainCook::new(document()).unwrap();
+    let draw = |depth, speed| Draw {
+        layer: 1,
+        stroke: TerrainStroke {
+            id: 1,
+            area: BrushPath {
+                points: vec![[-6., 0.], [0., 0.], [6., 0.]],
+                core: 0.4,
+                radius: 2.,
+                spline: false,
+            },
+            effect: TerrainEffect::River {
+                levels: vec![1.5, 1., 0.75],
+                depth,
+                speed,
+            },
+        },
+    };
+    for (depth, speed) in [
+        (Knots(vec![0.5, 0.3]), 1.0.into()),
+        (0.5.into(), Knots(vec![])),
+        (Knots(vec![0.4, 0., 0.35]), 1.0.into()),
+        (0.5.into(), Knots(vec![1., -0.1, 1.])),
+        (0.5.into(), Knots(vec![1., f32::NAN, 1.])),
+    ] {
+        assert!(source.apply(&[draw(depth, speed)]).is_err());
+    }
+    let layered = source
+        .apply(&[draw(Knots(vec![0.5, 0.25, 0.75]), Knots(vec![1., 2., 0.5]))])
+        .unwrap()
+        .cooked;
+    for (x, depth, level, speed) in [
+        (-6., 0.5, 1.5, 1.),
+        (-3., 0.375, 1.25, 1.5),
+        (0., 0.25, 1., 2.),
+        (3., 0.5, 0.875, 1.25),
+        (6., 0.75, 0.75, 0.5),
+    ] {
+        let q = layered.surface().query([x, 0.]).unwrap();
+        assert!((q.river_depth - depth).abs() < 1e-6);
+        assert!((q.elevation + depth - level).abs() < 1e-6);
+        assert!((q.flow[0] - speed).abs() < 1e-6 && q.flow[1].abs() < 1e-6);
+    }
+    check_full(&layered);
 }
 
 #[test]

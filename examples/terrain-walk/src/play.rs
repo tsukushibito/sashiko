@@ -85,6 +85,7 @@ pub fn run(
     asset: &TerrainAsset,
     mut ground: TerrainRuntime,
     mut feet: Vec3,
+    camera: Option<CameraSite>,
     args: &[String],
 ) -> Result<()> {
     let has = |key: &str| args.iter().any(|s| s == key);
@@ -159,7 +160,11 @@ pub fn run(
         )
     })
     .transpose()?;
-    let start = ground.scene.cameras.first().filter(|_| sky.0.is_some());
+    // A survey station supplies the heading, even when it is high above
+    // the terrain. The walker still starts on the ground or bridge deck.
+    let start = camera
+        .as_ref()
+        .or_else(|| ground.scene.cameras.first().filter(|_| sky.0.is_some()));
     let height = start.map_or(1.62, |c| (c.eye[1] - feet.y()).clamp(1.50, 1.74));
     let eye = feet + Vec3::Y * height;
     let lens = start.map_or(Lens::new(eye, 0.15, -0.28), |c| Lens {

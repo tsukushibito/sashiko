@@ -7,6 +7,7 @@ use crate::{
 };
 use geometry::{ROCK, SHRUB, SOIL};
 use sashiko_renderer_pbr::passes::water::{WaterImpulses, WaterLevels};
+mod stream;
 
 const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
 
@@ -457,6 +458,10 @@ impl Storm {
         }
         self.waves.update(self.rings.waves())?;
         self.sound.rustle(gains, pan)?;
+        if let Some(reach) = ground.scene.stream {
+            let (levels, direction) = stream::levels(ground, reach, lens);
+            self.sound.stream(levels, direction)?;
+        }
         self.sound.update(sampled.ambience(1.))?;
         Ok(())
     }

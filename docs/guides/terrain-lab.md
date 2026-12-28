@@ -32,6 +32,11 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 標準は D3D12、表示は 1280×720 です。太陽の影には仮想シャドウマップ（VSM）を使います。
 `$assets` から [初夏の里山](../../verification/scenes/terrain/README.md#satoyama)を作ると、
 草原と混交林を自由に移動し、数字キーで十か所の定点に、T でスギの枝先に移動できます。
+[谷を含めて生成](../../verification/scenes/terrain/README.md#satoyama-valley)すると、F3 でアカマツの岸、
+F4 で木橋へ移動できます。水面に近づくには F9 で淵、F10 で浅瀬、F11 で瀬を選びます。
+F12 で橋の上から流れを見下ろせます。P を押すと上流から木橋まで進みます。
+途中で右ドラッグすると、その位置で止まって周囲を見渡せます。
+渓流に近づくと水音が聞こえ、流れの速い瀬では泡の音が強くなります。
 里山、アカマツの観察、地形編集では `--frame-thread high-qos` を指定すると、
 自動計測と同じ[ゲームスレッド設定](../design/game-engine.md#frame-thread)を対話中も使います。
 `--vulkan`、`--width 1920`、`--mute` を選べます。

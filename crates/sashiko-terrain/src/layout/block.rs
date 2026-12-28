@@ -3,6 +3,23 @@
 use super::*;
 use sashiko_math::Vec3;
 
+/// The finish determines the surface detail of a fixed structure. Both
+/// textured variants share the block palette and one opaque batch.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockFinish {
+    #[default]
+    Plain,
+    Timber,
+    Masonry,
+}
+
+impl BlockFinish {
+    fn plain(&self) -> bool {
+        *self == Self::Plain
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainBlock {
@@ -16,6 +33,9 @@ pub struct TerrainBlock {
     pub yaw: f32,
     /// Dry diffuse tint in sRGB.
     pub tint: [u8; 3],
+    /// Wood grain follows the longest axis of each face.
+    #[serde(default, skip_serializing_if = "BlockFinish::plain")]
+    pub finish: BlockFinish,
 }
 
 impl TerrainBlock {
@@ -63,6 +83,7 @@ mod tests {
             top: [5., 0.1],
             yaw: -0.45,
             tint: [68, 73, 82],
+            finish: BlockFinish::Plain,
         }
     }
     #[test]
@@ -77,6 +98,30 @@ mod tests {
             assert!((d - a).dot(n).abs() < 1e-4);
             assert!((c - a).cross(d - a).dot(n) > 0.);
         }
+    }
+    #[test]
+    fn detail_reach_is_finite_ordered_bounded_and_inside_the_terrain() {
+        let grid = TerrainGrid::try_from(crate::GridSpec {
+            origin: [0; 2],
+            spacing_mm: 1000,
+            tile_cells: 32,
+            tiles: [4; 2],
+        })
+        .unwrap();
+        let valid = |min, max| {
+            TerrainLayout {
+                stream: Some(crate::StreamReach { min, max, seed: 13 }),
+                ..Default::default()
+            }
+            .validate(grid)
+            .is_ok()
+        };
+        assert!(valid([3., 4.], [99., 100.]));
+        assert!(!valid([-1., 4.], [9., 12.]));
+        assert!(!valid([3., 4.], [99.1, 100.]));
+        assert!(!valid([3., 4.], [3., 21.]));
+        assert!(!valid([3., 4.], [8., 2.]));
+        assert!(!valid([3., 4.], [8., f32::NAN]));
     }
     #[test]
     fn layout_rejects_missing_or_out_of_bounds_faces() {

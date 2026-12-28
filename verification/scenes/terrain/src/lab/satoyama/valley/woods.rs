@@ -138,6 +138,9 @@ impl Valley {
         scene
             .plants
             .retain(|p| p.id <= 310 || (!open(p.xz) && !cedars(p.xz)));
+        // The stream is deliberately inside the open corridor. Add the
+        // bank trees after clearing it and before spacing the wild stands.
+        stream::canopy(scene, stock);
         ForestLayer {
             seed: 1939,
             bounds: [[-149., -68.], [274., 230.]],

@@ -138,21 +138,21 @@
     "visibility/world_reset.comp.hlsl": "6b3da9dfeaba323bb892c0fcdb300144a3b81c1f698ab4e4a9710a0fbbf254c0",
     "visibility/world_update.comp.hlsl": "9f8070054e5f2b89287fbc7ad6a3debdb7e4c15c484bb2032d35ba04b4927663",
     "visibility/world_z.comp.hlsl": "bfb54f3ca89bfd9cac5da570ff631f9eaa2e9e3fea8b289c52ffd441bd431674",
-    "water/interface.hlsli": "494eef3a4600219033eb26bab0f567f8571d16743d8c678aeb92c1437fc044c4",
+    "water/interface.hlsli": "e85037292d2c6ae3d847aa75c43372e4790144f08d56f0ad82d810b5ccae029a",
     "water/shadow.hlsli": "0fa04bb44c14e3482f51d76340fb5058b961ad3abda81106e1edebbde9a5ebc0",
-    "water/transport.hlsli": "abeebd7eee0b93d33cc7b600a38d2e9b0245a26636e04ffdd1a49696b7e3181a",
+    "water/transport.hlsli": "39d9a697d2f99a933ec7b0c297630ed1d847e80b2c4480dfa5797820bbe9f99d",
     "water/water.frag.hlsl": "ffb927ece82bb5313394f350fd00d0f9ba925324dab680b91c06debcf54910f3",
-    "water/water.vert.hlsl": "b1ccb7df1204ff98d4805ceaccf5148d34c83d872beac9d0799b449bd9a032c5",
+    "water/water.vert.hlsl": "33c35d6dc2696179415cfb75a2fb7460313efd8eaa3597a355299bca8873ac01",
     "water/water_area.frag.hlsl": "1c8d6f0dd43dc19cca1a355339ac62b963ff9bb0deae9eec419c85cbed405118",
     "water/water_bounds.frag.hlsl": "3f0b5015c06efd4e14bf16b8e8218df16f0ce5cb72d5cc54f0178d2cd9419b22",
-    "water/water_optics.frag.hlsl": "74dec8fd8c6bc85310e2a9961b29751b5e6ae44e6f48a1062f9d812e5ef7470d",
+    "water/water_optics.frag.hlsl": "9e149c0ba0b0ba9895b409296f85a32f5f9cd1f9815d438fd8a5f8dc515da861",
     "water/water_prefilter.frag.hlsl": "bd782b67566a5cf59a811304b4fc1141edf74541edc82cccc76ff10d1f2c43db",
     "water/water_sky.frag.hlsl": "c5b0327f80f389d14fb6211a2ce2de790e788f2ab65ab6d0ced7e59cd3e1583a",
     "water/water_stamp.frag.hlsl": "2574336a025a48d63d4b1ffb027af441f88709ae03fafef55809972b54f3f0ae",
     "water/water_stamp.vert.hlsl": "0e674eee90558cef69582772cc9a63a96c01e2eb91ee6f407b2f040c36d46ff2",
-    "water/water_tank.frag.hlsl": "a9b6406be93153b0fb31a735705642eb7d090e4ca4b118c8665e4b1693e971d7",
-    "water/water_view.hlsli": "806341b28cc459fb4019434df6cd63824521a2845ce2a0fef441c1d6bc16f373",
-    "water/waves.hlsli": "9310c34ee0003d0e0c90eacfe1ec8b8dbfcd53e9543600456c9c600b236cf9b3",
+    "water/water_tank.frag.hlsl": "57d50da25142dd2cc6c7e9ddce326b5cb54df167f9810bd1f523484acd44e0c7",
+    "water/water_view.hlsli": "1a3a214e8a2906fc40e54fcda502797102131a92d97915040d075cc8c443d837",
+    "water/waves.hlsli": "3fd8d2125520f859e74f32dab86f06e1ea8b321fb9e594b59ab4271e220e0476",
     "water/wetness.hlsli": "b89c2b493e8645d25712e2c6f05f796286cae4eba5b68b36afaeb0c2a505f4db"
   },
   "modules": {
@@ -799,9 +799,9 @@
       "spirv-reflection.json": "0ddc7b8ee4b17ea0a92fbbefce142a1313a2d38c5c7975fd3a1db7b46f13eb6c"
     },
     "water_surface.vert": {
-      "spv": "7431d2b9474891541247c9dcfe299a54cd12d3999dc26f94016efda755107e8f",
-      "dxil": "e5fa320113fd6994049556c6bd9f84d65d4687a67eb347805883eca40dbc774c",
-      "reflection.txt": "587e4adfb5f4462fac6b520515fc821b81fd1e8a453d455e08f0d3e7502f364f",
+      "spv": "3740b43e111847a622bbbf7cfa3e1f754f073f8a06bd37e980f1bc0a3aef6784",
+      "dxil": "1a7799e94ce274595db97f019dd996c9098154c5031633cf93f98e3ccf04e344",
+      "reflection.txt": "740842a6c5f21c574410f0f99f3415ff35c501b56d0708674b9efcd3359f899c",
       "spirv-reflection.json": "91eb9bd950bc3bca045aa6cc04fe0b2a8cf8636ddf1ecbf77c5ea72ab2511c0f"
     },
     "water_surface.frag": {
@@ -865,9 +865,9 @@
       "spirv-reflection.json": "9cdaf5b161d59552d45597895a9093306e98931a64983624a2ca5c4f0f34ca2d"
     },
     "qa_water_tank.frag": {
-      "spv": "a428737c66c8a82064c16c12ae580a2ad3abb29892edba0e79844197917cfd5f",
-      "dxil": "711d334bf4196c2e4590bd7b7cc59b6f5180b88aeb5fb9c23dd9f3fd64be2891",
-      "reflection.txt": "490254d0b7b89fc3edc15f2e15cb1bfd47ada10d8495656562ee4dd117afb0f7",
+      "spv": "02c2e6f75b3a0cbe539d02b44e3bb6f4df7f52cc509e8ab5500b99996edae2a8",
+      "dxil": "6655645f0198f00dcd4b68d8ffa109cecdbc21810d5d7b8814603e24465495b5",
+      "reflection.txt": "aca5cc2b1f5c531972f3c90972b5305209525eb8995a4e3ef7fb59de4b11d6ca",
       "spirv-reflection.json": "a55a4f7e41936e8202183d107be8d581974942f84b1d040fa3a396de529cb521"
     },
     "water_bounds.frag": {
@@ -877,16 +877,16 @@
       "spirv-reflection.json": "939a5bda30a9f39e6459341c64f11fc271013eba986c62d5b89b4598d86b8508"
     },
     "water_optics.frag": {
-      "spv": "619a982b9ae95669b7b79317d4c582d4f9b3074685467bd536e3e4ade7a21558",
-      "dxil": "20758924850f7900cb4d22bff92ae5316536848ee9d4d9870b912648b8e164d3",
-      "reflection.txt": "8bea0a9123886acf31bd6bd5bba7e28abe579fda758fdb4bcf53217c51463c38",
-      "spirv-reflection.json": "44ac120eba61f2b2955e65165dd5cda1f80919fc80ffeae11a94f93beaae67de"
+      "spv": "841fda71fde2fd4995b86f448cea17db8b098e75cc497299bd5679dc04ff7e25",
+      "dxil": "b66d7c1e04014cdddca54488fa5906e2c15de31ad40edd581139d0270c7631e6",
+      "reflection.txt": "a0ab4c5a585f095d21c067e722930fb7099a845370865aa8311541942f130d61",
+      "spirv-reflection.json": "8ad9f4f271a3b708bafb131b3c44549b22185488efc02bce6738948e43a42717"
     },
     "qa_water_optics.frag": {
-      "spv": "efdf1076e46feb88cb3a8050556303c37f2740a48724d2371f8ec9ad3c5bd67f",
-      "dxil": "3de2917249ef6c092dbda42dbd7cf905794dae04c28e4916edd7ed012b465bd5",
-      "reflection.txt": "28bcb531ca6f14882cdec664d9f9366bee410a25f21d6cc7992b26ead30a6d28",
-      "spirv-reflection.json": "996f035b8a3c55b5d27e9cd5d2ce0cf988eaaa484fd934eedc167bf27223ab90"
+      "spv": "1953faa2e364a4567d34424b4e9b385c43be02fb12d4ed70d29754bfa18981c8",
+      "dxil": "3ebd94c99d9aa3deb1a488f41b1f119d6ebe490846ddebcc8d199d9b3f748dcc",
+      "reflection.txt": "5e243d9ec7a968f089a876e0632ab699104e11e5505c87de853912b29ca44f8d",
+      "spirv-reflection.json": "7ff13932dfe7da39f6eff39c370c29edb90dd910722c2431f1394365d23c203b"
     },
     "froxel_depth.comp": {
       "spv": "863297408bbfa115e6323011c3a94614dd41ebb7358229d9a67ff2396f40d0fb",

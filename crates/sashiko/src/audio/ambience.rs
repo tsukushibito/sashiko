@@ -1,5 +1,6 @@
 //! Both weather labs render the same stereo loops. QA needs no audio endpoint.
 use crate::{audio::*, environment::Ambience};
+mod stream;
 
 const BLOCK: usize = RATE as usize / 60;
 const LENGTH: usize = RATE as usize * 4;
@@ -62,6 +63,7 @@ fn rustle_clip(kind: usize) -> Result<AudioClip, AudioError> {
     AudioClip::pcm(frames, RATE)?.with_loop(0, LENGTH as u64)
 }
 pub struct Sound {
+    stream: Option<stream::Stream>,
     leaves: Option<[VoiceId; 4]>,
     pub grass_enabled: bool,
     pub grass_levels: [f32; 4],
@@ -106,6 +108,7 @@ impl Sound {
         Ok(Self {
             control,
             voices,
+            stream: None,
             leaves: None,
             grass_enabled: true,
             grass_levels: [0.; 4],
@@ -180,10 +183,14 @@ impl Sound {
         if self.device.as_ref().is_some_and(AudioOutput::disconnected) {
             let enabled = self.enabled;
             let leaves = self.leaves.is_some();
+            let stream = self.stream.is_some();
             let active = self.grass_enabled;
             *self = Self::new(false)?;
             if leaves {
                 self.prepare_grass()?;
+            }
+            if stream {
+                self.prepare_stream()?;
             }
             self.grass_enabled = active;
             self.enabled = enabled;

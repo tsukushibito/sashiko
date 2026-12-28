@@ -50,6 +50,57 @@ pub(super) fn crossing(ground: &Ground) -> Result<f32> {
     walk_path(ground, &path)
 }
 
+// Independent of the renderer. Keep the moving lens and its near plane
+// above the actual free surface and clear of the oriented rock envelopes.
+fn stream_passage(ground: &Ground) -> Result<Value> {
+    let area = ground.scene.stream.ok_or("missing stream extent")?;
+    let field = ground.rocks.as_ref().ok_or("missing channel rocks")?;
+    let mut min_water = f32::INFINITY;
+    let mut min_rock = f32::INFINITY;
+    let mut slow = f32::INFINITY;
+    let mut fast = 0.0_f32;
+    let samples = satoyama::valley::STREAM_STEPS + 1;
+    for tick in 1..=samples {
+        let (eye, focus) = satoyama::valley::stream_run(tick);
+        let xz = [eye.x(), eye.z()];
+        let water = ground
+            .detail
+            .hit(xz)
+            .and_then(|h| ground.pools.river().visible_height(h, 0.))
+            .ok_or_else(|| format!("camera lost stream at frame {tick}"))?;
+        if (focus - eye).length() < 0.5 || area.margin(xz) < 0. {
+            return Err(format!("bad stream camera at frame {tick}").into());
+        }
+        min_water = min_water.min(eye.y() - water);
+        let [u, v] = ground.detail.base().flow_at(xz).ok_or("missing flow")?;
+        slow = slow.min(u.hypot(v));
+        fast = fast.max(u.hypot(v));
+        for rock in &field.instances {
+            let p = rock.pose;
+            let d = eye - p.center;
+            if d.length() > p.size.length() + 2. {
+                continue;
+            }
+            let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| d.dot(p.rotate(v)).abs());
+            let gap = Vec3::new(
+                (x - 0.5 * p.size.x()).max(0.),
+                (y - 0.5 * p.size.y()).max(0.),
+                (z - 0.5 * p.size.z()).max(0.),
+            );
+            min_rock = min_rock.min(gap.length());
+        }
+    }
+    if min_water < 0.28 || min_rock < 0.21 || slow > 0.85 || fast < 1.6 {
+        return Err(format!(
+            "invalid passage: water {min_water}, rock {min_rock}, current {slow}..{fast}"
+        )
+        .into());
+    }
+    Ok(
+        json!({"samples":samples,"water_clearance_m":min_water,"rock_clearance_m":min_rock,"current_mps":[slow,fast]}),
+    )
+}
+
 pub(super) fn check(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
     let doc = cook.document();
     if doc.scene.cameras.len() != VIEWS + 1
@@ -135,7 +186,7 @@ pub(super) fn check(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
         .map(|t| t.triangles().len())
         .sum::<usize>();
     Ok(json!({
-        "river_m":length,"fall_m":fall,"river_samples":count,"minimum_depth_m":min_depth,
+        "river_m":length,"fall_m":fall,"river_samples":count,"minimum_depth_m":min_depth,"passage":stream_passage(ground)?,
         "blocks":solids,"houses":FARMS.len(),"terrain_triangles":triangles,
         "connecting_lanes": lanes, "max_lane_deviation_m": drift,
         "crossing_lateral_error_m":crossing(ground)?,

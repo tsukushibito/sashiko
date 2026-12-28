@@ -129,7 +129,7 @@ const WOODLAND_KEYS: [KeyCode; 11] = {
 };
 const VALLEY_KEYS: [KeyCode; satoyama::VALLEY.len()] = {
     use KeyCode::*;
-    [F1, F2, F3, F4, F5, F6, F7, F8]
+    [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12]
 };
 const PINE_STATIONS: [View; 10] = [
     View::Meadow,
@@ -155,12 +155,17 @@ fn exercise(input: &mut Controls, frame: u32, woodland: bool, valley: bool) -> b
     let keys: &[KeyCode] = if woodland { &WOODLAND_KEYS } else { &keys };
     let step = ((frame - 1) / 18) as usize;
     let extra = if valley { &VALLEY_KEYS[..] } else { &[] };
-    if let Some(&k) = keys.iter().chain(extra).nth(step) {
+    let mut sequence = keys
+        .iter()
+        .chain(extra)
+        .copied()
+        .chain(valley.then_some(KeyP));
+    if let Some(k) = sequence.nth(step) {
         if (frame - 1).is_multiple_of(18) {
             input.key(k, true);
             input.key(k, false);
         }
-    } else if step == keys.len() + extra.len() {
+    } else if step == keys.len() + extra.len() + usize::from(valley) {
         input.key(KeyW, true);
         input.look = [2., 1.];
     } else {
@@ -192,6 +197,7 @@ pub(super) fn run(
     let valley = options.satoyama.is_some()
         && lab::satoyama::valley::views(&stage.rt.ground.scene).is_some();
     let mut visited = [false; 5];
+    let mut downstream = (options.satoyama == Some(satoyama::View::StreamRun)).then_some(1);
     for frame in 1.. {
         host.pump_frame();
         if host.closed() {
@@ -203,20 +209,25 @@ pub(super) fn run(
         let input = host.input();
         if checking && exercise(input, frame, options.satoyama_check, valley) {
             if options.satoyama_check {
-                let last = if valley {
-                    satoyama::View::Downstream
+                let (last, tick) = if valley {
+                    (satoyama::View::StreamRun, 18)
                 } else {
-                    satoyama::View::Canopy
+                    (satoyama::View::Canopy, 1)
                 };
-                let eye = View::Woodland(last).lens(&stage.rt.ground, 1)?.eye;
-                if (stage.rt.lens.eye - eye).length() < 0.5 || !visited.into_iter().all(|v| v) {
+                let eye = last.lens(&stage.rt.ground, tick)?.eye;
+                if downstream.is_some()
+                    || (stage.rt.lens.eye - eye).length() < 0.5
+                    || !visited.into_iter().all(|v| v)
+                {
                     return Err(format!("missing camera motion or tree LODs {visited:?}").into());
                 }
                 println!(
                     "satoyama check: ten stations, cedar shoots, five crown levels, shadows and movement passed"
                 );
                 if valley {
-                    println!("satoyama valley: eight additional stations and free flight passed");
+                    println!(
+                        "satoyama valley: twelve stations, stream traverse and free flight passed"
+                    );
                 }
                 break;
             }
@@ -232,6 +243,10 @@ pub(super) fn run(
             if let controls::Input::Key(k, false) = e {
                 use KeyCode::*;
                 match k {
+                    KeyP if valley => {
+                        downstream = downstream.is_none().then_some(1);
+                        continue;
+                    }
                     KeyN => {
                         stage.rt.grove.cards_only = !stage.rt.grove.cards_only;
                         continue;
@@ -263,6 +278,16 @@ pub(super) fn run(
             }
         }
         let [dx, dy] = std::mem::take(&mut input.look);
+        // Hand the camera back at the current position on input or at
+        // the bridge. Only the jump to the upstream end is a camera cut.
+        if cut || dx != 0. || dy != 0. || input.moves[..6].iter().any(|&k| k) {
+            downstream = None;
+        }
+        if let Some(tick) = downstream {
+            lens = satoyama::View::StreamRun.lens(&stage.rt.ground, tick)?;
+            cut = tick == 1;
+            downstream = (tick <= lab::satoyama::valley::STREAM_STEPS).then_some(tick + 1);
+        }
         lens.yaw += dx * 0.003;
         lens.pitch = (lens.pitch - dy * 0.003).clamp(-1.53, 1.53);
         let [left, right, forward, back, down, up, fast] = input.moves;
@@ -294,6 +319,12 @@ pub(super) fn run(
                 *seen |= n > 0;
             }
             let key = WOODLAND_KEYS.get((frame / 18 - 1) as usize);
+            if valley && frame as usize / 18 == WOODLAND_KEYS.len() + VALLEY_KEYS.len() + 1 {
+                let expected = satoyama::View::StreamRun.lens(&stage.rt.ground, 18)?;
+                if downstream != Some(19) || (stage.rt.lens.eye - expected.eye).length() > 0.01 {
+                    return Err("stream traverse did not start".into());
+                }
+            }
             if valley
                 && let Some(i) = (frame as usize / 18 - 1).checked_sub(WOODLAND_KEYS.len())
                 && let Some(&view) = satoyama::VALLEY.get(i)

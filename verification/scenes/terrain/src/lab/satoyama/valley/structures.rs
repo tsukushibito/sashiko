@@ -1,6 +1,6 @@
 //! Volumes for judging scale, silhouettes and passage before detailed art.
 use super::*;
-use sashiko::terrain::TerrainBlock;
+use sashiko::terrain::{BlockFinish, TerrainBlock};
 
 type Tint = [u8; 3];
 const TIMBER: Tint = [102, 74, 51];
@@ -26,33 +26,99 @@ impl Site<'_> {
             top,
             yaw: self.yaw,
             tint,
+            finish: BlockFinish::Plain,
         });
     }
+    fn timber(&mut self, p: [f32; 3], size: [f32; 3], tint: Tint) {
+        self.solid(p, size, tint);
+        self.blocks.last_mut().unwrap().finish = BlockFinish::Timber;
+    }
     fn bridge(&mut self) {
-        // The tread is uninterrupted at each beam. Even the underside is
-        // present for a low waterline view. Keep the main channel unobstructed.
-        self.solid([0., -0.22, 0.], [19., 0.22, 3.46], [164, 129, 96]);
+        // A continuous sub-deck closes the thin joints to rain. The centre
+        // of a tread sits directly over the crossing datum.
+        self.timber([0., -0.235, 0.], [19., 0.164, 3.46], SILL);
+        let pitch = 19. / 61.;
+        for i in 0..61 {
+            let shade = (((i * 41 + 7) % 17) as u8) * 2;
+            self.timber(
+                [(i as f32 - 30.) * pitch, -0.071, 0.],
+                [pitch - 0.006, 0.071, 3.60],
+                [121 + shade, 104 + shade, 87 + shade],
+            );
+        }
         for side in [-1., 1.] {
-            self.solid([8.42 * side, -2.34, 0.], [2.1, 2.11, 3.73], STONE);
-            self.solid([0., -0.51, 1.22 * side], [17.6, 0.32, 0.34], SILL);
-            self.solid([0., -0.19, 1.71 * side], [19., 0.29, 0.18], TIMBER);
-            self.solid([0., 0.56, 1.64 * side], [18.86, 0.093, 0.14], TIMBER);
+            // Alternating half blocks lap the joints at the ends of the
+            // abutments. The rubble core closes the gaps to light and rain.
+            self.solid([4.9 * side, -2.28, 0.], [1.89, 1.55, 3.72], [52, 48, 41]);
+            for row in 0..4 {
+                let ends: &[f32] = if row % 2 == 0 {
+                    &[-1.95, -0.66, 0.64, 1.95]
+                } else {
+                    &[-1.95, -1.26, 0.04, 1.31, 1.95]
+                };
+                let joint = 4.67 + 0.48 * (row % 2) as f32;
+                let tint = [71, 78, 96, 119][row];
+                for (k, span) in ends.windows(2).enumerate() {
+                    let spread = 0.01 * ((k * 9 + row * 7) % 6) as f32;
+                    for [a, b] in [[3.72 - spread, joint], [joint, 6.04 + spread]] {
+                        let fade = ((row * 11 + k * 7 + (a * 17.) as usize) % 19) as u8;
+                        let v = tint + fade;
+                        self.solid(
+                            [
+                                (a + b) * 0.5 * side,
+                                -2.28 + row as f32 * 0.40,
+                                (span[0] + span[1]) * 0.5,
+                            ],
+                            [b - a - 0.009, 0.393, span[1] - span[0] - 0.009],
+                            [v, v + 2, v - 8],
+                        );
+                        self.blocks.last_mut().unwrap().finish = BlockFinish::Masonry;
+                    }
+                }
+            }
+            self.timber([4.9 * side, -0.687, 0.], [2.21, 0.177, 3.88], [92, 76, 61]);
+            self.timber([0., -0.51, 1.22 * side], [17.6, 0.32, 0.34], SILL);
+            self.timber([0., -0.32, 1.71 * side], [19., 0.26, 0.18], [111, 98, 81]);
+            // Align the rail joints to the posts. Short spans preserve
+            // the grain density and let the sun bleach each beam differently.
+            for span in 0..8 {
+                let shade = ((span * 7) % 13) as u8;
+                let x = (span as f32 - 3.5) * 2.29;
+                self.timber(
+                    [x, 0.60, 1.64 * side],
+                    [2.289, 0.123, 0.138],
+                    [123 + shade, 109 + shade, 87 + shade],
+                );
+                self.timber(
+                    [x, 0.217, 1.64 * side],
+                    [2.289, 0.092, 0.116],
+                    [105 + shade, 89 + shade, 69 + shade],
+                );
+            }
             for i in -4..=4 {
+                let x = i as f32 * 2.29;
+                self.timber(
+                    [x, -0.16, 1.64 * side],
+                    [0.191, 0.968, 0.199],
+                    [111, 98, 78],
+                );
+                self.solid([x, 0.808, 1.64 * side], [0.202, 0.028, 0.212], [80, 74, 66]);
+            }
+            for i in -9..=9 {
                 self.solid(
-                    [i as f32 * 2.29, -0.12, 1.64 * side],
-                    [0.14, 0.88, 0.14],
-                    SILL,
+                    [i as f32 * 1.0, -0.219, 1.82 * side],
+                    [0.042, 0.042, 0.042],
+                    [67, 67, 62],
                 );
             }
         }
         for x in [-5.3, 5.3] {
-            self.solid([x, -0.65, 0.], [0.38, 0.22, 3.34], TIMBER);
+            self.timber([x, -0.65, 0.], [0.38, 0.22, 3.34], TIMBER);
             for z in [-1.12, 1.12] {
-                self.solid([x, -2.51, z], [0.34, 1.96, 0.34], SILL);
+                self.timber([x, -2.51, z], [0.34, 1.96, 0.34], SILL);
             }
         }
     }
-
     fn farmhouse(&mut self, i: usize) {
         let w = [12.6, 10.5, 13.4, 11.6, 12., 10.2, 12.1, 11.8][i];
         let d = [7.4, 6.6, 8.0][i % 3];

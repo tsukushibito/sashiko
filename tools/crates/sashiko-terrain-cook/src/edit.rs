@@ -51,9 +51,40 @@ pub enum TerrainEffect {
     },
     River {
         levels: Vec<f32>,
-        depth: f32,
-        speed: f32,
+        depth: RiverProfile,
+        speed: RiverProfile,
     },
+}
+
+/// Channel depth (metres) or speed (m/s). Samples use the same segment
+/// and parameter as the free surface, including on spline strokes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RiverProfile {
+    Constant(f32),
+    Knots(Vec<f32>),
+}
+
+impl RiverProfile {
+    fn valid(&self, count: usize, check: impl Fn(&f32) -> bool) -> bool {
+        match self {
+            Self::Constant(v) => check(v),
+            Self::Knots(values) => values.len() == count && values.iter().all(check),
+        }
+    }
+
+    pub(crate) fn at(&self, hit: &Hit) -> f32 {
+        match self {
+            Self::Constant(v) => *v,
+            Self::Knots(values) => hit.level(values),
+        }
+    }
+}
+
+impl From<f32> for RiverProfile {
+    fn from(value: f32) -> Self {
+        Self::Constant(value)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,9 +187,8 @@ impl TerrainStroke {
             } => {
                 valid_levels(levels)
                     && levels.windows(2).all(|v| v[1] <= v[0])
-                    && *depth > 0.
-                    && *depth <= 10000.
-                    && (0. ..=1000.).contains(speed)
+                    && depth.valid(levels.len(), |d| *d > 0. && *d <= 10000.)
+                    && speed.valid(levels.len(), |v| (0. ..=1000.).contains(v))
             }
         } {
             Ok(())

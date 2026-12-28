@@ -10,7 +10,7 @@ use std::{error::Error, num::NonZeroUsize, time::Duration};
 fn tank(config: RuntimeConfig) -> Result<(), Box<dyn Error>> {
     let program = programs::tank(config.shader_format())?;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
-    let desc = ImageDesc::rgba16_float(5, 6);
+    let desc = ImageDesc::rgba16_float(5, 9);
     let uniform = BufferDesc { size: 64 };
     prep.reserve_buffer(uniform, 1)?;
     prep.reserve_raster_pass("tank", SampleCount::X1, |pass| {
@@ -72,7 +72,7 @@ fn tank(config: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         let mut result = runtime
             .wait_for_frame(submit.id(), Duration::from_secs(20))?
             .ok_or("water reference timed out")?;
-        let mut bytes = [0; 5 * 6 * 8];
+        let mut bytes = [0; 5 * 9 * 8];
         result.readback_into(read, &mut bytes)?;
         // Scalar Snell angles, geometric path and s/p Fresnel at a planar
         // interface. Pin the selected wavelengths independently of the GPU.
@@ -89,12 +89,24 @@ fn tank(config: RuntimeConfig) -> Result<(), Box<dyn Error>> {
                 let sigma = [0.342, 0.0605, 0.01722];
                 let silt = [1.47, 1.46, 1.78];
                 let t = |k: usize| (-(sigma[k] + silt[k] * f64::from(mud)) * y / b.cos()).exp();
-                for (r, expected) in [[t(0), t(1), t(2), f], [b.sin(), -b.cos(), 0., y * b.tan()]]
-                    .into_iter()
-                    .enumerate()
+                // Independently obtain the projected solid angle ratio from
+                // Snell's angles. Use the normal-incidence limit at zero.
+                let ratio = if i == 0 {
+                    1. / f64::from(optics.refractive_index)
+                } else {
+                    b.sin() / a.sin()
+                };
+                let gain = (1. - f) * ratio.powi(2);
+                for (r, expected) in [
+                    [t(0), t(1), t(2), f],
+                    [b.sin(), -b.cos(), 0., y * b.tan()],
+                    [t(0) * gain, t(1) * gain, t(2) * gain, gain],
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     for (channel, target) in expected.into_iter().enumerate() {
-                        let k = 8 * (5 * (2 * i + r) + j) + 2 * channel;
+                        let k = 8 * (5 * (3 * i + r) + j) + 2 * channel;
                         let value = half::f16::from_le_bytes([bytes[k], bytes[k + 1]]).to_f64();
                         let error = (value - target).abs();
                         worst = worst.max(error);

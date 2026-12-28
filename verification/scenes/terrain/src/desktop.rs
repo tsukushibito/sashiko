@@ -64,6 +64,9 @@ enum Shadows {
 }
 
 #[derive(clap::Args)]
+#[command(group = clap::ArgGroup::new("water_camera").args(["survey", "satoyama"]))]
+#[command(group = clap::ArgGroup::new("solar_clock").args(["shots", "satoyama"]).multiple(true))]
+#[command(group = clap::ArgGroup::new("cloud_setting").args(["dry", "satoyama"]).multiple(true))]
 pub(super) struct Options {
     #[arg(long)]
     vulkan: bool,
@@ -84,7 +87,7 @@ pub(super) struct Options {
     /// Exercise free flight, bark and needle comparisons, then exit.
     #[arg(long, requires="pine",conflicts_with_all=["pine_mode","shots","frames"])]
     pine_check: bool,
-    /// Exercise the ten woodland cameras, changes of detail and free flight.
+    /// Exercise the woodland and available valley cameras, detail changes and free flight.
     #[arg(long,requires="satoyama",conflicts_with_all=["shots","frames"])]
     satoyama_check: bool,
     #[arg(long)]
@@ -187,14 +190,14 @@ pub(super) struct Options {
     /// Meter the same neutral surface under the sky, independent of frame contents.
     #[arg(long, requires = "shots", conflicts_with = "auto_exposure")]
     sky_exposure: bool,
-    /// Inspect one water channel with a registered camera.
-    #[arg(long, requires = "survey", value_enum)]
+    /// Inspect one water channel during a survey or a Satoyama visit.
+    #[arg(long, requires = "water_camera", value_enum)]
     water_view: Option<WaterChannel>,
     /// Hold dry weather during capture, including on a GI route.
     #[arg(long, requires = "shots")]
     dry: bool,
-    /// Set dry-sky cloud cover in percent, keeping the dry route's wind.
-    #[arg(long, requires = "dry", value_parser = clap::value_parser!(u8).range(0..=100))]
+    /// Set cloud cover in percent for a dry capture or a Satoyama view.
+    #[arg(long, requires = "cloud_setting", value_parser = clap::value_parser!(u8).range(0..=100))]
     cloud_cover: Option<u8>,
     /// Hold rainfall and cloud cover constant for a survey or wide route.
     #[arg(long, requires="weather_route", conflicts_with="dry",value_parser=clap::value_parser!(u8).range(0..=90))]
@@ -207,8 +210,8 @@ pub(super) struct Options {
     /// Launch the interactive editor in heavy rain.
     #[arg(long,conflicts_with_all=["shots","visual_qa","frames","studio_check"])]
     downpour: bool,
-    /// Override the solar clock for a fixed shot or a camera route.
-    #[arg(long, requires = "shots", value_parser = clap::value_parser!(u16).range(0..1440))]
+    /// Set solar time in minutes after midnight for captures or Satoyama.
+    #[arg(long, requires = "solar_clock", value_parser = clap::value_parser!(u16).range(0..1440))]
     sun_minute: Option<u16>,
     /// Compare real sun shadows under identical lighting. Only for ground surveys.
     #[arg(long, requires = "survey", value_enum)]
@@ -451,7 +454,7 @@ fn open(
                 .as_deref()
                 .ok_or("missing terrain cache")?,
         )?;
-        println!(
+        eprintln!(
             "terrain source preparation {} {:.3} ms",
             cached.display(),
             start.elapsed().as_secs_f64() * 1000.
@@ -600,6 +603,14 @@ fn open(
     } else {
         lab::water(cook.as_ref().ok_or("missing terrain source")?, &ground)?
     };
+    // The free-flight viewer has no editor overlay. Captures, timing
+    // and scripted acceptance keep the deterministic offline mixer.
+    let listen_at_stream = ground.scene.stream.is_some()
+        && options.satoyama.is_some()
+        && !options.satoyama_check
+        && options.shots.is_none()
+        && options.profile.frames.is_none()
+        && !quality;
     let settings = TerrainSettings {
         ground_texels_per_metre: options.ground_vt,
         ground_hybrid: options.ground_hybrid,
@@ -612,7 +623,7 @@ fn open(
             && (options.survey.is_none() || options.auto_exposure),
         screen_reflections: !options.no_ssr,
         moonlit: !options.moonless,
-        audio: interactive && !options.mute && options.studio_check.is_none(),
+        audio: (interactive || listen_at_stream) && !options.mute && options.studio_check.is_none(),
         indirect: options.indirect,
         terrain_only: options.terrain_only,
         overlay,
@@ -638,7 +649,9 @@ fn open(
         },
     )?;
     if !interactive {
-        println!(
+        // The QA host reads JSON on stdout, including during startup
+        // and shutdown. Keep renderer diagnostics in the host log.
+        eprintln!(
             "terrain renderer open {:.3} ms",
             opening.elapsed().as_secs_f64() * 1000.
         );
@@ -648,7 +661,7 @@ fn open(
     rt.grove.hide_relief = options.pine_mode == Some(pine::Mode::Normal);
     rt.rocks.force_lod(options.rock_lod)?;
     if let Some(pages) = rt.ground_page_stats() {
-        println!("ground VT loaded {pages:?}");
+        eprintln!("ground VT loaded {pages:?}");
     }
     rt.display_hz = options.rain_hz.as_deref().unwrap_or("60").parse()?;
     rt.water_view = options.water_view.map(Into::into).unwrap_or_default();
@@ -887,25 +900,25 @@ impl Stage {
     fn finish(mut self, mut renderer: WindowRenderer) -> Result<()> {
         self.rt.drain_ground_pages(&mut renderer)?;
         if let Some(view) = self.pine {
-            println!(
+            eprintln!(
                 "pine {view:?} {:?} eye {:?}",
                 self.rt.grove.counts, self.rt.lens.eye
             );
         }
         if let Some(stats) = self.rt.collision_stats() {
-            println!("terrain collision final {stats:?}");
+            eprintln!("terrain collision final {stats:?}");
         }
         if let Some(stats) = self.rt.atlas_stats() {
-            println!("terrain atlas final {stats:?}");
+            eprintln!("terrain atlas final {stats:?}");
         }
         if self.rt.rocks.counts.instances > 0 {
-            println!("rock draws {:?}", self.rt.rocks.counts);
+            eprintln!("rock draws {:?}", self.rt.rocks.counts);
         }
         if self.rt.woodland.counts.total > 0 {
-            println!("woodland draws {:?}", self.rt.woodland.counts);
+            eprintln!("woodland draws {:?}", self.rt.woodland.counts);
         }
         if let Some(pages) = self.rt.ground_page_stats() {
-            println!("ground VT final {pages:?}");
+            eprintln!("ground VT final {pages:?}");
         }
         let mut rt = renderer.into_runtime()?;
         if let Some(p) = self.rt.probes.take() {

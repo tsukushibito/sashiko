@@ -32,6 +32,12 @@ pub(super) enum View {
     Fields,
     Village,
     Downstream,
+    Pool,
+    Shallows,
+    Rapids,
+    Deck,
+    StreamGallery,
+    StreamRun,
     ValleyGallery,
 }
 
@@ -44,6 +50,18 @@ pub(super) const VALLEY: [View; lab::satoyama::valley::VIEWS] = [
     View::Fields,
     View::Village,
     View::Downstream,
+    View::Pool,
+    View::Shallows,
+    View::Rapids,
+    View::Deck,
+];
+const STREAM: [View; 6] = [
+    View::Stream,
+    View::Shallows,
+    View::Pool,
+    View::Rapids,
+    View::Bridge,
+    View::Deck,
 ];
 pub(super) const STATIONS: [View; 10] = [
     View::Meadow,
@@ -60,12 +78,16 @@ pub(super) const STATIONS: [View; 10] = [
 pub(super) const HOLD: u32 = 60;
 impl View {
     pub(super) fn valley(self) -> bool {
-        self == Self::ValleyGallery || VALLEY.contains(&self)
+        matches!(
+            self,
+            Self::ValleyGallery | Self::StreamGallery | Self::StreamRun
+        ) || VALLEY.contains(&self)
     }
     pub(super) fn gallery_len(self) -> Option<usize> {
         match self {
             Self::Gallery => Some(STATIONS.len()),
             Self::ValleyGallery => Some(VALLEY.len() + 1),
+            Self::StreamGallery => Some(STREAM.len()),
             _ => None,
         }
     }
@@ -154,6 +176,10 @@ impl View {
             Self::Gallery => {
                 return STATIONS[((tick - 1) / HOLD) as usize % STATIONS.len()].lens(ground, tick);
             }
+            Self::StreamGallery => {
+                return STREAM[((tick - 1) / HOLD) as usize % STREAM.len()].lens(ground, tick);
+            }
+            Self::StreamRun => lab::satoyama::valley::stream_run(tick),
             Self::ValleyGallery => {
                 let i = ((tick - 1) / HOLD) as usize % (VALLEY.len() + 1);
                 return VALLEY

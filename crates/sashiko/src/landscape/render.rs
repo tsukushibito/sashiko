@@ -516,6 +516,14 @@ impl TerrainRenderer {
                     false,
                 )?;
             }
+            // The gravel is a fixed render mesh. A brush session can
+            // move the bed below it, so it only belongs to fixed views.
+            if !interactive
+                && let Some(area) = ground.scene.stream
+                && let Some(bed) = geometry::bed(&ground, area)?
+            {
+                scenery.bed = add(geometry::STREAM_BED, bed, false)?;
+            }
         }
         let prefix = objects.len();
         let (draws, game) = build(&mut meshes, &mut materials)?;
@@ -784,7 +792,7 @@ impl TerrainRenderer {
             &mut materials,
             (&handles, outcrop, scenery),
             (interactive, moonlit, pages),
-            &grass,
+            (&grass, woodland_source.as_ref().map(|(source, _)| source)),
         )?;
         let grove = if let Some((source, contact)) = grove_source {
             geometry::Grove::prepare(
@@ -821,6 +829,9 @@ impl TerrainRenderer {
         }
         let sky = maps.sky.at(&snapshot);
         let mut weather = weather::Storm::new(water, audio)?;
+        if ground.scene.stream.is_some() {
+            weather.sound.prepare_stream()?;
+        }
         weather.uptake = uptake;
         let mut stage = Self {
             region,
@@ -1188,6 +1199,7 @@ impl TerrainRenderer {
                 mesh,
                 levels: &self.weather.levels,
                 terrain: self.maps.surface.horizon.snapshot(),
+                reflection_window: self.maps.reflection_window(),
                 bank: Some(self.maps.bank()),
                 origin,
                 size: [end[0] - origin[0], end[1] - origin[1]],

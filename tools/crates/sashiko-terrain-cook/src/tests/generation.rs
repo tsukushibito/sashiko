@@ -49,8 +49,8 @@ fn drainage_regenerates_on_edit_and_explicit_banks_are_dry() {
             },
             effect: TerrainEffect::River {
                 levels: vec![1.5, 1.5],
-                depth: 0.25,
-                speed: 0.6,
+                depth: 0.25.into(),
+                speed: 0.6.into(),
             },
         },
     };
