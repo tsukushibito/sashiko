@@ -56,12 +56,12 @@ The response lists the available operations. The [live inspector walkthrough](do
 
 ### The Rainbound Hart (雨を曳く鹿)
 
-In the [planned adventure](docs/design/rainbound-hart.md), a young hunter follows a white stag through a drought-stricken valley, tracing the rain that falls in its wake.
+In this [playable Windows prototype](examples/rainbound-hart/README.md), you follow water-filled hoofprints from a hillside village to a white stag. Dodge its charge and shoot the black arrows caught in its antlers to bring rain back to the valley.
 
-The [sample project](examples/rainbound-hart/README.md) currently prints its title and exits after one fixed update. To walk through the landscape today, use Terrain Walk above.
+The game uses the full Satoyama Valley with temporary character models and procedural animation. Follow the [setup guide](examples/rainbound-hart/README.md#ソースから起動する) to prepare the assets. If you already published the valley with Terrain Lab, pass its `player` directory to `--assets`.
 
-```sh
-cargo sashiko --project examples/rainbound-hart run
+```powershell
+cargo sashiko --project examples/rainbound-hart run --assets $assets
 ```
 
 ## Work with the source

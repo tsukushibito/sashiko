@@ -1,4 +1,13 @@
 version = 1
 name = "rainbound-hart"
 
+[cook]
+script = "prepare.py"
+result = "valley/player"
+
 [run]
+features = ["native"]
+args = ["--assets", "{assets}"]
+
+[package]
+features = ["native"]

@@ -25,6 +25,20 @@ WASD で移動、ドラッグまたは矢印で視線を変更します。R が�
 起動引数は `--vulkan`、`--night`、`--mute`、`--ddgi`、`--rain`。DDGI は Ray Query 対応 GPU で使えます。
 `--check` では画面を作らず、地形の読み込み、足元の高さ、画像参照と降雨後の貯水を検査します。
 
+## 地形にキャラクターを加える
+
+[雨を曳く鹿](../../examples/rainbound-hart/src/play.rs) では、公開済みの谷を読み込むときに
+`TerrainRenderer::open_with_content` にゲーム用のメッシュ数と画面表示用の `FrameCanvas` を渡します。
+初期化時のコールバックでメッシュと材質を登録し、同時に描く最大数の物体を用意します。
+返された `world.objects` の長さを控えておき、各フレームではその後ろにその時点の姿勢の物体を追加します。
+手前の地形と植生は残してください。[モデルの登録と更新例](../../examples/rainbound-hart/src/play/models.rs)
+
+地形の編集用オーバーレイとゲーム用の表示は別々に使います。追加の描画がなければ `TerrainRenderer::open` で起動できます。
+
+[効果音の実装例](../../examples/rainbound-hart/src/play/foley.rs)では、`world.weather.sound.live_controller()` で
+環境音と同じ出力を使い、再生が終わった音の枠を `poll` で戻します。機器が切断されて `None` が返ったら、
+それまでの音源と再生ハンドルの使用を終えます。
+
 ## プロジェクトの素材
 
 標準パックが手元にある場合は `$packs` に親フォルダーを指定します。作り直す場合は Terrain Lab でクックした

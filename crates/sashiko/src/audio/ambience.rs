@@ -119,6 +119,13 @@ impl Sound {
         })
     }
 
+    /// Share the live output with game effects. Poll completed one-shots on
+    /// this controller. After a device loss it returns None, and handles
+    /// obtained before the switch to offline ambience must be discarded.
+    pub fn live_controller(&mut self) -> Option<&mut AudioController> {
+        self.device.as_ref().map(|_| &mut self.control)
+    }
+
     pub fn prepare_grass(&mut self) -> Result<(), AudioError> {
         if self.leaves.is_none() {
             let mut ids = [self.voices[0]; 4];

@@ -86,7 +86,10 @@ fn workspace_and_nested_discovery_are_consistent() {
         .iter()
         .find(|p| p["name"] == "rainbound-hart")
         .unwrap();
-    assert_eq!(example["operations"], serde_json::json!(["run"]));
+    assert_eq!(
+        example["operations"],
+        serde_json::json!(["cook", "run", "package"])
+    );
     assert!(example["qa"].is_null() && example["profile"].is_null());
     let sub = repo().join("examples/rainbound-hart/src");
     let b = request(&sub, &["list"], true);

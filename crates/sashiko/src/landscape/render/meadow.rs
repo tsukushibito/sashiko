@@ -76,6 +76,13 @@ fn images() -> [ImageDesc; 3] {
     [color, linear, linear].map(|d| d.with_mip_levels(5))
 }
 impl Grass {
+    pub(super) fn reserve_game_draws(&mut self, draws: usize) -> Result<()> {
+        if draws != 0 && self.active() {
+            self.visible
+                .try_reserve_exact(LIMIT + geometry::STATIC_DRAWS + draws)?;
+        }
+        Ok(())
+    }
     pub fn active(&self) -> bool {
         !self.stands.is_empty()
     }

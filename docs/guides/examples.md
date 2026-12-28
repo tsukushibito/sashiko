@@ -6,14 +6,18 @@
 ## 雨を曳く鹿
 
 [初夏の里山で神鹿を追うゲーム](../design/rainbound-hart.md)の[プロジェクト](../../examples/rainbound-hart/README.md)です。
-今はウィンドウを開かず、60 Hz の固定更新を 1 回進め、タイトルと `tick 1` を表示して終了します。素材や GPU は不要です。
+猟師を操作して蹄の跡を追い、神鹿の角に刺さった黒い矢を祓います。画面は Windows x64 の D3D12 と Vulkan に対応しています。
+最初に[里山の生成手順](../../examples/rainbound-hart/README.md#ソースから起動する)で `$assets` を用意します。
 
-```sh
+```powershell
 cargo sashiko --project examples/rainbound-hart doctor --json
-cargo sashiko --project examples/rainbound-hart run
+cargo sashiko --project examples/rainbound-hart run --assets $assets
+cargo sashiko --project examples/rainbound-hart run --assets $assets -- --check
 ```
 
-里山の制作と歩行は独立しています。[Terrain Lab](terrain-lab.md) で地形を作り、[terrain-walk](terrain-runtime.md) で公開した地形を歩けます。
+WASD で移動し、F で注目、J を押して離すと射ます。[遊び方と全操作](../../examples/rainbound-hart/README.md#遊び方)。
+`--check` は画面なしで通し検査、`--demo` は画面付きの自動操作です。
+ゲームは公開データを読み取るだけです。[Terrain Lab](terrain-lab.md) で地形の制作を、[terrain-walk](terrain-runtime.md) で歩行の確認を続けられます。
 描画の QA や性能計測には、以下の検証用プロジェクトを使います。
 <a id="frame-scene"></a>
 

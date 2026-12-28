@@ -6,7 +6,8 @@
 
 ## サンプルゲーム
 
-[雨を曳く鹿](examples.md#雨を曳く鹿)の起動には素材の変換は不要です。
+[雨を曳く鹿](examples.md#雨を曳く鹿)は集落と木橋を含む初夏の里山の公開データを読み込みます。
+ゲームの `cook` で準備するか、同じ版の Terrain Lab で公開した谷の `player` を指定します。
 里山の地形を `terrain-walk` に渡す手順は[地形をゲームに組み込む](terrain-runtime.md)を参照してください。
 <a id="audio-demo"></a>
 

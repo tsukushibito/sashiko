@@ -206,6 +206,15 @@ pub struct TerrainScene<'a> {
     pub snapshot: Snapshot,
     pub models: Option<Models>,
 }
+
+/// Extra assets prepared with an immutable landscape. A game HUD does not
+/// require the editor's live material replacements or disable ground paging.
+#[derive(Default)]
+pub struct TerrainContent {
+    pub mesh_capacity: usize,
+    pub hud: Option<sashiko_renderer_pbr::canvas::FrameCanvas>,
+}
+
 impl TerrainRenderer {
     /// A discontinuous inspection jump has no outgoing foliage or
     /// lighting history. Keep the resident terrain and water state.
@@ -225,6 +234,31 @@ impl TerrainRenderer {
         settings: TerrainSettings,
         scene: TerrainScene<'_>,
     ) -> Result<(WindowRenderer, Self)> {
+        let (renderer, world, ()) = Self::open_with_content(
+            window,
+            assets,
+            backend,
+            settings,
+            scene,
+            TerrainContent::default(),
+            |_, _| Ok((Vec::new(), ())),
+        )?;
+        Ok((renderer, world))
+    }
+
+    /// Build game meshes and materials before sizing the renderer. Return a
+    /// maximum draw list covering all mesh/material pairs, and the game's
+    /// handles. Each frame append up to that many objects after the original
+    /// landscape prefix in `objects`. Keep motion IDs unique across both lists.
+    pub fn open_with_content<T>(
+        window: std::sync::Arc<winit::window::Window>,
+        assets: &Path,
+        backend: RuntimeConfig,
+        settings: TerrainSettings,
+        scene: TerrainScene<'_>,
+        content: TerrainContent,
+        build: impl FnOnce(&mut Meshes, &mut Materials) -> Result<(Vec<RenderObject>, T)>,
+    ) -> Result<(WindowRenderer, Self, T)> {
         let TerrainScene {
             package,
             mut ground,
@@ -252,6 +286,9 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
+        if interactive && (content.hud.is_some() || content.mesh_capacity != 0) {
+            return Err("game content requires an immutable landscape".into());
+        }
         let streamed_fields = ground.atlas.as_ref().is_some_and(|a| !a.resident_fields());
         if streamed_fields && ground_source_cache.is_none() {
             return Err("terrain atlas requires streamed ground sources".into());
@@ -326,6 +363,9 @@ impl TerrainRenderer {
             .map_or(0, |a| geometry::Region::capacity(a.source()));
         let capacity =
             (geometry::STATIC_DRAWS + 1 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
+        let capacity = capacity
+            .checked_add(content.mesh_capacity)
+            .ok_or("terrain mesh capacity")?;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
             meshes: capacity,
@@ -376,7 +416,7 @@ impl TerrainRenderer {
             None
         };
         let active_outcrop = outcrop.filter(|_| mineral.is_some());
-        let rocks = geometry::Outcrops::registered(
+        let mut rocks = geometry::Outcrops::registered(
             &mut meshes,
             ground.rocks.as_deref(),
             active_outcrop.unwrap_or(handles[geometry::ROCK]),
@@ -477,6 +517,11 @@ impl TerrainRenderer {
                 )?;
             }
         }
+        let prefix = objects.len();
+        let (draws, game) = build(&mut meshes, &mut materials)?;
+        let game_draws = draws.len();
+        objects.extend(draws);
+        rocks.reserve_game_draws(game_draws)?;
         if <[u32; 2]>::from(window.inner_size()) != extent {
             return Err("terrain window extent changed".into());
         }
@@ -669,7 +714,7 @@ impl TerrainRenderer {
                     .with_froxel(fmt, read)?;
             scene_assets = scene_assets.with_vfx_programs(fx);
         }
-        if let Some(canvas) = overlay {
+        if let Some(canvas) = overlay.or(content.hud) {
             scene_assets = scene_assets.with_frame_canvas(canvas);
         }
         if interactive || (models.is_some() && ground.scene.meadow.is_some() && !terrain_only) {
@@ -716,7 +761,7 @@ impl TerrainRenderer {
             },
         )?;
 
-        let grass = if models.is_some() && !terrain_only {
+        let mut grass = if models.is_some() && !terrain_only {
             meadow::Grass::load(
                 &mut renderer,
                 assets,
@@ -731,6 +776,7 @@ impl TerrainRenderer {
         } else {
             Default::default()
         };
+        grass.reserve_game_draws(game_draws)?;
         let maps = Maps::load(
             &mut renderer,
             source,
@@ -822,7 +868,8 @@ impl TerrainRenderer {
         if let Some(rays) = geo.rays {
             stage.trace(&mut renderer, rays)?;
         }
-        Ok((renderer, stage))
+        stage.objects.truncate(prefix);
+        Ok((renderer, stage, game))
     }
     pub fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
         if let Some(r) = &mut self.region {

@@ -593,6 +593,14 @@ impl Outcrops {
         }
         grass.register(scene, self.limit + trees, crowns);
     }
+    /// Grove and woodland derive their own capacities from this prefix.
+    pub(in crate::landscape::render) fn reserve_game_draws(&mut self, draws: usize) -> Result<()> {
+        if draws != 0 {
+            self.visible
+                .try_reserve_exact(self.draw_capacity() + draws)?;
+        }
+        Ok(())
+    }
     pub(super) fn draw_capacity(&self) -> usize {
         self.visible
             .capacity()
