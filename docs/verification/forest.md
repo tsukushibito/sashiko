@@ -1,6 +1,6 @@
 # 森林 LOD の検証
 
-`sashiko-h0nu.6.6`。[設計](../design/forest.md)・[試験ワールドの生成と起動](../../examples/echoes-of-the-valley/docs/rendering.md#広域の森林を試す)・[既存の葉群と影の検証](vegetation.md)
+`sashiko-h0nu.6.6`。[設計](../design/forest.md)・[試験ワールドの生成と起動](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#広域の森林を試す)・[既存の葉群と影の検証](vegetation.md)
 
 ## 谷のスギ林
 
@@ -30,9 +30,9 @@
 
 - [原型](../../tools/crates/sashiko-vegetation-cook/src/cook/tests.rs)の再エンコードと[取り込み](../../tools/sashiko-asset-cook/src/main.rs)を確認した。外部バッファの glTF と同一モデルを埋め込んだ GLB で、原型のバイト列が一致した。半透明のブレンド材質は入力時に拒否した。スタジオで生成したスギの glTF を 2 回クックし、どちらも SHA-256 が `de5fcb76f5ffa4e6ff996cc2275ab7ee6510ead2fb7a60ce55c1ba73af592d84` の `.tree` が得られた。縦長の側面を含め、全方向の画像が各ミップを重なりなく分割し、縦横を入れ替えた画像でも幹と樹冠の向きが変わらないことを試験した。
 - [4,096 本の配置試験](../../crates/sashiko-asset/src/forest/tests.rs)で入力順を変えても出力が一致し、1 本の編集で 85 ページのうち 4 ページを再構築した。破損したページを再利用しないこと、孤立した木を稜線に残すことも確認した。
-- 谷のオフライン準備で 53 原型の遠景を生成し、配置アーカイブの 114 ページをすべて再利用できた。再実行の前後でアーカイブの SHA-256 は `a1e3a69841b0108b2da019eb78fb464c8e4a75aa5198e13818cf3b408062d19d`。配布用 ZIP についても、[組み立て時の検査](../../examples/echoes-of-the-valley/pipeline/package.py)が全ページのハッシュと配置を確認する。
+- 谷のオフライン準備で 53 原型の遠景を生成し、配置アーカイブの 114 ページをすべて再利用できた。再実行の前後でアーカイブの SHA-256 は `a1e3a69841b0108b2da019eb78fb464c8e4a75aa5198e13818cf3b408062d19d`。配布用 ZIP についても、[組み立て時の検査](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/pipeline/package.py)が全ページのハッシュと配置を確認する。
 - Windows 版の配布用 ZIP（202,278,280 B）の CRC を検査し、全 1,316 ファイルが試験に使う展開済みの内容と一致した。1280×720、`--tour --stride 16` で西回りは D3D12 の 15,705 tick、東回りは Vulkan の 15,253 tick で祭壇から出発地点に戻り、全目標の達成を確認した。配置エディターを Vulkan で 75 枚描画した。ヘッドレス試験は区画をまたぐ手置きの衝突、安定 ID、経路の再クックと復元を含む。
-- 林床の照明との統合後、[編集画面の実機試験](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs)でカメラと編集対象の復元、編集前後の比較、地形、霧の撮影を両 API で確認した。D3D12 では 1 回目の初回描画に 100 秒の制限を超える時間がかかった。後述の CPU 設定で再実行し、編集前後の比較では初回描画が 34.7 秒で完了した。試験の制限時間は変更していない。
+- 林床の照明との統合後、[編集画面の実機試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs)でカメラと編集対象の復元、編集前後の比較、地形、霧の撮影を両 API で確認した。D3D12 では 1 回目の初回描画に 100 秒の制限を超える時間がかかった。後述の CPU 設定で再実行し、編集前後の比較では初回描画が 34.7 秒で完了した。試験の制限時間は変更していない。
 - 最後のクックで `.mesh`、`.canopy`、`.forest` 計 497 ファイルを再生成した。撮影に使用した素材、統合時の配布物、容量計算を修正した `e9f4c375` の配布物で、それぞれの SHA-256 が一致した。
 
 ### 描画経路
@@ -45,7 +45,7 @@ cargo test --offline --locked --release -p sashiko-renderer-pbr --no-default-fea
 
 ## 配信と描画の判定
 
-- 谷の通常経路と大規模試験は同じレンダラーを使う。[負荷試験の配置](../../examples/echoes-of-the-valley/src/valley/forest_trial.rs)は 100 m 四方につき 16×16 本、20×20 区画。4 種類の生成木と、127 本ごとに取り込み木を 1 本使う。地面から 42 m の視点を 480 更新で南北に 1.6 km 動かし、向きを反転して元の場所へ戻る。試験用の起伏と環境光を使い、谷の探索や DDGI の負荷は含めない。
+- 谷の通常経路と大規模試験は同じレンダラーを使う。[負荷試験の配置](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/forest_trial.rs)は 100 m 四方につき 16×16 本、20×20 区画。4 種類の生成木と、127 本ごとに取り込み木を 1 本使う。地面から 42 m の視点を 480 更新で南北に 1.6 km 動かし、向きを反転して元の場所へ戻る。試験用の起伏と環境光を使い、谷の探索や DDGI の負荷は含めない。
 - `forest-faults` は開始視点を渡さず、上位の階層を一様に読み込む。配置ファイルの非同期読み取り 1 回目を 200 ms 遅らせて失敗させ、37 回ごとに 35 ms の遅延を入れる。試験では通常時の初回進入、障害時の開始直後、折り返し、退去後の再訪を比較する。
 - `forest Survey` の `incomplete` は全ページの代表本数と 8 bit 表示率の積の和が総本数 × 255 と違った更新数。`ambiguous_shadow` は影の担当側の代表本数が総本数と違った更新数。いずれも視錐台で除外する前の階層に対する検査で、画素の被覆や実際の影の枚数とは区別する。`levels` は視界判定後にカメラに提出した LOD 0～3、単木の板、群木の件数。遷移中の両側も含む。
 - [階層とモデルのテスト](../../crates/sashiko-vegetation/src/forest/tests.rs)でページの予算、読み込み停止中の親の維持、再試行、影の担当、モーション ID を調べる。標準 PBR の[実機試験](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/mixed.rs)は異なるアトラス区画でアルファテストと相補マスクを通った色と深度を読み戻す。
@@ -175,7 +175,7 @@ CPU を固定しない場合も同じ解像度と経路で計測した。既定�
 
 `sashiko-ems5`。森林の描画負荷を再検証するときは、この表で CPU の準備・送信・回収と GPU の処理を別々に比較する。
 基準は `ff0da151`、変更後は `65044a3c`。上と同じ Core i5-14600KF、GeForce RTX 3060 の Windows 機で、
-[広域の森林](../../examples/echoes-of-the-valley/docs/rendering.md#広域の森林を試す)の配置と天候を共通にした。ゲームとシェーダーを各版に合わせ、
+[広域の森林](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#広域の森林を試す)の配置と天候を共通にした。ゲームとシェーダーを各版に合わせ、
 `--release --features capture`、1920×1080、`--world forest --tour --stride 1 --mute` で 102,400 本の間を飛行した。
 Vulkan の場合は `--vulkan` を加える。
 

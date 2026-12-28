@@ -84,12 +84,11 @@ fn workspace_and_nested_discovery_are_consistent() {
     assert!(projects.iter().any(|p| p["name"] == "terrain-walk"));
     let example = projects
         .iter()
-        .find(|p| p["name"] == "echoes-of-the-valley")
+        .find(|p| p["name"] == "rainbound-hart")
         .unwrap();
-    assert_eq!(example["name"], "echoes-of-the-valley");
-    assert_eq!(example["qa"]["default"], "play");
-    assert!(example["profile"]["presets"]["forest-flight"].is_string());
-    let sub = repo().join("examples/echoes-of-the-valley/src");
+    assert_eq!(example["operations"], serde_json::json!(["run"]));
+    assert!(example["qa"].is_null() && example["profile"].is_null());
+    let sub = repo().join("examples/rainbound-hart/src");
     let b = request(&sub, &["list"], true);
     assert_eq!(b["projects"].as_array().unwrap().len(), 1);
     assert_eq!(b["projects"][0]["name"], example["name"]);
@@ -153,16 +152,16 @@ fn invalid_metadata_and_escaping_recipes_fail_before_any_build() {
 
 #[test]
 fn invalid_presets_and_unsupported_modes_do_not_launch_a_host() {
-    let cwd = repo().join("examples/echoes-of-the-valley");
+    let cwd = repo().join("verification/scenes/frame");
     for args in [
         vec!["profile", "run", "invalid"],
-        vec!["profile", "run", "valley-tour", "--mode", "nope"],
-        vec!["profile", "run", "valley-tour", "--mode=tracy", "--memory"],
-        vec!["profile", "run", "valley-tour", "--recipe", "foo"],
+        vec!["profile", "run", "cut", "--mode", "nope"],
+        vec!["profile", "run", "cut", "--mode=tracy", "--memory"],
+        vec!["profile", "run", "cut", "--recipe", "foo"],
         vec![
             "profile",
             "run",
-            "valley-tour",
+            "cut",
             "--mode",
             "frame",
             "--mode=baseline",

@@ -109,9 +109,8 @@ class FrameTests(unittest.TestCase):
 
     def test_recipes_bind_additional_inputs_only_when_used(self):
         source = self.path.resolve()
-        profiles = capture.ROOT / "examples/echoes-of-the-valley/profile"
-        tour = capture.recipe(profiles / "valley-tour.toml")
-        flight = capture.recipe(profiles / "forest-flight.toml")
+        tour = {"assets": "package"}
+        flight = {**tour, "inputs": ["forest-trial.sfr"]}
         with self.assertRaisesRegex(ValueError, "package.json"):
             capture.capture_inputs(source, tour)
         (source / "package.json").write_text('{"files":[]}', encoding="utf8")

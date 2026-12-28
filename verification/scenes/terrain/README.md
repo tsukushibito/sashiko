@@ -2,7 +2,7 @@
 
 [操作ガイド](../../../docs/guides/terrain-lab.md)に沿って、ルートから PowerShell 7 で
 `$project`、`$taskRun`、`$assets` を準備する。初期地形は [ravine.json](ravine.json)。
-地形、ロードするモデル、環境の時系列をそろえた独立プロジェクトで、「残響の谷」の素材やセーブは使わない。
+地形、ロードするモデル、環境の時系列をそろえた独立プロジェクトで、サンプルゲームの素材やセーブは使わない。
 GPU を占有する検証は[実機を共有する手順](../../../docs/development/testing.md#shared-gpu)に従う。
 
 <a id="ravine-surveys"></a>

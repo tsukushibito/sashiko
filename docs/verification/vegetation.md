@@ -1931,7 +1931,7 @@ release の `edit --preset <ID> --prairie --benchmark --clean`、Vulkan は `--v
 
 ### 「残響の谷」での比較
 
-カメラの再生には[谷のレビューと計測手順](../../examples/echoes-of-the-valley/docs/rendering.md)を使う。
+カメラの再生には[谷のレビューと計測手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md)を使う。
 - 両版で同じ散布木を 512 画素以上選択できる 1,049 組で、木ごとに選択マスクを 8 近傍で分けた。最大の連結成分以外で 80 画素以上の領域は 643 → 593 個。10 画素以上まで広げると 2,642 → 2,518 個で、面積比は 1.63 → 1.67%。細い枝の消失、手前の物体による遮蔽と画面端も含む。大きな分離は減ったが、浮いて見える房は解消しきれていない。
 - ゲームでの描画は 36 原型のうち 21 原型を準備した。素材一式は 229 ファイル 92,032,688 B から 232 ファイル 91,068,100 B へ。メッシュは 59.76 → 54.84 MiB。3 樹種に 512² の RGBA 詳細画像をミップ込みで計約 4 MiB 追加した。ゲーム本体のワールドデータとは別の素材なので、比較時は版ごとに作り直す。
 
@@ -1992,7 +1992,7 @@ foreach ($api in "d3d12", "vulkan") {
 
 ## 「残響の谷」の森林密度と深度プリパス
 
-`sashiko-5bxe`、`sashiko-ioj0`、`sashiko-kn8r`、`sashiko-ga59`。[木の生成と配信](../design/open-world-action.md#vegetation)・[標準の描画順](../design/rendergraph.md#standard-depth)・[比較用の引数](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)。
+`sashiko-5bxe`、`sashiko-ioj0`、`sashiko-kn8r`、`sashiko-ga59`。[木の生成と配信](../design/open-world-action.md#vegetation)・[標準の描画順](../design/rendergraph.md#standard-depth)・[比較用の引数](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#world-drawing)。
 
 ### 樹木の予算と形
 
@@ -2022,7 +2022,7 @@ foreach ($api in "d3d12", "vulkan") {
 | 423 | 2,771 | 2,123 | 2.60 | 0.07150 / 0.03850 |
 | 595 | 3,917 | 2,992 | 2.25 | 0.10400 / 0.05600 |
 
-テスト用の 3 設定では両規則の候補を 0.25 本/m² として群生指定を外した。再現時は[素材を用意](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)した別の作業コピーで、比較するフォルダーの内容を `examples/echoes-of-the-valley/world/` に置く。配布設定では元のソースを使う。以下では `$assets` がそのコピー専用の素材フォルダー、`$out` が ZIP の展開先。入力のワールド識別子だけを有効な世代に合わせる。
+テスト用の 3 設定では両規則の候補を 0.25 本/m² として群生指定を外した。再現時は[素材を用意](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)した別の作業コピーで、比較するフォルダーの内容を `examples/echoes-of-the-valley/world/` に置く。配布設定では元のソースを使う。以下では `$assets` がそのコピー専用の素材フォルダー、`$out` が ZIP の展開先。入力のワールド識別子だけを有効な世代に合わせる。
 
 ```powershell
 cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-review -- prepare --assets "$assets"
@@ -2112,7 +2112,7 @@ Vulkan では両方に `--vulkan` を付ける。表の提示間隔は通常走�
 
 - ゲームの CPU 試験は通常構成で 28 件、`review,qa` で 62 件、`animation,physics` の足の接地は 5 件。Renderer は `shader-planning` で 159 件、植生ライブラリとスタジオは計 27 件。各構成は重複を含む。Clippy、整形、シェーダー再生成照合、マニフェスト、配布 WGSL 208 モジュールの検査が成功した。ブラウザーの実描画、モバイル GPU、4K は未確認。
 - Windows 用 ZIP とテストに使った谷のメッシュ、テクスチャ、樹木カタログ 259 ファイルをバイト単位で照合した。旧版のフォルダーを `--ui-only --offline` で更新する経路も確認した。ローカル専用の主人公は ZIP に含めない。樹形スタジオの配布版から `generate` で 3 樹種を再生成し、glTF やテクスチャなど計 51 ファイルが検証済みの出力と一致した。両 ZIP で深度用の 5 シェーダーを両 API について確認し、全ファイルのハッシュを照合した。
-- スキャンの端点、近・中景の UV の継ぎ目と面の向き、両形式の合算予算、カタログ照合と空の葉群を[素材不要の試験](../../examples/echoes-of-the-valley/pipeline/test_trees.py)でも確認した。`python -B -m unittest discover -s examples/echoes-of-the-valley/pipeline` で実行できる。
+- スキャンの端点、近・中景の UV の継ぎ目と面の向き、両形式の合算予算、カタログ照合と空の葉群を[素材不要の試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/pipeline/test_trees.py)でも確認した。`python -B -m unittest discover -s examples/echoes-of-the-valley/pipeline` で実行できる。
 - 高密度の森で D3D12 Debug Layer + GBV と Vulkan Core + SyncVal を有効にしてそれぞれ 200 フレームを描いた。どちらも警告・エラーは 0 件。Renderer の実機試験は通常版 63 件、開発用検証版 61 件。計時専用の 2 件は通常版だけで実行した。対象は材質、ライトマップ、カメラ、ローカル照明、影、仮想テクスチャ、パイプライン、モーション、ワールド描画。[材質の混在試験](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/mixed.rs)では、アルファと LOD のディザーで抜ける画素は奥の色と深度、残る画素は手前の色と深度になることを読み戻して確認した。
 - 配布用ワールドを使う編集画面の統合試験 `integrated_review` が両 API で成功した。樹形スタジオの [`--study`](../development/production-tools.md#vegetation) は開放地、24 年、seed 42、`hybrid`。D3D12 で 3 樹種、Vulkan でケヤキを撮影した。21 枚ずつの全景、枝先、樹冠内部、法線画像で側光と逆光、LOD の変化を確認した。静止とカメラ回転を各 64 フレーム測る `steady_preview` は両 API の通常版、開発用検証版とも、Rust の確保・再確保・解放、VMA のホスト操作、ネイティブ資源の生成・破棄が各 0 回。
 
@@ -2129,14 +2129,14 @@ Vulkan では両方に `--vulkan` を付ける。表の提示間隔は通常走�
 | 林内 | 871 | 1,019 | 22.96 | 28.45 | 12.72 | 11.68 | 44.8% |
 | 過密林 | 340 | 1,496 | 22.13 | 25.35 | 15.42 | 14.63 | 29.9% |
 
-- [通常のワールド生成](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)で得た `9b6b71df460d` の全 25 区画を集計。成木 1,679 本に加え、若木 310 本、シダ 7,735 群。最も配置の多い区画は草・花を除き 2,395 件。周囲の本数は半径 10 m 内の上層木から求めた尺度補正前の値。配置本数以外は各群の中央値。
+- [通常のワールド生成](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)で得た `9b6b71df460d` の全 25 区画を集計。成木 1,679 本に加え、若木 310 本、シダ 7,735 群。最も配置の多い区画は草・花を除き 2,395 件。周囲の本数は半径 10 m 内の上層木から求めた尺度補正前の値。配置本数以外は各群の中央値。
 - [成長試験](../../tools/crates/sashiko-vegetation-cook/tests/growth.rs)と同じく樹高は骨格の頂端、生枝下高は生きた一次枝の最も低い付け根を使い、配置尺度を掛けた。胸高直径は配置後の LOD 0 の幹と地上 1.2 m の水平面との交線から、木のローカル X/Z の幅を平均した。枝葉下端は枯れ枝の区画を除くカード頂点の最小高。透明な余白を含み、実際の最下葉とは差がある。
 - シード 43 の林内用を基準尺度 3 で測ると、直径は地上 0.1 m で 40.5 cm、1.2 m で 29.5 cm、10 m で 20.8 cm。先細りを入れる前は 1.2 m で 29.1 cm、10 m で 29.2 cm だった。第 5 版の新しい 16 原型は 1 本の幹・枝・葉を合わせて近景 9,321～9,767、中景 4,469～4,683、遠景 1,496～1,554 三角形。[書き出し試験](../../tools/sashiko-vegetation-studio/tests/commands.rs)は通常木を含む全 52 原型の高さ、各 LOD の実ファイルと上限を照合する。
 - [樹形スタジオ](../development/production-tools.md#vegetation)でシード 43 を指定し、4 樹形を枝葉ありと骨格で比較した。谷では同じ視点で樹皮色を比較し、日なたで灰褐色と赤褐色が混じること、暗い林内で枝の折れ跡と林床の起伏が見えることを確認した。下草は既存のスギの葉を細く曲げた近似。実行速度の再計測は行っていない。以下にある別の森の計測値を、この配置のフレーム時間として扱わない。
 - Windows x64 の `development-validation` 有効な Release で谷の静止画を D3D12 で 12 視点、Vulkan でそのうち 3 視点を撮影。両 API でワールドレビューの統合試験（編集・比較・公開）と樹形スタジオの `--exercise` が成功し、検証の警告・エラーは 0 件。配置済みの木は 52 原型のうち 37 原型と 15 枚のマップを使用した。
 - オフラインで第 4 版のデータの複製を更新し、樹木の全 328 ファイルが新規生成時とバイト単位で一致した。配布用の実行ファイルで 4 樹形を書き出し、谷の通常版と手元の旅人入りの両方で `--headless --tour` が 41 地域を経て帰還した。
 
-[ワールドレビュー](../../examples/echoes-of-the-valley/docs/review.md#world-review)の新規案件で、次の視点を `capture` に渡すと再撮影できる。`$run` は通常の生成手順で `game` を置いた作業フォルダーを指す。最初は日向と日陰の境、次は樹冠の下からの視点。
+[ワールドレビュー](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/review.md#world-review)の新規案件で、次の視点を `capture` に渡すと再撮影できる。`$run` は通常の生成手順で `game` を置いた作業フォルダーを指す。最初は日向と日陰の境、次は樹冠の下からの視点。
 
 ```powershell
 cargo build --release --locked -p echoes-of-the-valley --features review --bin valley-review
@@ -2158,7 +2158,7 @@ $r = & $tool capture $r.path --revision $r.revision --backend d3d12 --viewpoint 
 
 `sashiko-v0p7`、基準 `707ac34b`、ワールド `9b6b71df460dc8cc140d3288bbd95d1baa0379ebc4775a82ef95f1a8ab63e17d`。
 Windows x64、GeForce RTX 3060、610.88、Release、`review`、固定露出、FXAA、視錐台判定、深度プリパスあり。
-影は 1 段 1536²、4 段、距離 92 m。[実行手順](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)のとおり、
+影は 1 段 1536²、4 段、距離 92 m。[実行手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)のとおり、
 前回の動画の 240 視点を再生した。時刻は 240～838 tick、垂直画角 58 度。
 画像・深度の CPU 読み戻しは行わず、視点間の履歴を保持する。
 720p は各 API 3 周、1080p は同じ経路で `extent` を 1920×1080 に替えて 2 周。
@@ -2206,7 +2206,7 @@ CPU は Runtime の準備、記録、投入、完了処理であり、ゲーム�
 #### スギ林の太陽光を Virtual Shadow Maps に切り替えた比較
 
 `sashiko-w8z9`、基準 `1612871a`。[スギ林のパス別計測](#sugi-gpu)と同じ機材、資産、視点、露出、FXAA、影の距離 92 m。
-[再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)に従って同一ビルドで再測定した。
+[再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)に従って同一ビルドで再測定した。
 CPU は Core i5-14600KF、Rust 1.99.0、Vulkan SDK 1.4.341.1。Release の計測では開発用検証を無効にし、提示ごとに完了を待った。
 CSM は 1536² × 4 段。VSM は既定のバイアス 0、8 レベル、4096² の D32 アトラス、物理ページ 961 枚。
 ページの大きさは有効領域 128² に各辺 2 テクセルの余白を加えた 132²。
@@ -2267,7 +2267,7 @@ Vulkan は各視点で検証なしの PNG と一致した。移動中のちら�
 標準は **4 段 CSM、全距離で不透明な影用メッシュ、光源順の並べ替えなし**。
 60 FPS までの余裕を優先し、両 API で Graph の p95 が 14 ms 以内に収まることを目安にした。
 追加の並べ替え・カリングでは影の平均を 3% 以上短縮し、Graph の p95 や CPU 負荷も悪化しないか確認した。
-[再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)の `--gpu-passes` で各条件 2 周、480 フレームを集計した。単位は ms。
+[再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)の `--gpu-passes` で各条件 2 周、480 フレームを集計した。単位は ms。
 各フレームで全パスと末尾の合計が Graph の計測値と一致した。提示間隔は別に測った。
 
 **共通の変更**
@@ -2351,7 +2351,7 @@ CSM の簡易モデルで光源順を有効にすると Graph の描画数が平
 
 #### スギ林の体積霧と光の筋
 
-`sashiko-lbp7`、新しい草花を含む `96a5f36d`。[標準 Renderer の組み込み方](../development/rendering.md#froxel)・[残響の谷の実行手順](../../examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)・[格子と合成](../design/open-world-action.md#froxel)・[VSM のページ割当](../design/vulkan.md#froxel-vsm)。
+`sashiko-lbp7`、新しい草花を含む `96a5f36d`。[標準 Renderer の組み込み方](../development/rendering.md#froxel)・[残響の谷の実行手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)・[格子と合成](../design/open-world-action.md#froxel)・[VSM のページ割当](../design/vulkan.md#froxel-vsm)。
 Windows x64、GeForce RTX 3060 12 GB、ドライバー 610.88。最適化ビルド（`review,memory-profiling`）、開発用検証なし。
 ワールド `20e9f2b4e45cf7c463305b22e20d342cccec8772a3071987d626eaac31c29775`、1080p、EV −13、FXAA、雲あり、視錐台判定、深度プリパス、木の影用メッシュは `proxy`、影の距離 92 m。霧の範囲は 100 m、非対称性パラメータ g は 0.83。オフでは従来の解析的な高さ霧と雲を使う。
 
@@ -2529,13 +2529,13 @@ D3D12 Balanced の Graph 全体の p95 は 1.440 → 1.577 ms に増えた。変
 - `valley` で再生成した 36 原型の 216 メッシュと枝葉の全ミップのアルファ 4,194,303 画素は第 3 版と完全に一致した。色は各段階で sRGB を線形光に戻し、2 × 2 の平均を取り、再符号化して 8 bit に丸める計算と比較した。枝葉はアルファで重み付けし、閾値 0.33 以上を集計した。64 × 64 での平均輝度の差は、第 3 版の樹皮が −8.77～−3.44%、枝葉が −8.89～−4.71%。第 4 版では各樹種とも小数第 2 位まで 0.00%。
 - 谷の幹も片面に統一した。幹と枝だけを 350 px/m で正射影し、両面の場合の被覆に対する差を調べた。全 36 原型 × 3 段 × 方位 60° 刻み × 仰角 −0.24、0、0.24 rad。接地部の投影を下端から根元の 28 px 上まで除くと、被覆の減少は各仰角の中央値 0.04%、最大 0.32% 未満。開いた根元を下から見た場合は差が大きくなる。これは枝の形の比較で、照明と影は含まない。
 - [Studio の差分生成](../../tools/crates/sashiko-vegetation-cook/src/tree/mesh/builder.rs)は既定の各樹種で 4 種の法線設定を順番に切り替え、4 回の予熱後に 64 回計測した。毎回 `grow` と `build_asset` を呼ぶ場合と `TreeBuilder::build` の中央値はケヤキ 11.65 → 4.03 ms、スギ 21.27 → 4.31 ms、アカマツ 11.49 → 2.92 ms。全結果を比較し、骨格・メッシュの一致を確認した。材質の読み込みと GPU 転送は含めない。
-- [描画リストの準備](../../examples/echoes-of-the-valley/src/desktop/scene/stream.rs)のうち `Cover::draw_placements` の前後だけを一時計測した。最大 595 本/ha、D3D12 の見回しを変更前、変更後、変更後、変更前の順に各 600 フレーム。木、岩、低木、花を含む CPU 時間の中央値は 394 → 173 µs、p95 は 1,219 → 378 µs。描画候補の中央値はどちらも 2,452 件。木 1 本の区画内の描画用状態は 504 B × 2 部品から 104 B × 1 個体になった。元の配置列と共有する原型は含めない。
+- [描画リストの準備](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/stream.rs)のうち `Cover::draw_placements` の前後だけを一時計測した。最大 595 本/ha、D3D12 の見回しを変更前、変更後、変更後、変更前の順に各 600 フレーム。木、岩、低木、花を含む CPU 時間の中央値は 394 → 173 µs、p95 は 1,219 → 378 µs。描画候補の中央値はどちらも 2,452 件。木 1 本の区画内の描画用状態は 504 B × 2 部品から 104 B × 1 個体になった。元の配置列と共有する原型は含めない。
 - カメラ復元試験の小規模ワールドは手置き用の原型 1 個、テクスチャ 5 枚。配布用ワールドのレビューは 21 原型、密林は 29 原型で、ともに 15 枚。1 樹種のミップ列の総量は 11,184,804 B。GPU のアラインメントや作業領域を含む常駐量は別途計測が必要になる。
 - [LOD の単体試験](../../crates/sashiko-renderer-pbr/src/model/lod.rs)は 8 bit の混合率と距離フェード、影の選択の全組み合わせを調べた。4K 相当の投影で距離 144 m なら中景 3、遠景 10、合計 13/255、145 m なら 0。Forward+ の[実機試験](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/mixed.rs)では 1 段、2 段、2 段と距離フェードの併用で前面のマスクを切り替え、奥の面を含む 512 画素の色と深度を照合した。両 API とも最適化した検証あり・なしで成功した。
 - 樹形スタジオの `steady_preview` は静止、カメラ回転、LOD と葉の表示切替を各 64 フレーム計測した。両 API の検証あり・なしで Rust の確保・ゼロ初期化確保・再確保・解放、VMA ホスト操作、Renderer のネイティブ資源生成・破棄はすべて 0 回。記述子プールのリセットは別に数えた。切替試験にはパネルの再配置、字形追加、木の再生成、検査用形状の更新は含めない。
 - 区画常駐後の `--skip 1545 --stride 1 --frames 660 --memory-start 400` でも同じ各項目は両 API で 0 回。260 フレームで記述子プールのリセットが D3D12 1,040 回、Vulkan 1,300 回。移動中の `--skip 705 --stride 1 --frames 840 --memory-start 120` ではアプリ全体で Rust の確保 368、ゼロ初期化確保 9、再確保 27、解放 135 回。VMA ホスト操作とネイティブ資源の生成・破棄は 0 回。配信中の課題は `sashiko-h0nu.6.5` に残る。ドライバー内部の操作は含まない。
 - 開発用の検証ありで、最大密度の森の移動を 200 フレーム、樹形スタジオの編集を 52 フレームずつ実行した。D3D12 Debug Layer + GBV と Vulkan Core + SyncVal とも警告・エラーは 0 件。編集画面の統合試験 `integrated_review` とカメラ・選択の復元試験 `restored_cameras_and_editable_subjects` にも両 API で成功した。
-- [更新手順](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)に従って旧カタログと旧画像を含むフォルダーを更新し、2 回目は樹木の再生成がないことを確認した。Windows 配布用 ZIP のメッシュ・テクスチャ・カタログ 259 ファイルと、Studio の配布版で `generate` した 3 樹種の glTF など 51 ファイルは検証時と同一だった。標準のワールドと最大密度のワールドで `--headless --tour` がいずれも 15,705 tick、延べ 41 区画で帰還した。
+- [更新手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)に従って旧カタログと旧画像を含むフォルダーを更新し、2 回目は樹木の再生成がないことを確認した。Windows 配布用 ZIP のメッシュ・テクスチャ・カタログ 259 ファイルと、Studio の配布版で `generate` した 3 樹種の glTF など 51 ファイルは検証時と同一だった。標準のワールドと最大密度のワールドで `--headless --tour` がいずれも 15,705 tick、延べ 41 区画で帰還した。
 
 ### 密林での比較
 
@@ -2578,7 +2578,7 @@ D3D12 Balanced の Graph 全体の p95 は 1.440 → 1.577 ms に増えた。変
 
 **配置の確認**　`valley::world::authoring::recook_routes_then_walk_and_restore_the_original_world` で道と川を加えた版の優勢バイオームごとに、描画と同じ採否判定を通した。演出の花を除き、イネ科・シダ・ササ・黄花・青花の順に森林は 2,444 / 6,629 / 2,562 / 22 / 25、草原は 13,206 / 769 / 413 / 607 / 217 配置。最初の 3 種は群落数、花は株数。編集を戻すとワールドのハッシュが一致した。[阿蘇の草原](https://www.env.go.jp/park/aso/effort/aso_2/index.html)と比べて試作では地表の空きが広かったため、イネ科を 1 配置 42 株にした。極端な接写では葉の曲がりに角が残り、遠景で細い茎が消えることがある。
 
-**GPU の比較**　ドライバー 610.88、1920×1080、release、FXAA、縦画角 58 度。基準は `6ae1dc93`、草花は `261ee366`。各版の既定の描画とワールドを使う。草の比較モードの既定変更、配置、原型、影も含む差である。旅人を表示しない[レビュー計測](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)で読み込み安定後に 16 フレーム進め、[スギ林](../../examples/echoes-of-the-valley/profile/sugi-poses.json)、林床、草原の各 240 視点を旧→新→新→旧の順に実行した。各条件 480 フレーム。木は `--tree-shadow proxy`。VSM は `--vsm --vsm-meshlets cull --vsm-meshlet-target both` を追加した。各フレームでパスと末尾の合計を Graph と照合した。
+**GPU の比較**　ドライバー 610.88、1920×1080、release、FXAA、縦画角 58 度。基準は `6ae1dc93`、草花は `261ee366`。各版の既定の描画とワールドを使う。草の比較モードの既定変更、配置、原型、影も含む差である。旅人を表示しない[レビュー計測](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)で読み込み安定後に 16 フレーム進め、[スギ林](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/profile/sugi-poses.json)、林床、草原の各 240 視点を旧→新→新→旧の順に実行した。各条件 480 フレーム。木は `--tree-shadow proxy`。VSM は `--vsm --vsm-meshlets cull --vsm-meshlet-target both` を追加した。各フレームでパスと末尾の合計を Graph と照合した。
 
 `--gpu-passes` の単位は ms。内訳は変更後の平均で、影は CSM の 4 段または VSM の受光面の投影からテーブルの梱包まで。超過は変更後の Graph が 1/60 秒を超えた回数。フレームごとの完了待ちがあるため提示 FPS とは分ける。
 

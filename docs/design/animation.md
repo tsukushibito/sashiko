@@ -84,7 +84,7 @@ Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収�
 物理とアニメーションを併用する場合は [footing](../../crates/sashiko/src/animation/footing.rs) で靴底から目標を作れる。成人大の人型、60 Hz、バインド時に上が +Y、つま先が +Z のモデルを想定する。
 
 1. 準備時に `FootShape::new` へ `BindPose`、足指の付け根の関節、そこから靴先までの長さ、靴の半幅（m）を渡す。左右別々に `FootTrack` を持つ。
-2. 毎 tick、IK 前の姿勢とモデルのワールド変換を `FootShape::sample` に渡す。接地カーブが一本なら `plant(weight)`、足裏を転がす場合は [谷の歩容](../../examples/echoes-of-the-valley/src/traveller/feet.rs) のように支点や荷重を個別に与える。 停止時の `Rest::yaw` はバインド姿勢からモデルの上方向を軸に回す角度（rad）で、標準の向きは 0。`FootContact::yaw` を適用してから地面の傾斜に合わせ、固定した向きを支持体の座標系で保持する。
+2. 毎 tick、IK 前の姿勢とモデルのワールド変換を `FootShape::sample` に渡す。接地カーブが一本なら `plant(weight)`、足裏を転がす場合は [谷の歩容](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/feet.rs) のように支点や荷重を個別に与える。 停止時の `Rest::yaw` はバインド姿勢からモデルの上方向を軸に回す角度（rad）で、標準の向きは 0。`FootContact::yaw` を適用してから地面の傾斜に合わせ、固定した向きを支持体の座標系で保持する。
 3. `FootPlacement::advance` のコールバックで `Footbase::target` に足裏位置、物理世界、足ごとの履歴、任意の着地予定点 `FootGoal` を渡す。段の縁では解決後の `PlantedFoot::sole` を `FootTrack::placed` に返す。転送時は固定と履歴を一緒に破棄する。
 
 かかとから前足部へ支点を移す間や遊脚には `FootTarget::Roll` を使う。ワールド座標の `pivot` のまわりに差分回転 `rotation` を加え、続いてワールド座標の `translation`（m）だけ移す。`contact: None` ならその tick の足だけを補正し、前の固定位置は使わない。地表を見失ったときなど、目標自体が `None` なら直前の固定補正を `release_ticks` で減衰させる。
@@ -105,7 +105,7 @@ Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収�
 
 ### 姿勢と予測軌道による Motion Matching
 
-`sashiko` の `motion-matching` 機能を有効にすると [`sashiko::animation::matching`](../../crates/sashiko-animation-motion-matching/src/lib.rs) から使える。通常の `animation` だけなら検索クレートへの依存は生じない。短い候補リストを対象とする決定的な全探索で、学習済みモデルや実行時のモーション原本は不要。[残響の谷の例](../../examples/echoes-of-the-valley/src/traveller/transitions.rs)と[同じ動作素材での比較](../verification/animation.md#valley-matching)。
+`sashiko` の `motion-matching` 機能を有効にすると [`sashiko::animation::matching`](../../crates/sashiko-animation-motion-matching/src/lib.rs) から使える。通常の `animation` だけなら検索クレートへの依存は生じない。短い候補リストを対象とする決定的な全探索で、学習済みモデルや実行時のモーション原本は不要。[残響の谷の例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/traveller/transitions.rs)と[同じ動作素材での比較](../verification/animation.md#valley-matching)。
 
 1. 準備時に `MotionIndex::new(&rig, joints, seconds)` へ関節番号と、昇順の予測時間（秒）を配列で渡す。関節数と時点数は独立して決められる。`insert(tag, clip, frames)` で検索できる開始フレームの範囲を指定する。対象関節と祖先だけを評価し、位置、速度、各時点の水平変位と向きを保存する。予測範囲が終端を越えると周回動作は次の周期に進み、単発動作は終点を保つ。
 2. 個体ごとに `sample(&pose)` が返す `Landmarks` を保存する。前回と今回の差から `motion(previous, hz)` でモデル空間速度を求める。初回と転送・全身動作後は今回の標本を前回値にする。座標系は現在のモデル基準で +Y が上、+Z が前。単位は m、m/s。予測点は水平変位と単位方向で与える。物理を使うときは [`ThirdPerson::predict`](../../crates/sashiko/src/space/third_person.rs) が直前の入力要求を保ち、現在の水平速度から通常と同じ加減速で進んだ**ワールド空間**の変位を返す。ゲーム側で表示の向きに合わせて変換する。将来の衝突、床の移動、回避や跳躍を予測しない。

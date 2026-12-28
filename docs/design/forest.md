@@ -1,6 +1,6 @@
 # 森林のクックと広域描画
 
-樹木の表示範囲は地形や衝突の配信区画から独立している。遠景にある木にも少なくとも一つの表現を割り当てる。ゲームは木の種類や山ごとの切替距離を用意しない。[原型の準備](../development/production-tools.md#vegetation)・[残響の谷での使い方](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)・[実機検証](../verification/forest.md)
+樹木の表示範囲は地形や衝突の配信区画から独立している。遠景にある木にも少なくとも一つの表現を割り当てる。ゲームは木の種類や山ごとの切替距離を用意しない。[原型の準備](../development/production-tools.md#vegetation)・[残響の谷での使い方](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#world-drawing)・[実機検証](../verification/forest.md)
 
 単木の枝ぶり、林内の木漏れ日、尾根から見た樹冠のまとまりは[初夏の里山の景観目標](satoyama.md)を参照。
 
@@ -439,7 +439,7 @@ VSM は風で動き、DDGI は静止状態の木部と葉群を別の反射率�
 
 出力の `Cook::bytes` は単一の SFR1 アーカイブ。冒頭のディレクトリに世代、原型と使用有無、疎な四分木、各ページの長さと SHA-256 を収める。ページのレコードは 48 B。同じ区分・高さに 1～3 本だけある木は個別に残す。内部ノードでは 4×4 の区分と地面の高さで木をまとめ、各群の最高点を持つ原型、最も低い根元、樹冠の広がりを採用する。集約後も元の本数の和は変わらない。空の領域にも木が必要になることはない。
 
-前回の `Archive` を渡すと、配置と使用原型の指紋、上位では子の指紋を比較し、変更がないページはハッシュを照合して再利用する。変更区画とその祖先だけを組み直す。入力の走査とアーカイブ全体の書き出しは毎回行う。谷では [公開処理](../../examples/echoes-of-the-valley/src/valley/world/forest.rs) が `world/current` を進める前に同じ世代の森林を公開する。既存のセーブにある配置変更や編集中の取り消しは、その配置から派生データを作る。衝突とゲーム進行には元の配置を使う。
+前回の `Archive` を渡すと、配置と使用原型の指紋、上位では子の指紋を比較し、変更がないページはハッシュを照合して再利用する。変更区画とその祖先だけを組み直す。入力の走査とアーカイブ全体の書き出しは毎回行う。谷では [公開処理](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/valley/world/forest.rs) が `world/current` を進める前に同じ世代の森林を公開する。既存のセーブにある配置変更や編集中の取り消しは、その配置から派生データを作る。衝突とゲーム進行には元の配置を使う。
 
 ## カメラから描画する
 
@@ -469,7 +469,7 @@ forest.render(view, &mut objects);
 
 `models` は原型表と同じ順序の `Vec<(Prototype, Model)>`。別カメラの履歴は共有しない。`render` は出力に追記するので、他の物体と合わせた容量を確保する。風を使うときは `render_with_wind(view, &mut objects, gust)` を呼ぶ。`gust` は根元の座標から XZ 方向の変形量 `Vec2` を返す。[環境](environment.md)の `snapshot.wind.bend(root.into())` が使える。同じ更新内では同じ位置に同じ風を与える。
 
-谷のように専用の材質、カメラ外から届く影の判定、風、選択 ID を使う場合は [下位 API の使用例](../../examples/echoes-of-the-valley/src/desktop/scene/forest/layer.rs)を参照。`Cards::model` の先頭には `ViewLayout::for_size(prototype.size)` を渡し、続いて既存のメッシュと材質のハンドルを指定する。各段階と影用メッシュの全頂点から原型の中心までの最大距離を `Placement::model_radius` に渡せば、風と遠景形状を含む単木の半径が得られる。実際の配置では最大の尺度を掛け、`Placement::center` を中心に判定する。群木の半径には `Placement::radius()` を使う。`Forest::check_models` で未読ページを含む使用原型、版、部品数を検査してから、描画更新ごとに `update` と `draw` を呼ぶ。`Visibility::ShadowOnly` なら影だけを出す。`Draw::with_wind` の引数は、`render_with_wind` と同じく根元の座標を受け取る関数。揺れが見える層だけで呼び、水平の変形量を長さ 1 以内に制限して根元を固定する。カメラ側の動く部品には配置と表現に基づくモーション ID を付ける。静止画の比較には `snapshot` を使う。全常駐時は個別の配置を選択できる。
+谷のように専用の材質、カメラ外から届く影の判定、風、選択 ID を使う場合は [下位 API の使用例](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/src/desktop/scene/forest/layer.rs)を参照。`Cards::model` の先頭には `ViewLayout::for_size(prototype.size)` を渡し、続いて既存のメッシュと材質のハンドルを指定する。各段階と影用メッシュの全頂点から原型の中心までの最大距離を `Placement::model_radius` に渡せば、風と遠景形状を含む単木の半径が得られる。実際の配置では最大の尺度を掛け、`Placement::center` を中心に判定する。群木の半径には `Placement::radius()` を使う。`Forest::check_models` で未読ページを含む使用原型、版、部品数を検査してから、描画更新ごとに `update` と `draw` を呼ぶ。`Visibility::ShadowOnly` なら影だけを出す。`Draw::with_wind` の引数は、`render_with_wind` と同じく根元の座標を受け取る関数。揺れが見える層だけで呼び、水平の変形量を長さ 1 以内に制限して根元を固定する。カメラ側の動く部品には配置と表現に基づくモーション ID を付ける。静止画の比較には `snapshot` を使う。全常駐時は個別の配置を選択できる。
 
 ## 表示の連続性と容量
 

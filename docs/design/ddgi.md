@@ -87,7 +87,7 @@ python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-valida
 3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。太陽の点灯状態をシーン入力で切り替え、同じフレームで直射とプローブ更新に反映する。点光源とスポットには距離減衰、スポットには円錐の減衰、矩形には片面の発光と最近点からの範囲減衰を適用する。レイ評価専用の実験では実在する両面発光板を `DdgiPanel` で指定できる。受光点の `sample` も同じ照明を使う。
 4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward+ と Visibility Buffer はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../tools/crates/sashiko-lighting/tests/ddgi_camera.rs)
 
-追跡時に `DdgiPlacement::tracked_with_occluders` で、再配置先を選ぶための受光面と、それ以外の形状を分けられる。たとえば[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)では地形・岩・遺構を受光面にし、幹と樹冠の簡略形状は再配置先の候補から外す。位置の空きと可視性の判定、反射光や天空光の計算にはすべての形状を使う。追跡用の形状とヒット材質には両方の三角形をこの順に入れる。
+追跡時に `DdgiPlacement::tracked_with_occluders` で、再配置先を選ぶための受光面と、それ以外の形状を分けられる。たとえば[残響の谷](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md#valley-ddgi)では地形・岩・遺構を受光面にし、幹と樹冠の簡略形状は再配置先の候補から外す。位置の空きと可視性の判定、反射光や天空光の計算にはすべての形状を使う。追跡用の形状とヒット材質には両方の三角形をこの順に入れる。
 
 <a id="ddgi-receiver"></a>
 

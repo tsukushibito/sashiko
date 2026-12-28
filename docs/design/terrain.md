@@ -2,8 +2,8 @@
 
 広域を歩くゲームが使う地形を、制作原本、確定した区画、時刻ごとの状態に分ける。
 距離は m、上方向は +Y、水平面は XZ。新しいデータには旧形式の読込・変換機能を持たせない。
-最初に独立した 256 m 四方の渓谷で一連の作業を確かめ、次に「残響の谷」の形と進行を保って移す。
-現在の谷の設計は[ワールドレビュー](open-world-action.md#terrain-routes)、実測は[区画とワールド制作](../verification/world.md)を参照。
+独立した 256 m 四方の渓谷で一連の作業を確かめ、[地形の歩行例](../guides/terrain-runtime.md)で公開した区画を読み込む。
+従来の谷の設計は[ワールドレビュー](open-world-action.md#terrain-routes)、実測は[区画とワールド制作](../verification/world.md)を参照。
 川と林道の通し方、草地と森林の境界は[初夏の里山の景観目標](satoyama.md)を参照。
 
 <a id="rock-formations"></a>

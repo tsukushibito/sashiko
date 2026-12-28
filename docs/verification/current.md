@@ -1,5 +1,11 @@
 # 現行実装の検証状況
 
+## サンプルゲームの起動
+
+`sashiko-o1n6`。Windows で `cargo sashiko list` から `rainbound-hart` と `terrain-walk` を検出し、
+[雨を曳く鹿の起動手順](../guides/examples.md#雨を曳く鹿)で `doctor` と素材なしの固定更新 1 回を確認した。
+旧作「残響の谷」を使った測定は[削除前の版](https://github.com/tsukushibito/sashiko/tree/28a04fb332e61629d6064ec216fc5344fd957517)の資料から再現手順を参照する。新作の画質や性能は未測定。
+
 ## 確認済みの範囲と制限
 
 - **[初夏の里山の谷](world.md#satoyama-valley)**　元の草原から 1,024 m 四方に谷を広げ、渓流、林道、木橋、段畑、集落をつなぎました。両岸の道を歩行でき、橋の往復では一括読み込みと区画配信の両方で目標との水平距離が 1 cm 未満でした。[全景と各地点の操作](../../verification/scenes/terrain/README.md#satoyama-valley)を参照してください。家屋は外形と衝突まで、外周の山は眺望専用です。
@@ -42,7 +48,7 @@
 
 - **[地形の不透明描画](world.md#terrain-opaque)**　[材質の比較版](../guides/profiling.md#material-diagnostics)で受光や材質の処理を切り分けました。RTX 3060、1080p、雨天 DDGI で地形のみの不透明描画は中央値 2.57〜2.72 ms。地表被覆の省略で 0.83〜0.85 ms、DDGI 受光の省略で 0.95〜0.98 ms 短縮しました。どちらも外観が変わる診断用の比較です。
 
-- **[Terrain Lab](world.md#terrain-lab)**　[制作画面](../guides/terrain-lab.md)で地上 40 cm から[川底の透過、水際、轍の貯水](../design/water.md)を確認できます。晴れた 22 時の満月は水平面で 0.065 lx。月の有無で自動露出の上限は共通です。D3D12・Vulkan の通常版と開発検証版で固定検査 4,192 枚が合格しました。[雨筋と飛沫](world.md#雨筋と着弾の比較)は 0〜90 mm/h の 6 段階で比較しました。RTX 3060、1080p、濡れ連動 DDGI で平均は全景 97.51〜103.15 fps、近接 149.90〜158.40 fps。新版の 14 回で水と雨の CPU p95 は最大 0.827 ms。地形のみの GPU p95 は 2 ms を超えました。草地のある渓谷での[編集時間](world.md#terrain-editing)は DDGI 使用時の p95 で同じ筆跡の再適用が 120〜176 ms、毎回位置を変える盛り土が 229〜261 ms です。D3D12 では[ビルドと重なったときの塗装の遅延](world.md#terrain-edit-stalls)を再現しました。「残響の谷」の移行と景観変更は別作業です。
+- **[Terrain Lab](world.md#terrain-lab)**　[制作画面](../guides/terrain-lab.md)で地上 40 cm から[川底の透過、水際、轍の貯水](../design/water.md)を確認できます。晴れた 22 時の満月は水平面で 0.065 lx。月の有無で自動露出の上限は共通です。D3D12・Vulkan の通常版と開発検証版で固定検査 4,192 枚が合格しました。[雨筋と飛沫](world.md#雨筋と着弾の比較)は 0〜90 mm/h の 6 段階で比較しました。RTX 3060、1080p、濡れ連動 DDGI で平均は全景 97.51〜103.15 fps、近接 149.90〜158.40 fps。新版の 14 回で水と雨の CPU p95 は最大 0.827 ms。地形のみの GPU p95 は 2 ms を超えました。草地のある渓谷での[編集時間](world.md#terrain-editing)は DDGI 使用時の p95 で同じ筆跡の再適用が 120〜176 ms、毎回位置を変える盛り土が 229〜261 ms です。D3D12 では[ビルドと重なったときの塗装の遅延](world.md#terrain-edit-stalls)を再現しました。
 
 - **地形の移行**　[谷の基準](world.md#terrain-baseline)で共有頂点の当たり判定を修正し、変更前後で 5 地点の標高、通しプレイの記録、固定フレームの画像が一致しました。[区画の差分生成と配布](world.md#terrain-layers)、[地質と侵食](world.md#terrain-generation)、[雨水の収支](world.md#terrain-water)を CPU で照合しました。単独 CPU 試験では水系更新の p95 が 4 回中 3 回で 1 ms を超えました。
 
@@ -58,7 +64,7 @@
 
 - **機能別の描画検査**　[物体の移動、カメラカット、LOD、影](runtime.md#frame-scene)をゲーム素材なしで D3D12・Vulkan の通常版と開発検証版で実行した。カットの準備から集計まで 7.08 秒、移動のフレーム計測は 18.15 秒（D3D12、ビルドと共通シェーダー生成済み）。[目的ごとの操作](../guides/examples.md#frame-scene)
 
-- **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](../../examples/echoes-of-the-valley/docs/play.md)
+- **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/play.md)
 
 - **ゲーム制作ツール**　[プロジェクトの発見・素材変換・実機操作](runtime.md#project-tools)で、独立した Cargo プロジェクト、配布先からの起動、谷の前後比較、D3D12・Vulkan の QA とフレーム計測、Tracy 解析を確認した。[SDK の独立配布](../design/sdk.md)は設計段階。
 

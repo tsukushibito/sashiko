@@ -21,17 +21,14 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
         ])
         .is_err()
     );
-    let s: Scenario = toml::from_str(include_str!(
-        "../../../../examples/echoes-of-the-valley/qa/step.toml"
-    ))
-    .unwrap();
+    let s: Scenario = toml::from_str(include_str!("../../tests/fixtures/step.toml")).unwrap();
     s.validate().unwrap();
     assert_eq!(s.end(), 10);
     let cli = Cli::try_parse_from([
         "qa",
         "run",
         "--scenario",
-        "../../examples/echoes-of-the-valley/qa/play.toml",
+        "tests/fixtures/play.toml",
         "--warmup",
         "5",
         "--frames",
@@ -88,11 +85,9 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
         ])
         .is_err()
     );
-    let quick = quick::Plan::parse(include_str!(
-        "../../../../examples/echoes-of-the-valley/qa/quick.toml"
-    ))
-    .unwrap()
-    .scenario;
+    let quick = quick::Plan::parse(include_str!("../../tests/fixtures/quick.toml"))
+        .unwrap()
+        .scenario;
     quick.validate().unwrap();
     assert!(quick.save.is_empty() && !quick.save_events);
     assert_eq!(quick.end(), 100);
@@ -120,7 +115,7 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
         }
     ));
     assert!(Cli::try_parse_from(["qa", "pick", "--pixel", "12,14,18"]).is_err());
-    assert!(Cli::try_parse_from(["qa", "run", "valley", "--scenario", "other.toml"]).is_err());
+    assert!(Cli::try_parse_from(["qa", "run", "fixture", "--scenario", "other.toml"]).is_err());
 }
 
 #[test]

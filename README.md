@@ -4,15 +4,15 @@ Sashiko（刺し子）は、AI エージェントと人がゲームを共同開�
 
 [はじめての実行](docs/guides/getting-started.md)では、小さなゲームで起動と状態の検査を試せます。Bistro・Sponza・Namaqualand の起動方法は[シーンビューアーのガイド](verification/scenes/renderer/docs/viewer.md)を参照してください。
 
-短編アクション **[残響の谷](examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)** では、二つの花道から好きな方を選び、音の謎を解き、石の守護者の封印を解いて帰還します。Windows 版の作成と GPU を使わない通しプレイの両方を試せます。
+サンプルゲーム **[雨を曳く鹿](examples/rainbound-hart/README.md)** は、初夏の里山で若い猟師が白い神鹿を追う[和風ファンタジー](docs/design/rainbound-hart.md)です。現在は画面を開かずに起動と固定更新を確認できます。里山を歩くには [terrain-walk](docs/guides/terrain-runtime.md) を使います。
 
 ## プロジェクトを見つける
 
 ```sh
 cargo sashiko list
 cargo sashiko list --verification
-cargo sashiko --project examples/echoes-of-the-valley doctor --json
-cargo sashiko --project examples/echoes-of-the-valley profile list --json
+cargo sashiko --project examples/rainbound-hart doctor --json
+cargo sashiko --project examples/rainbound-hart run
 cargo xtask list
 ```
 
@@ -25,13 +25,13 @@ cargo xtask list
 | [`crates/`](crates/) | ゲーム向け API とランタイム。描画、物理、地形、区画読み込み、音声、ゲーム内で使う任意の計測・検査機能 |
 | [`tools/crates/`](tools/crates/) | 編集、生成、ベイク、レビュー、QA・検査結果の解析に使う共通ライブラリ |
 | [`tools/`](tools/) 直下 | プロジェクト CLI、素材変換、QA、プロファイル、エディタと各スタジオ |
-| `examples/` | サンプルゲーム「残響の谷」とその素材・シナリオ・起動手順 |
+| `examples/` | サンプルゲーム「雨を曳く鹿」と地形の歩行例 terrain-walk |
 | `hosts/` | Web と WinForms のホスト統合 |
 | [`verification/`](verification/README.md) | 機能別の検証シーン・ホストと固定入力、ベンチマーク、独立した参照計算 |
 | `xtask/` と `ci/` | リポジトリの開発作業と CI の制御 |
 | `compat/` | ワークスペースの依存差し替え |
 
-[クレートの責務と依存関係](docs/development/repository.md#crate-boundaries)は `cargo xtask check deps` で検査できます。「残響の谷」は同じ Cargo パッケージのまま、編集・レビュー・QA を選んだときに対応する制作機能を組み込みます。
+[クレートの責務と依存関係](docs/development/repository.md#crate-boundaries)は `cargo xtask check deps` で検査できます。
 
 ## ゲームを作る
 

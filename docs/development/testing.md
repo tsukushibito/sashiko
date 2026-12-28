@@ -343,7 +343,7 @@ cargo xtask test --release -p sashiko-ui --test heap -- --nocapture
 cargo xtask test --release -p sashiko-vfx --lib
 ```
 
-Windows では[谷の配信試験](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)で `capture,editor,memory-profiling` に `capacity-diagnostics` を加えると開発用の警告を確認できます。製品側の比較では警告を外します。`development-validation` で有効になる検証は[別に確認](validation-policy.md#verification)します。警告の有無で進行や変更の採否が変わってはいけません。[今回の条件と結果](../verification/world.md#capacity-policy)
+`capacity-diagnostics` による開発用の警告は製品側の比較では外します。`development-validation` で有効になる検査は[別に確認](validation-policy.md#verification)します。警告の有無で進行や変更の採否が変わってはいけません。[旧作での条件と結果](../verification/world.md#capacity-policy)
 
 <a id="validation-messages"></a>
 

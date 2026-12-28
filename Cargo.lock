@@ -683,27 +683,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
-name = "echoes-of-the-valley"
-version = "1.0.0"
-dependencies = [
- "hound",
- "png",
- "sashiko",
- "sashiko-authoring",
- "sashiko-heap",
- "sashiko-inspector-core",
- "sashiko-material",
- "sashiko-qa-core",
- "sashiko-renderer-pbr",
- "sashiko-world-cook",
- "sashiko-world-review-core",
- "sashiko-world-review-tools",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "effects-scenes"
 version = "0.1.0"
 dependencies = [
@@ -2097,6 +2076,13 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rainbound-hart"
+version = "0.1.0"
+dependencies = [
+ "sashiko",
+]
 
 [[package]]
 name = "range-alloc"
