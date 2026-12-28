@@ -38,6 +38,27 @@ Sashiko の次期公開サンプルに本作を採用する。移行時に「残
 
 画像を選ぶと原寸の PNG（1,024 × 1,536）を開ける。5 枚とも ImageGen で制作した。[生成時の共通指示と各キャラクターの指示](rainbound-hart/prompts.txt)も収録した。
 
+<a id="character-views"></a>
+
+## 3D モデル用の4面図
+
+上のキービジュアルを基に、Meshy でのモデル生成に向けて ImageGen で描いた。各シートの上段は左から**正面・左側面**、
+下段は**背面・右側面**。左右はキャラクター自身を基準にし、左側面では顔が画面の左を向く。
+
+| 若い猟師 | 泥人形 | 落武者 |
+|---|---|---|
+| [![右手に弓懸をつけた猟師の T ポーズ](rainbound-hart/views/hunter.png)](rainbound-hart/views/hunter.png) | [![左肩に葉が残る泥人形の T ポーズ](rainbound-hart/views/mud.png)](rainbound-hart/views/mud.png) | [![左胸に紋をつけた落武者の T ポーズ](rainbound-hart/views/warrior.png)](rainbound-hart/views/warrior.png) |
+
+| 白い神鹿 | 山犬 |
+|---|---|
+| [![角の先から蹄までを収めた神鹿の四足立ち](rainbound-hart/views/hart.png)](rainbound-hart/views/hart.png) | [![尾を下げて四足で立つ山犬](rainbound-hart/views/yamainu.png)](rainbound-hart/views/yamainu.png) |
+
+人型は両腕を肩の高さに伸ばす。側面では手が手前に来て上腕と重なる。衣装と鎧は着けたまま、弓・箙・太刀や神鹿の黒い矢は外し、
+雨や霧も省いた。立体化するときは、角の枝分かれや指、鎧の重なりなど、方向によって形が異なる細部を見比べて調整する。
+
+原寸は各 1,254 × 1,254 px。向きごとに分ける場合は上から 627 px を上下の境にする。
+左右の境は通常は左から 627 px、**山犬のみ左から 512 px** とし、鼻先と尾を残す。[4面図の生成指示](rainbound-hart/views/prompts.txt)
+
 ## 最初の短編で遊ぶ道筋
 
 最初の目標は **10〜15 分で、集落を出てから雨を取り戻すまで遊べる短編**。
