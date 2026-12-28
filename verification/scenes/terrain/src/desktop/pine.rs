@@ -196,7 +196,7 @@ pub(super) fn run(
     let checking = options.pine_check || options.satoyama_check;
     let valley = options.satoyama.is_some()
         && lab::satoyama::valley::views(&stage.rt.ground.scene).is_some();
-    let mut visited = [false; 5];
+    let mut visited = [false; 6];
     let mut downstream = (options.satoyama == Some(satoyama::View::StreamRun)).then_some(1);
     for frame in 1.. {
         host.pump_frame();
@@ -222,7 +222,7 @@ pub(super) fn run(
                     return Err(format!("missing camera motion or tree LODs {visited:?}").into());
                 }
                 println!(
-                    "satoyama check: ten stations, cedar shoots, five crown levels, shadows and movement passed"
+                    "satoyama check: ten stations, cedar shoots, six crown levels, shadows and movement passed"
                 );
                 if valley {
                     println!(

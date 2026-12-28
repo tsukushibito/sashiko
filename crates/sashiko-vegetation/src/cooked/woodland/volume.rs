@@ -4,7 +4,24 @@
 use super::facets;
 use crate::{Error, Mesh, Vec3, Vertex, grass::blade::tangent_frame, model::Canopy};
 mod hull;
+mod tips;
 use hull::Hull;
+
+/// Append a single broadleaf or its replacement shoot. Keep the vertices
+/// in petiole/right/left order for later reductions. Select the front of
+/// the triangle from the outward normals used for canopy shading.
+pub fn push_leaf(mesh: &mut Mesh, vertices: [Vertex; 3]) {
+    let first = mesh.vertices.len() as u32;
+    let [a, b, c] = vertices;
+    let face = (b.position - a.position).cross(c.position - a.position);
+    let front = face.dot(a.normal + b.normal + c.normal) >= 0.;
+    mesh.vertices.extend(vertices);
+    if front {
+        mesh.indices.extend([first, first + 1, first + 2]);
+    } else {
+        mesh.indices.extend([first, first + 2, first + 1]);
+    }
+}
 
 // Reserved wood sample inside the lower half of the branch atlas.
 const WOOD: [f32; 2] = [128. / 1024., 0.5 + 248. / 1024.];
@@ -15,14 +32,13 @@ struct Bud {
     right: Vec3,
     normal: Vec3,
     tile: usize,
-    cedar: bool,
 }
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     let a = v.normalize_or_zero();
     if a.dot(a) > 0.99 { a } else { fallback }
 }
-// Each reduced broadleaf shoot provides two groups of four triangular
-// leaves. Each group contributes one bud with its own position and frame.
+// Each group of four reduced broad leaves contributes one bud with its
+// own position and frame. Shrubs supply two groups per shoot, oaks three.
 fn rosettes(leaves: &Mesh) -> Result<Vec<Bud>, Error> {
     let (chunks, tail) = leaves.vertices.as_chunks::<12>();
     if !tail.is_empty() || chunks.is_empty() {
@@ -53,7 +69,6 @@ fn rosettes(leaves: &Mesh) -> Result<Vec<Bud>, Error> {
             let b = unit(r - a * r.dot(a), unit(a.cross(Vec3::Y), Vec3::X));
             let span = (area * 1.141).sqrt();
             Ok(Bud {
-                cedar: false,
                 center: center * 0.25,
                 normal: unit(normal, v[2].normal),
                 tip: a * span,
@@ -64,10 +79,7 @@ fn rosettes(leaves: &Mesh) -> Result<Vec<Bud>, Error> {
         .collect()
 }
 
-fn buds(sprays: &Mesh) -> Result<Vec<Bud>, Error> {
-    if sprays.vertices.first().is_some_and(|v| v.uv[1] < 0.5) {
-        return rosettes(sprays);
-    }
+fn cedar_buds(sprays: &Mesh) -> Result<Vec<Bud>, Error> {
     // The cedar sweep has three vertices at its base, three along
     // the fold and one leading point. Preserve that final point here.
     let (chunks, tail) = sprays.vertices.as_chunks::<7>();
@@ -83,7 +95,6 @@ fn buds(sprays: &Mesh) -> Result<Vec<Bud>, Error> {
             }
             let tile = (4. * w) as usize * 4 + (4. * u) as usize;
             Ok(Bud {
-                cedar: true,
                 center: v[4].position,
                 tip: v[6].position - v[1].position,
                 normal: v[4].normal,
@@ -163,8 +174,8 @@ fn boughs(leader: Vec3, wide: Vec3, bend: f32) -> [(Vec3, Vec3); 2] {
 
 // Derive the atlas frame from the two surviving edges after fitting to
 // the original crown. The shading normal still describes the leaf mass.
-fn finish(mesh: &mut Mesh, first: u32) {
-    let v = &mut mesh.vertices[first as usize..first as usize + 5];
+fn finish(mesh: &mut Mesh, first: u32, folded: bool) {
+    let v = &mut mesh.vertices[first as usize..];
     let (a, b, c, d) = (v[0].position, v[1].position, v[2].position, v[3].position);
     let du = (b - a) + (c - d);
     let dv = (a - d) + (b - c);
@@ -173,14 +184,47 @@ fn finish(mesh: &mut Mesh, first: u32) {
         let sign = if n.cross(du).dot(dv) > 0. { 1. } else { -1. };
         corner.tangent = tangent_frame(n, du, sign);
     }
+    if !folded {
+        mesh.indices
+            .extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        return;
+    }
     for i in 0..4 {
         mesh.indices
             .extend([first + i, first + (i + 1) % 4, first + 4]);
     }
 }
 
-fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, close: bool) {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Habit {
+    Oak,
+    Shrub,
+    Cedar,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layer {
+    Tips,
+    Crown,
+    Skyline,
+}
+
+fn layer(
+    mesh: &mut Mesh,
+    hull: &Hull<'_>,
+    items: &mut [Bud],
+    count: usize,
+    habit: Habit,
+    lod: Layer,
+) {
     let c = hull.atlas;
+    if count > 1 && items.len() > 1 {
+        let (n, budget) = divide(items, count);
+        let (a, b) = items.split_at_mut(n);
+        layer(mesh, hull, a, budget, habit, lod);
+        layer(mesh, hull, b, count - budget, habit, lod);
+        return;
+    }
     let mut low = [f32::INFINITY; 3];
     let mut high = [f32::NEG_INFINITY; 3];
     for b in &*items {
@@ -188,13 +232,6 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
             low[k] = low[k].min(v);
             high[k] = high[k].max(v);
         }
-    }
-    if count > 1 && items.len() > 1 {
-        let (n, budget) = divide(items, count);
-        let (a, b) = items.split_at_mut(n);
-        layer(mesh, hull, a, budget, close);
-        layer(mesh, hull, b, count - budget, close);
-        return;
     }
     let sum = |f: fn(&Bud) -> Vec3| items.iter().map(f).fold(Vec3::ZERO, |a, b| a + b);
     let center = sum(|b| b.center) / items.len() as f32;
@@ -220,7 +257,11 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
     } else {
         closest.tile & 4
     };
-    let tile = 8 + habitat + closest.tile % 4;
+    let cedar = habit == Habit::Cedar;
+    // Reserve columns 2–3 for individual broadleaf tips. Cedar uses
+    // the entire row for its downturned sprays.
+    let columns = if cedar { 4 } else { super::TIP_COLUMN };
+    let tile = |i| 8 + habitat + (closest.tile + i) % columns;
     let normal = unit(
         sum(|b| b.normal) + radial * (items.len() as f32 * 0.56),
         radial,
@@ -232,25 +273,20 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
     let left = unit(axis.cross(Vec3::Y), Vec3::X);
     let right = unit(closest.right - axis * closest.right.dot(axis), left);
     let binormal = unit(right.cross(axis), Vec3::Y);
-    let cedar = closest.cedar;
     let source = (Vec3::from(high) - Vec3::from(low)).length();
-    let shrub = c.height() < 4.;
-    let broad = if shrub { 0.254 } else { 0.201 };
-    let factor = if cedar {
-        if close { 0.366 } else { 0.471 }
-    } else {
-        broad
-            * if close {
-                0.956
-            } else if shrub {
-                1.030
-            } else {
-                0.992
-            }
+    let shrub = habit == Habit::Shrub;
+    let factor = match habit {
+        Habit::Cedar => match lod {
+            Layer::Tips => 0.366,
+            Layer::Crown => 0.471,
+            Layer::Skyline => 0.540,
+        },
+        Habit::Shrub => 0.254,
+        Habit::Oak => 0.201 * 0.98,
     };
     let sparse = items.len() > 17;
     // A few broad fans must not turn the single leader into a blunt dome.
-    let tip = if cedar && !close {
+    let tip = if cedar && lod != Layer::Tips {
         1. - 0.135 * ((center.y() / c.height() - 0.846) * 8.9).clamp(0., 1.)
     } else {
         1.
@@ -260,15 +296,9 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
         * factor
         * tip;
     let bend = (closest.tile as f32 - 11.5) * 0.052;
-    let first = mesh.vertices.len() as u32;
 
-    let point = |mesh: &mut Mesh, v: Vec3, u: f32, t: f32| {
-        let local_tile = (mesh.vertices.len() as u32 - first) / 5;
-        let tile = if local_tile > 0 {
-            8 + habitat + (closest.tile + local_tile as usize) % 4
-        } else {
-            tile
-        };
+    let point = |mesh: &mut Mesh, branch: usize, v: Vec3, u: f32, t: f32| {
+        let tile = tile(branch);
         let side = closest.tip.length() + closest.right.length() * 0.52;
         let h = if cedar { 0.50 * side } else { 0.42 * side };
         let w = 0.98 * radius;
@@ -287,10 +317,14 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
             Vec3::new(radial.x(), 4.8 * delta.y() / c.size[1] - 0.74, radial.z()),
             normal,
         );
-        let n = unit(
-            normal * 0.53 + v * if cedar { 0.82 } else { 1.27 } + envelope * 0.70 + bent * 0.29,
-            normal,
-        );
+        // Preserve the angle of leaves near the centre of each fork.
+        // Purely radial normals would light the lobes as separate balls.
+        let gradient = if cedar {
+            normal * 0.53 + v * 0.82 + envelope * 0.70 + bent * 0.29
+        } else {
+            normal * 0.92 + closest.normal * 0.64 + v * 0.83 + envelope * 0.48 + bent * 0.39
+        };
+        let n = unit(gradient, normal);
 
         let h = (p.y() / c.height()).clamp(0., 1.);
         let uv = [
@@ -324,6 +358,7 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
         .into_iter()
         .enumerate()
         {
+            let first = mesh.vertices.len() as u32;
             let tip = along * (t + bend) + side * (s + shift) + up * (u + 0.07 + shift);
             let foot = along * a + side * (0.16 * s - bend) + up * (0.18 - 0.11 * a);
             let w = unit((tip - foot).cross(up + side * (s + bend) + along * u), side);
@@ -331,12 +366,12 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
             let bow = up * (0.43 + 0.85 * shift) + lift * 0.13;
             let rear_side = w * (1.04 + shift) + lift * (s * 0.49);
             let front_side = w * (0.80 - bend) - lift * (u * 0.51);
-            point(mesh, foot - rear_side - bow, 0.007, 0.993);
-            point(mesh, foot + rear_side - bow * 0.61, 0.993, 0.993);
-            point(mesh, tip + front_side - lift * 0.21, 0.993, 0.009);
-            point(mesh, tip - front_side - lift * 0.33, 0.007, 0.009);
-            point(mesh, (tip + foot) * 0.5 - bow + lift * 0.47, 0.5, 0.52);
-            finish(mesh, first + 5 * j as u32);
+            point(mesh, j, foot - rear_side - bow, 0.007, 0.993);
+            point(mesh, j, foot + rear_side - bow * 0.61, 0.993, 0.993);
+            point(mesh, j, tip + front_side - lift * 0.21, 0.993, 0.009);
+            point(mesh, j, tip - front_side - lift * 0.33, 0.007, 0.009);
+            point(mesh, j, (tip + foot) * 0.5 - bow + lift * 0.47, 0.5, 0.52);
+            finish(mesh, first, true);
         }
         return;
     }
@@ -346,6 +381,7 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
     let a0 = unit(axis + normal * 0.42, axis);
     let b0 = unit(right + binormal * 0.54 + axis * bend, right);
     for (j, (dir, side)) in boughs(a0, b0, bend).into_iter().enumerate() {
+        let first = mesh.vertices.len() as u32;
         let ridge = unit(side.cross(dir), binormal);
         let offset = if j == 0 {
             -b0 * (0.17 + shift)
@@ -354,36 +390,37 @@ fn layer(mesh: &mut Mesh, hull: &Hull<'_>, items: &mut [Bud], count: usize, clos
         };
         let root = -dir * 1.57 + side * (0.13 + shift) - ridge * 0.13 + offset;
         let top = dir * 1.61 - side * 0.09 + ridge * 0.19 + offset;
-        point(mesh, root - side * 1.14 - ridge * 0.32, 0.006, 0.994);
-        point(mesh, root + side * 1.40 - ridge * 0.19, 0.994, 0.994);
+        point(mesh, j, root - side * 1.14 - ridge * 0.49, 0.006, 0.994);
+        point(mesh, j, root + side * 1.40 + ridge * 0.19, 0.994, 0.994);
         point(
             mesh,
+            j,
             top + side * 1.36 - ridge * (0.26 + bend),
             0.994,
             0.006,
         );
-        point(mesh, top - side * 1.52 - ridge * 0.25, 0.006, 0.006);
-        point(
-            mesh,
-            dir * 0.13 + ridge * (0.33 + shift) + side * bend + offset,
-            0.5,
-            0.51,
-        );
-        finish(mesh, first + 5 * j as u32);
+        point(mesh, j, top - side * 1.52 - ridge * 0.25, 0.006, 0.006);
+        finish(mesh, first, false);
     }
 }
 
 // The main stem of the reduced wood starts with six sides and a
 // duplicated UV seam. Attachments follow the original swept axis in
 // the open lower bole. Only the upper stem can skip rings.
-fn distant_stem(stem: &Mesh, height: f32) -> Mesh {
+fn distant_stem(stem: &Mesh, height: f32, broad: bool) -> Mesh {
     let (rings, tail) = stem.vertices.as_chunks::<7>();
     if !tail.is_empty() || rings.len() < 2 {
         return stem.clone();
     }
     let mut m = Mesh::default();
     for (i, ring) in rings.iter().enumerate() {
-        if ring[0].position.y() > height * 0.67 && i % 3 != 0 && i + 1 != rings.len() {
+        let stride = if ring[0].position.y() > height * 0.67 {
+            3
+        } else {
+            1
+        };
+        let stride = stride * if broad { 2 } else { 1 };
+        if !i.is_multiple_of(stride) && i + 1 != rings.len() {
             continue;
         }
         let row = m.vertices.len() as u32;
@@ -409,84 +446,172 @@ fn distant_stem(stem: &Mesh, height: f32) -> Mesh {
     m
 }
 
-/// The longest original branches meet the leaves without any billboard of
-/// the stem. Preserve the three-dimensional fork as the leaf count falls.
-fn arms(wood: &Mesh, c: &Canopy, close: bool, cedar: bool) -> Mesh {
-    let stem = facets::stem(wood);
-    let mut v = stem.vertices.len();
-    let mut mesh = if close {
-        stem
-    } else {
-        distant_stem(&stem, c.height())
+// Each sweep is a connected strip with three sides and a duplicated
+// fourth vertex for the bark seam. A new limb starts on a fresh ring.
+// Follow the index topology, not the randomly phased bark coordinates.
+fn sweep_segments(indices: &[u32], first: usize) -> usize {
+    indices
+        .as_chunks::<18>()
+        .0
+        .iter()
+        .enumerate()
+        .take_while(|&(i, segment)| {
+            let a = (first + 4 * i) as u32;
+            segment[..6] == [a, a + 1, a + 5, a + 5, a + 4, a]
+        })
+        .count()
+}
+
+fn center(ring: &[Vertex; 4]) -> Vec3 {
+    (ring[0].position + ring[1].position + ring[2].position) / 3.
+}
+
+// For LOD 4 spend the single extra joint at the most pronounced
+// bend. Its location remains the same from every viewing direction.
+fn elbow(rings: &[[Vertex; 4]]) -> usize {
+    let base = center(&rings[0]);
+    let axis = unit(center(rings.last().unwrap()) - base, Vec3::Y);
+    let distance = |i| {
+        let d = center(&rings[i]) - base;
+        let h = d.cross(axis);
+        h.dot(h)
     };
-    if !cedar {
-        // Level two has three-sided sweeps followed by the compact twigs.
-        while let Some(ring) = wood.vertices.get(v..v + 4) {
-            if ring[0].uv[1] != ring[3].uv[1]
-                || (ring[0].position - ring[3].position).length() > 0.0005
-            {
-                break;
-            }
-            let mut end = v + 4;
-            while let Some(next) = wood.vertices.get(end..end + 4) {
-                if (ring[0].uv[0] - next[0].uv[0]).abs() > 0.0001
-                    || (next[0].position - next[3].position).length() > 0.0005
-                {
-                    break;
-                }
-                end += 4;
-            }
-            if end == v + 4 {
-                break;
-            }
-            if !close && ring[0].position.y() > c.height() * 0.64 {
-                v = end;
-                continue;
-            }
-            let mut first = mesh.vertices.len() as u32;
-            mesh.vertices.extend_from_slice(&ring[..3]);
-            // Keep the bend in the exposed lower scaffolds. The second
-            // ring is from the same sweep as the tip (including its
-            // taper and roll). Only upper forks buried in foliage can
-            // shrink to one cone at the last distance.
-            if end >= v + 12 && (close || ring[0].position.y() < c.height() * 0.48) {
-                mesh.vertices
-                    .extend_from_slice(&wood.vertices[v + 4..v + 7]);
-                for j in 0..3 {
-                    let a = first + j;
-                    let b = first + (j + 1) % 3;
-                    mesh.indices.extend([a, b, b + 3, b + 3, a + 3, a]);
-                }
-                first += 3;
-            }
-            let last = &wood.vertices[end - 4..end - 1];
-            let mut tip = last[0];
-            tip.position = (last[0].position + last[1].position + last[2].position) / 3.;
-            mesh.vertices.push(tip);
-            mesh.indices
-                .extend([first, first + 1, first + 3, first + 1, first + 2, first + 3]);
-            if close {
-                mesh.indices.extend([first + 2, first, first + 3]);
-            }
-            v = end;
+    (1..rings.len() - 1)
+        .max_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+        .unwrap()
+}
+
+fn distant_branch(mesh: &mut Mesh, rings: &[[Vertex; 4]], height: f32) {
+    let mut first = mesh.vertices.len() as u32;
+    mesh.vertices.extend_from_slice(&rings[0][..3]);
+    if rings[0][0].position.y() < height * 0.48 && rings.len() > 2 {
+        mesh.vertices.extend_from_slice(&rings[elbow(rings)][..3]);
+        for j in 0..3 {
+            let a = first + j;
+            let b = first + (j + 1) % 3;
+            mesh.indices.extend([a, b, b + 3, b + 3, a + 3, a]);
         }
+        first += 3;
     }
-    for v in &mut mesh.vertices {
+    let end = rings.last().unwrap();
+    let mut tip = end[0];
+    tip.position = center(end);
+    mesh.vertices.push(tip);
+    for j in 0..3 {
+        mesh.indices
+            .extend([first + j, first + (j + 1) % 3, first + 3]);
+    }
+}
+
+/// Keep the original bark chart through LOD 3. The two distant meshes
+/// pack the remaining wood into the foliage draw.
+fn arms(wood: &Mesh, c: &Canopy, habit: Habit) -> (Mesh, Mesh, Mesh) {
+    let mut middle = facets::stem(wood);
+    let broad = habit != Habit::Cedar;
+    let mut skyline = distant_stem(&middle, c.height(), broad);
+    for v in &mut skyline.vertices {
         v.uv = WOOD;
     }
-    mesh
+    let mut far = skyline.clone();
+    // The compact terminal twigs are already represented by the
+    // atlas. Stop at the first one, after the last closed sweep.
+    let mut vertex = middle.vertices.len();
+    let mut index = middle.indices.len();
+    loop {
+        let n = sweep_segments(&wood.indices[index..], vertex);
+        let rings = wood.vertices[vertex..].as_chunks::<4>().0;
+        if n == 0 || n >= rings.len() {
+            break;
+        }
+        let primary = broad && n > 2;
+        if primary && rings[0][0].position.y() <= c.height() * 0.64 {
+            distant_branch(&mut far, &rings[..=n], c.height());
+        }
+        vertex += 4 * (n + 1);
+        index += 18 * n;
+    }
+    middle
+        .vertices
+        .extend_from_slice(&wood.vertices[middle.vertices.len()..vertex]);
+    middle
+        .indices
+        .extend_from_slice(&wood.indices[middle.indices.len()..index]);
+    for v in &mut far.vertices[skyline.vertices.len()..] {
+        v.uv = WOOD;
+    }
+    (middle, far, skyline)
 }
-pub fn build(c: &Canopy, wood: &Mesh, sprays: &Mesh) -> Result<[Mesh; 2], Error> {
+
+#[derive(Debug, PartialEq)]
+pub struct Volumes {
+    pub errors: [f32; 5],
+    /// LOD 3 uses the same bark material as the individual leaves' branches.
+    pub wood: Mesh,
+    pub leaves: Mesh,
+    /// LOD 4 includes the coarse bole and the outer sprays in one mesh.
+    pub distant: Mesh,
+    /// LOD 5 preserves the silhouette at small projected sizes.
+    pub skyline: Mesh,
+}
+
+impl Volumes {
+    pub fn triangles(&self) -> [usize; 3] {
+        [
+            (self.wood.indices.len() + self.leaves.indices.len()) / 3,
+            self.distant.indices.len() / 3,
+            self.skyline.indices.len() / 3,
+        ]
+    }
+}
+
+/// The placement count comes from the same shoot library that expands
+/// LODs 0 and 1. A bent tree's bounding box cannot identify its species.
+pub fn build(c: &Canopy, wood: &Mesh, sprays: &Mesh, shoots: usize) -> Result<Volumes, Error> {
     let hull = Hull::new(c)?;
-    let mut list = buds(sprays)?;
-    let far = if list[0].cedar { 96 } else { 44 };
-    let mut create = |n, close| {
-        let mut mesh = arms(wood, c, close, list[0].cedar);
-        layer(&mut mesh, &hull, &mut list, n, close);
-        crate::model::validate(&mesh)?;
-        Ok(mesh)
+    let (habit, mut list) = if sprays.vertices.first().is_some_and(|v| v.uv[1] < 0.5) {
+        let blades = sprays.vertices.len() / 3;
+        let habit = match blades.checked_div(shoots) {
+            Some(super::OAK_BLADES) => Habit::Oak,
+            Some(super::SHRUB_BLADES) => Habit::Shrub,
+            _ => return Err(Error::Invalid("woodland shoot layout")),
+        };
+        if !blades.is_multiple_of(shoots) {
+            return Err(Error::Invalid("woodland shoot length"));
+        }
+        (habit, rosettes(sprays)?)
+    } else {
+        (Habit::Cedar, cedar_buds(sprays)?)
     };
-    Ok([create(210, true)?, create(far, false)?])
+    let cedar = habit == Habit::Cedar;
+    let (wood, mut distant, mut skyline) = arms(wood, c, habit);
+    let leaves = if cedar {
+        let mut mesh = Mesh::default();
+        layer(&mut mesh, &hull, &mut list, 210, habit, Layer::Tips);
+        mesh
+    } else {
+        tips::build(sprays, c.height(), habit == Habit::Oak)
+    };
+    let far = if cedar { 96 } else { 84 };
+    let groups = if cedar { 44 } else { 48 };
+    layer(&mut distant, &hull, &mut list, far, habit, Layer::Crown);
+    layer(
+        &mut skyline,
+        &hull,
+        &mut list,
+        groups,
+        habit,
+        Layer::Skyline,
+    );
+    for mesh in [&wood, &leaves, &distant, &skyline] {
+        crate::model::validate(mesh)?;
+    }
+    Ok(Volumes {
+        errors: facets::errors(c, sprays, habit),
+        wood,
+        leaves,
+        distant,
+        skyline,
+    })
 }
 
 #[cfg(test)]

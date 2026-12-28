@@ -24,6 +24,10 @@ pub enum Species {
 
 impl Species {
     pub const ALL: [Self; 4] = [Self::Konara, Self::Arakashi, Self::Sugi, Self::Yamatsutsuji];
+    fn oak(self) -> bool {
+        matches!(self, Self::Konara | Self::Arakashi)
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Konara => "konara",

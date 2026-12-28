@@ -38,6 +38,9 @@ const INVALID: Error = Error::Invalid("woodland shoot frame");
 pub const LIMIT: usize = 96;
 pub(crate) const MAX_PLACEMENTS: usize = 65_536;
 impl Library {
+    pub fn shoot_count(&self) -> usize {
+        self.branches.iter().map(|b| b.placements.len()).sum()
+    }
     fn capacity(&self, lod: usize) -> Result<(usize, usize), Error> {
         if lod > 1
             || self.branches.is_empty()

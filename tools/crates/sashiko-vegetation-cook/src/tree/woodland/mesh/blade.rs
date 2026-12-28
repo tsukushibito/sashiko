@@ -78,8 +78,14 @@ impl Blade {
 /// A blade on the skyline still has a real tip, a handed frame and
 /// the bud that bore it. Preserve that bud at the centre of the base.
 impl Blade {
-    pub(super) fn small(&self, mesh: &mut Mesh, shoot: &flush::Shoot, height: f32, size: f32) {
-        let first = mesh.vertices.len() as u32;
+    pub(super) fn small(
+        &self,
+        mesh: &mut Mesh,
+        shoot: &flush::Shoot,
+        height: f32,
+        size: f32,
+        outer: Vec3,
+    ) {
         let start = shoot.pose.point(self.base);
         let delta = |v| shoot.pose.point(self.base + v) - start;
         let tip = delta(self.span) * size;
@@ -87,16 +93,15 @@ impl Blade {
         let tangent = facing(right, shoot.side);
         let axis = facing(tip, Vec3::Y);
         let mut n = facing(tangent.cross(axis), shoot.outward);
-        let sign = if n.dot(shoot.outward) < 0. {
+        let sign = if n.dot(outer) < 0. {
             n = -n;
             1.
         } else {
             -1.
         };
-        let outer = shoot.outward * 0.85;
         // The narrow end is the petiole. Leave room for the outline of
         // the actual tip and the broad shoulders of the selected blade.
-        for (s, t) in [(0., 0.), (0.5_f32, 1.), (-0.5, 1.)] {
+        let vertices = [(0., 0.), (0.5_f32, 1.), (-0.5, 1.)].map(|(s, t)| {
             let v = ATTACH + 0.01 - 0.94 * t;
             let position =
                 start + right * s + tip * t + n * (self.roll * s * 0.41 * right.length());
@@ -109,14 +114,14 @@ impl Blade {
                 ((self.cell / 4) as f32 + v) * 0.25,
             ];
             let h = (position.y() / height).clamp(0., 1.);
-            mesh.vertices.push(Vertex {
+            Vertex {
                 position,
                 normal,
                 uv,
                 tangent: tangent_frame(normal, tangent, sign),
                 wind: [h * h, 0.16 + 0.83 * t],
-            });
-        }
-        mesh.indices.extend([first, first + 1, first + 2]);
+            }
+        });
+        sashiko_vegetation::cooked::woodland::volume::push_leaf(mesh, vertices);
     }
 }

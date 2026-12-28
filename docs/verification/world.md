@@ -13,6 +13,8 @@
 [原本と配布用データ](../../verification/scenes/terrain/README.md#satoyama-valley)は `--valley` で作成する。
 F3 と F4 は[地形に合わせた目標図](../design/satoyama.md#stream-reach)と同じ位置と向きから観察できる。
 比較の基準は `71913128` でこの谷を作り、同じ視点、太陽高度、画角で撮った画面。
+その後の[混交林の 6 段化](vegetation.md#woodland)では同じ地形・配置を使った。
+樹木の更新後の描画時間と表示間隔は[渓流と木橋の計測](vegetation.md#woodland-performance)を参照。
 
 ### 道と川のつながり
 

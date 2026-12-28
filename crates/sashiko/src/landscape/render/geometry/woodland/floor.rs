@@ -26,7 +26,7 @@ impl Source {
         let [w, h] = grid.dimensions();
         let d = grid.spacing();
         for tree in &self.sites {
-            let map = &self.models[tree.key].1.canopy;
+            let map = &self.models[tree.key].tree.canopy;
             let top = ViewLayout::for_size(map.size).tile(8);
             // 8 x 8 plan-view footprint. Leaves reach a little beyond
             // the drip line. Round the density falloff inside the gutter.

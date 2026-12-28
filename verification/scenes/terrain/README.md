@@ -464,7 +464,7 @@ cargo sashiko --project examples/terrain-walk package --assets "$meadow/player" 
 & "$taskRun/SatoyamaGame/terrain-walk.exe" --ddgi
 ```
 
-`--satoyama-check` は定点切替、5 段の描画、スギの接写で原木の小枝が描画されること、影と移動を検査します。
+`--satoyama-check` は定点切替、6 段の描画、スギの接写で原木の小枝が描画されること、影と移動を検査します。
 `gallery` は毎秒 60 刻みで 1 秒ずつ 10 地点を回り、撮影時に `060.png`～`600.png` を残します。
 `--shots` または `--frames` の移動経路には `approach`（草原を 5 m 前後）、
 `walk`（林縁の方向へ往復）、`path`（踏み跡を毎秒 1.55 m で前進）、`flight`（樹冠の上を往復）、
@@ -597,10 +597,14 @@ $ordered = $intervals | Sort-Object
 foreach ($tree in 'konara','arakashi','sugi-ravine','yamatsutsuji') {
     & "$bin/vegetation.exe" edit --preset $tree --seed 42 --clean --study --out "$meadow/Studio/$tree"
 }
-python -B "$project/woodland_coverage.py" "$meadow/Studio" --max-area-error 0.08 --max-residual 0.24
+python -B "$project/woodland_coverage.py" "$meadow/Studio" --max-area-error 0.08 --max-residual 0.24 --lighting
 ```
 
-Pillow と NumPy が必要です。正面、側面、背面で原木とゲーム用 5 段を比べます。
+Pillow と NumPy が必要です。正面、側面、背面で原木とゲーム用 6 段を比べます。
+`--lighting` を付けると、昼、順光、横光、逆光で樹木が写った画素の平均輝度も出力します。
+明るさは表示画像の RGB から求めた比較値です。面積と空間分布の判定からは独立しています。
+木橋とアカマツの岸では `stream-gallery` の 300 と 060、移動中は `stream-run` と `oak-travel` を確認します。
+`--lod 2` と `--lod 3` の単木で主枝の曲がりと葉の隙間を、`--lod 4` と `--lod 5` では樹冠の輪郭を比較します。
 [葉の GPU 展開実験](branchlets/README.md)には `$meadow/Models` を使えます。
 [実機での結果と制約](../../../docs/verification/vegetation.md#woodland)も参照してください。
 

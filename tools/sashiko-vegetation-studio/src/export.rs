@@ -152,7 +152,7 @@ pub fn gltf(
     };
     fs::write(out.join("model.tree"), bytes)?;
     let mut triangles = asset.lods.each_ref().map(|l| l.triangles()).to_vec();
-    if let Some(s) = specimen {
+    let woodland = if let Some(s) = specimen {
         let parts = std::iter::once((0, asset.lods[0].wood.as_ref()))
             .chain(s.detail.iter().map(|m| (1, m)));
         write_primitives(
@@ -173,45 +173,57 @@ pub fn gltf(
         }
         fs::write(out.join("tree-0.blades"), keys)?;
         let l = &asset.lods[2];
-        let lobes = cooked::woodland::volume::build(&cooked.canopy, &l.wood, &l.foliage)?;
-        for mesh in &lobes {
+        let lobes = cooked::woodland::volume::build(
+            &cooked.canopy,
+            &l.wood,
+            &l.foliage,
+            s.library.shoot_count(),
+        )?;
+        let middle = [(0, &lobes.wood), (1, &lobes.leaves)];
+        let far = [(1, &lobes.distant)];
+        let skyline = [(1, &lobes.skyline)];
+        for parts in [middle.as_slice(), far.as_slice(), skyline.as_slice()] {
             let label = format!("tree-{}", levels.len());
             levels.push(write_primitives(
                 out,
                 &label,
-                std::iter::once((1, mesh)),
+                parts.iter().copied(),
                 &textures,
                 &materials,
                 Instances::Single,
             )?);
-            triangles.push(mesh.indices.len() / 3);
         }
+        triangles.extend(lobes.triangles());
         let mut file = std::io::BufWriter::new(fs::File::create(out.join("model.foliage"))?);
         for layer in maps.layers() {
             std::io::Write::write_all(&mut file, &layer.mips())?;
         }
         std::io::Write::flush(&mut file)?;
-    }
-    json_file(&out.join("preset.json"), d)?;
-    let mut metadata = json!({"generator":GENERATOR_VERSION,"cooked":"model.tree","height_m":asset.height,
-        "collider":asset.collider,"wind_format":WIND_FORMAT,"levels":levels});
-    if let Some(s) = specimen {
-        metadata["woodland"] = json!({
+        Some(json!({
             "materials":"model.foliage",
             "maps":cooked::TreeMap::ALL.map(|m|json!({"role":m.suffix(),"side":m.side(),"bytes":m.mip_bytes()})),
             "original_leaves":s.leaves,
             "original":"master.gltf",
             "leaf_controls":"tree-0.blades",
             "original_triangles":s.triangles()+asset.lods[0].wood.indices.len()/3,
-            "branchlets":s.library.branches.iter().map(|b|b.placements.len()).sum::<usize>(),
+            "branchlets":s.library.shoot_count(),
             "forms":s.library.branches.len(),
             "coverage":"hashed",
-            "representations":["individual","thinned","reduced leaves","crown lobes","coarse lobes"],
+            "representations":["individual","thinned","reduced leaves","branch tips","crown lobes","skyline"],
             "triangles":triangles,
             "shadow_views":sashiko_vegetation_cook::cook::VIEW_COUNT,
             "shadow_crown_triangles":cooked::woodland::facets::TRIANGLES,
-            "errors_m":cooked::woodland::facets::errors(&cooked.canopy, &asset.lods[2].foliage),
-        });
+            "errors_m":lobes.errors,
+        }))
+    } else {
+        None
+    };
+    json_file(&out.join("preset.json"), d)?;
+    let mut metadata = json!({"generator":GENERATOR_VERSION,"cooked":"model.tree","height_m":asset.height,
+        "collider":asset.collider,"wind_format":WIND_FORMAT,"levels":levels});
+    if let Some(woodland) = woodland {
+        metadata["generator"] = json!(cooked::woodland::GENERATOR_VERSION);
+        metadata["woodland"] = woodland;
     }
     json_file(&out.join("tree.json"), &metadata)
 }

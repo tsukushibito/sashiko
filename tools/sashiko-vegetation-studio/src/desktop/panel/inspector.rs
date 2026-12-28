@@ -134,18 +134,15 @@ impl Panel {
                 MUTED,
                 false,
             )?;
-            let last = if t.woodland.is_some() {
-                "LOD 4"
+            let labels: &[&str] = if t.woodland.is_some() {
+                &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "LOD 5"]
             } else {
-                "Impostor"
+                &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "Impostor"]
             };
-            for (i, label) in ["LOD 0", "LOD 1", "LOD 2", "LOD 3", last]
-                .iter()
-                .enumerate()
-            {
-                let y = 186. + i as f32 * 39.;
+            for (i, label) in labels.iter().enumerate() {
+                let y = 186. + i as f32 * 35.;
                 let triangles = match i {
-                    3 | 4 if let Some(w) = &t.woodland => w.lobes[i - 3].indices.len() / 3,
+                    3..=5 if let Some(w) = &t.woodland => w.lobes.triangles()[i - 3],
                     3 => t.model.canopy.relief.indices.len() / 3,
                     4 => 2,
                     _ => t

@@ -20,9 +20,9 @@ pub(super) struct Plant {
     tree: Option<(Model, Prototype)>,
     placement: Option<sashiko::vegetation::forest::Placement>,
     history: History,
-    fade: LodFade<4>,
-    errors: [f32; 4],
-    crowns: Vec<RenderObject>,
+    fade: LodFade<5>,
+    errors: [f32; 5],
+    crowns: [Option<RenderObject>; 4],
     shoots: Vec<(RenderObject, Vec<[[f32; 4]; 3]>)>,
     atlas: Vec<ManagedImage>,
     images: Vec<ManagedImage>,
@@ -66,7 +66,7 @@ impl Plant {
         meshes: &mut Meshes,
         materials: &mut Materials,
     ) -> Result<()> {
-        for part in self.crowns.drain(..) {
+        for part in self.crowns.iter_mut().filter_map(Option::take) {
             meshes.remove(part.mesh)?;
         }
         for (part, _) in self.shoots.drain(..) {
@@ -215,13 +215,7 @@ impl Plant {
             }
         }
         if let Some(lobes) = preview.lobes() {
-            let c = preview.canopy().ok_or("woodland canopy missing")?;
-            let leaves = match preview.as_ref() {
-                Preview::Tree(tree) => &tree.asset.lods[2].foliage,
-                Preview::Imported(t) => &t.model.parts[1].levels[2],
-                _ => unreachable!(),
-            };
-            self.errors = facets::errors(c, leaves);
+            self.errors = lobes.errors;
             let mat = self.materials[1].ok_or("woodland leaf bank missing")?;
             if let Some(master) = preview.tree().and_then(|t| t.tree.specimen()) {
                 for (mesh, branch) in master.detail.iter().zip(&master.library.branches) {
@@ -238,9 +232,15 @@ impl Plant {
                     self.shoots.push((part, frames));
                 }
             }
-            for shape in lobes {
-                self.crowns
-                    .push(RenderObject::new(meshes.create(shape.render_mesh()?)?, mat));
+            let bark = self.materials[0].ok_or("woodland bark bank missing")?;
+            // Retain each uploaded handle even if a later creation fails.
+            for (slot, (shape, material)) in self.crowns.iter_mut().zip([
+                (geometry::model(&lobes.wood)?, bark),
+                (lobes.leaves.render_mesh()?, mat),
+                (lobes.distant.render_mesh()?, mat),
+                (lobes.skyline.render_mesh()?, mat),
+            ]) {
+                *slot = Some(RenderObject::new(meshes.create(shape)?, material));
             }
         }
         if let Some((relief, atlas, prototype)) = distant {
@@ -265,7 +265,7 @@ impl Plant {
             .copied()
             .filter(|_| self.tree.is_none())
             .chain(self.tree.iter().flat_map(|(model, _)| model.parts()))
-            .chain(self.crowns.iter().copied())
+            .chain(self.crowns.iter().flatten().copied())
             .chain(self.shoots.iter().map(|g| g.0))
     }
 
@@ -280,7 +280,9 @@ impl Plant {
     ) -> Result<()> {
         let foliage = editor.mode != super::Mode::Bare;
         let lod = editor.display_lod();
-        if !self.crowns.is_empty() && foliage {
+        if let [Some(wood), Some(leaves), Some(distant), Some(skyline)] = self.crowns
+            && foliage
+        {
             let canopy = editor.shown().canopy().ok_or("woodland canopy missing")?;
             let direction = view.eye - root - canopy.center * scale;
             let pose = Transform::new([
@@ -293,7 +295,7 @@ impl Plant {
             } else {
                 pose
             };
-            if lod == 6 {
+            if lod == 7 {
                 if let Some(stem) = self.levels[0][0] {
                     draws.push(stem.with_transform(pose));
                 }
@@ -319,9 +321,15 @@ impl Plant {
                     );
                     return;
                 }
-                draws.push(self.crowns[level - 3].with_transform(base));
+                if level == 3 {
+                    draws.extend([wood.with_transform(base), leaves.with_transform(base)]);
+                } else if level == 4 {
+                    draws.push(distant.with_transform(base));
+                } else {
+                    draws.push(skyline.with_transform(base));
+                }
             };
-            if lod == 5 {
+            if lod == 6 {
                 let height = canopy.height() * scale;
                 let errors = self.errors.map(|e| e * scale);
                 let depth = facets::distance(direction.length(), direction.y(), height);

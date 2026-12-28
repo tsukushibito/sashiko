@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 const INVALID: Error = Error::Invalid("cooked tree (re-cook the source)");
 const CANOPY: &[u8; 4] = b"SCN2";
-// STW1 stores two near leaf meshes as a shared set of local branchlets.
-const WOODLAND: &[u8; 4] = b"STW1";
+// STW2 requires the shoot ordering and terminal atlas of the six-level renderer.
+const WOODLAND: &[u8; 4] = b"STW2";
 const TREE: &[u8; 4] = b"STR1";
 const VERTEX_BYTES: usize = 14 * 4;
 
@@ -282,7 +282,7 @@ impl CookedTree {
         Ok(Self::decode_with_library(bytes)?.0)
     }
     /// Woodland models return their shoot library. This also identifies
-    /// the five-level tree format when it has no extra close-up needles.
+    /// the six-level tree format when it has no extra close-up needles.
     /// Placement ranges correspond exactly to the decoded level zero order.
     pub fn decode_with_library(bytes: &[u8]) -> Result<(Self, Option<Library>), Error> {
         let mut shoots = None;

@@ -136,6 +136,13 @@ impl Inspection {
                         inspect(&section.mesh)?;
                     }
                 }
+                // The woodland editor inspects leaf normals. Keep the
+                // bark in the wireframe, but out of both A/B overlays.
+                Preview::Imported(tree)
+                    if tree.woodland.is_some() && matches!(self, Self::Normals(_)) =>
+                {
+                    inspect(&tree.model.parts[1].levels[lod])?;
+                }
                 Preview::Imported(tree) => {
                     for part in &tree.model.parts {
                         inspect(&part.levels[lod])?;

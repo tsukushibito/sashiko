@@ -89,7 +89,7 @@ impl Source {
         const MIP: usize = 3;
         let start = (0..MIP).map(|n| (Canopy::SIDE >> n).pow(2)).sum::<usize>();
         for tree in &self.sites {
-            let crown = &self.models[tree.key].1.canopy;
+            let crown = &self.models[tree.key].tree.canopy;
             let top = ViewLayout::for_size(crown.size).tile(8);
             let [s, c] = tree.turn;
             let width = tree.width;

@@ -629,16 +629,13 @@ fn frame_plant(e: &mut Editor, frame: &str) {
         return;
     }
     if frame == "tip" {
-        if let crate::studio::Preview::Tree(t) = p.as_ref()
-            && t.maps.woodland
-        {
+        if let Some((leaves, shoot_span)) = p.woodland_foliage() {
             let (look, right, up) = e.orbit.axes();
-            let h = t.asset.height;
+            let h = p.height();
             // Pick a shoot on the near rim. Include its depth when fitting the
             // camera to avoid zooming past a needle on a slender cedar.
             let score = |v: Vec3| v.dot(right) - v.dot(look) * 0.64;
-            if let Some(tip) = t.asset.lods[0]
-                .foliage
+            if let Some(tip) = leaves
                 .vertices
                 .iter()
                 .map(|v| v.position)
@@ -646,9 +643,9 @@ fn frame_plant(e: &mut Editor, frame: &str) {
                 .max_by(|a, b| score(*a).total_cmp(&score(*b)))
             {
                 let meters = e.orbit.meters;
-                let target = tip - right * (t.shoot_span() * 0.36);
+                let target = tip - right * (shoot_span * 0.36);
                 let delta = target / meters - Vec3::Y * 0.5;
-                let span = t.shoot_span() * 1.19 / meters;
+                let span = shoot_span * 1.19 / meters;
                 e.orbit.zoom = (2.65 / (span * 2. - delta.dot(look)).max(0.04)).clamp(1.2, 48.);
                 e.orbit.pan = [delta.dot(right), 0.5 + delta.dot(up)];
                 return;
@@ -739,42 +736,48 @@ impl Shot {
         shots
     }
 
-    fn series(out: &Path, tree: bool, woodland: bool) -> Vec<Self> {
+    fn series(out: &Path, tree: bool, woodland: bool, has_master: bool) -> Vec<Self> {
         let mut shots = Vec::new();
         for (light, name) in Lighting::ALL
             .into_iter()
             .zip(["day", "front", "side", "back"])
         {
-            if woodland {
+            if has_master {
                 for frame in ["whole", "detail", "tip", "bark", "roots"] {
                     shots.push(Self {
                         path: out.join(format!("{name}-master-{frame}.png")),
                         light,
                         frame,
                         mode: Mode::Tree,
-                        lod: 6,
+                        lod: 7,
                     });
                 }
-                if matches!(light, Lighting::Day) {
-                    for frame in ["flank", "rear"] {
-                        for lod in [6, 0, 1, 2, 3, 4] {
-                            let id = if lod == 6 {
-                                "master".to_owned()
-                            } else {
-                                lod.to_string()
-                            };
-                            shots.push(Self {
-                                path: out.join(format!("{frame}-{id}.png")),
-                                light,
-                                frame,
-                                mode: Mode::Tree,
-                                lod,
-                            });
-                        }
+            }
+            if woodland && matches!(light, Lighting::Day) {
+                for frame in ["flank", "rear"] {
+                    for lod in (has_master.then_some(7)).into_iter().chain(0..6) {
+                        let id = if lod == 7 {
+                            "master".to_owned()
+                        } else {
+                            lod.to_string()
+                        };
+                        shots.push(Self {
+                            path: out.join(format!("{frame}-{id}.png")),
+                            light,
+                            frame,
+                            mode: Mode::Tree,
+                            lod,
+                        });
                     }
                 }
             }
-            for lod in 0..if tree { 6 } else { 3 } {
+            for lod in 0..if woodland {
+                7
+            } else if tree {
+                6
+            } else {
+                3
+            } {
                 shots.push(Self {
                     path: out.join(format!("{name}-{lod}.png")),
                     light,
@@ -835,19 +838,20 @@ fn open(
         }
         editor.open(path.clone()).map_err(|e| e.to_string())?;
     }
+    let woodland = editor.shown().lobes().is_some();
     editor.lod = match args.get_one::<String>("lod").unwrap().as_str() {
         "impostor" => 4,
-        "master" => 6,
+        "master" => 7,
+        "auto" if woodland => 6,
         "auto" => 5,
         n => n.parse()?,
     };
     let selected = args.get_one::<String>("lod").unwrap();
-    let woodland = editor.shown().lobes().is_some();
     if selected == "master" && (!woodland || editor.shown().tree().is_none()) {
         return Err("master selection requires a woodland specimen".into());
     }
     if selected == "impostor" && woodland {
-        return Err("woodland has no impostors, use 4 for the coarsest crown".into());
+        return Err("woodland has no impostors, use 5 for the coarsest crown".into());
     }
     let stand =
         matches!(editor.shown().as_ref(),crate::studio::Preview::Grass(g) if g.levels.is_some());
@@ -961,6 +965,7 @@ fn open(
             Shot::series(
                 out,
                 editor.shown().canopy().is_some(),
+                editor.shown().lobes().is_some(),
                 editor.shown().tree().is_some_and(|t| t.maps.woodland),
             )
         }

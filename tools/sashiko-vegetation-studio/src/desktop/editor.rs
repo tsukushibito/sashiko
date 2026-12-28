@@ -260,7 +260,9 @@ impl Editor {
             return 0;
         }
         if self.mode == Mode::Tree && self.shown().canopy().is_some() {
-            if self.lod == 6 && self.shown().tree().is_none_or(|t| !t.maps.woodland) {
+            if self.lod == 7 && self.shown().tree().is_none_or(|t| !t.maps.woodland)
+                || self.lod == 6 && self.shown().lobes().is_none()
+            {
                 0
             } else {
                 self.lod
@@ -715,7 +717,8 @@ impl Editor {
             (false, KeyN) => Next,
             (false, KeyL) => Light(self.lighting.next()),
             (false, Digit1) => Lod(0),
-            (false, Digit7) if self.shown().tree().is_some_and(|t| t.maps.woodland) => Lod(6),
+            (false, Digit8) if self.shown().tree().is_some_and(|t| t.maps.woodland) => Lod(7),
+            (false, Digit7) if self.shown().lobes().is_some() => Lod(6),
             (false, Digit2) => Lod(1),
             (false, Digit3) => Lod(2),
             (false, Digit4) if self.shown().canopy().is_some() => Lod(3),
@@ -943,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn imported_woodland_keeps_the_five_volumes_and_never_substitutes_a_card() -> Result<()> {
+    fn imported_woodland_keeps_the_six_volumes_and_auto_selection() -> Result<()> {
         use sashiko_vegetation_cook::{
             cook::{TreeSource, cook_tree},
             tree::woodland::Species,
@@ -965,10 +968,11 @@ mod tests {
             specimen.maps.surfaces(),
         ))?;
         let file = root.join("yama-42.tree");
-        fs::write(
-            &file,
-            tree.encode_woodland(&specimen.tree.specimen().unwrap().library)?,
-        )?;
+        let mut bytes = tree.encode_woodland(&specimen.tree.specimen().unwrap().library)?;
+        assert!(bytes.starts_with(b"STW2"));
+        fs::write(&file, &bytes)?;
+        bytes[..4].copy_from_slice(b"STW1");
+        assert!(sashiko::vegetation::model::CookedTree::decode(&bytes).is_err());
         let bank = specimen
             .maps
             .layers()
@@ -987,6 +991,18 @@ mod tests {
         comparison.fit(&original);
         assert_eq!(e.orbit.meters, comparison.meters);
         assert_eq!(e.orbit.pan, comparison.pan);
+        assert_eq!(archive.height(), original.height());
+        for view in ["detail", "tip", "crown"] {
+            let framing = |editor: &mut Editor| {
+                super::super::frame_plant(editor, view);
+                (editor.orbit.meters, editor.orbit.pan, editor.orbit.zoom)
+            };
+            let imported = framing(&mut e);
+            press(&mut e, Action::Compare)?;
+            assert_eq!(framing(&mut e), imported, "{view}");
+            press(&mut e, Action::Compare)?;
+        }
+        super::super::frame_plant(&mut e, "whole");
         for (i, code) in [
             KeyCode::Digit1,
             KeyCode::Digit2,
@@ -994,6 +1010,7 @@ mod tests {
             KeyCode::Digit4,
             KeyCode::Digit5,
             KeyCode::Digit6,
+            KeyCode::Digit7,
         ]
         .into_iter()
         .enumerate()
@@ -1001,15 +1018,15 @@ mod tests {
             e.key(code, false, "")?;
             assert_eq!(e.display_lod(), i);
         }
-        e.key(KeyCode::Digit7, false, "")?;
-        assert_eq!(e.display_lod(), 5);
+        e.key(KeyCode::Digit8, false, "")?;
+        assert_eq!(e.display_lod(), 6);
         e.orbit.zoom = 2.;
         e.orbit.yaw = 1.27;
         press(&mut e, Action::Compare)?;
         assert!(Arc::ptr_eq(e.shown(), &original));
         assert_eq!((e.orbit.zoom, e.orbit.yaw), (2., 1.27));
-        e.key(KeyCode::Digit7, false, "")?;
-        assert_eq!(e.display_lod(), 6);
+        e.key(KeyCode::Digit8, false, "")?;
+        assert_eq!(e.display_lod(), 7);
         press(&mut e, Action::Mode(Mode::Skeleton))?;
         assert_eq!(e.mode, Mode::Skeleton);
         press(&mut e, Action::Compare)?;

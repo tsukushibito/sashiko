@@ -11,7 +11,7 @@ pub struct Specimen {
     pub library: Library,
     pub leaves: usize,
     /// Per-form control points for geometry experiments. The renderer loads
-    /// only the STW1 archive, without this authoring stream.
+    /// only the STW2 archive, without this authoring stream.
     pub leaf_controls: Vec<Vec<[f32; 12]>>,
 }
 impl Specimen {
