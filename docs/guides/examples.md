@@ -2,6 +2,8 @@
 
 リポジトリのルートで `cargo sashiko list` を実行すると、公開サンプル「残響の谷」の場所と操作が分かります。エンジンの一部を確認したいときは `cargo sashiko list --verification` で検証用プロジェクトを探します。どちらも一覧を表示するだけで、ゲームや素材の変換は起動しません。
 
+次期公開サンプルは、初夏の里山で神鹿を追う[『雨を曳く鹿』](../design/rainbound-hart.md)です。現在は企画段階です。
+
 <a id="echoes-of-the-valley"></a>
 
 ## 残響の谷
