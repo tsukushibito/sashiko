@@ -15,7 +15,7 @@ mod renderer;
 
 pub use paint::{
     ControlMap, WatercolorCamera, WatercolorLight, WatercolorMaterial, WatercolorMaterials,
-    WatercolorSettings, WatercolorView,
+    WatercolorPointLight, WatercolorPointLights, WatercolorSettings, WatercolorView,
 };
 pub use programs::WatercolorPrograms;
 pub use renderer::{WatercolorPipeline, WatercolorScene};

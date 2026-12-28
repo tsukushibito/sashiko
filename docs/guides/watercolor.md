@@ -19,14 +19,14 @@ cargo xtask shaders watercolor --with-output
 cargo run --locked --release -p watercolor-lab --no-default-features --features vulkan -- vulkan --capture "$taskRun/flowers.png"
 ```
 
-水彩の 7 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
+水彩の 8 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
 縮小用の `reduce.frag` と合成時の入力が加わったため、旧版の出力がある場合も再クックする。
 既定の `--backend native` は Vulkan と D3D12 を生成する。`vulkan`、`d3d12`、`webgpu` で
 一つ、`all` で全形式を選べる。`webgpu` 単独では [WGSL 変換](../development/shaders.md#webgpu-用-wgsl-の生成と検証)
 に必要な SPIR-V を一時領域で補える。
 別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
 `--with-output` では共通の SDR 出力もクックする。WebGPU では Lab が花の変形に使う
-`skin.comp.wgsl` も含む。水彩の 7 段だけが必要なら `--with-output` を省ける。
+`skin.comp.wgsl` も含む。水彩の 8 段だけが必要なら `--with-output` を省ける。
 `cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
 
 <a id="watercolor-webgpu"></a>
@@ -258,6 +258,37 @@ Lab は 1 枚の RGBA8 PNG を各辺 4096 画素まで読み込む。色変換�
 制御マップの各フレームでの再アップロードは不要。静的メッシュとスキニングは
 `SurfaceVertex` の 48 バイト形式、UV0、1 サンプル、両面不透明の三角形に対応する。
 独自の描画方式は [水彩のパス構成と制限](../design/renderer-pipelines.md#watercolor)を参照。
+
+<a id="watercolor-points"></a>
+
+### 点光源で面を照らす
+
+ワールド座標の位置、届く半径、線形 RGB（各成分 0〜1）、強さ（0〜16）を指定する。
+`WatercolorCamera::new` は点光源なしで始まる。毎フレーム、描画する前に
+`CameraView` のカメラを更新できる。
+
+```rust
+use sashiko_renderer_watercolor::{WatercolorCamera, WatercolorPointLight, WatercolorPointLights};
+
+let mut watercolor = WatercolorCamera::new(camera);
+watercolor.points = WatercolorPointLights::new(&[WatercolorPointLight {
+    position: [-1.0, 1.2, 0.0],
+    radius: 3.0,
+    color: [1.0, 0.42, 0.12],
+    intensity: 1.6,
+}])?;
+```
+
+1 ビューあたり最大 `WatercolorPointLights::CAPACITY`（24 灯）。
+超過や不正な入力は作成時にエラーになる。半径は正で、二乗の逆数を通常の
+単精度浮動小数点数で表せる値を使う。消灯時は `watercolor.points = Default::default();` で
+元の下塗りへ戻せる。どちらの設定も描画の再準備は不要。
+
+点光源は影を落とさない。光源に背を向けた面と範囲外の面には作用しないが、
+遮蔽物の向こうの面には光が届くことがある。表示する範囲に合わせて光源を選び、
+半径を調整する。半径が重なる場所でも色を足して白く塗りつぶさず、
+[下塗りの段階で顔料を明るくする](../design/renderer-pipelines.md#watercolor)。
+実機試験では 1 枚の板の手前、奥、左右に点光源を移し、消灯後まで画素を照合する。
 
 <a id="watercolor-measure"></a>
 

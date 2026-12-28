@@ -5,7 +5,7 @@ use sashiko_renderer::{
     geometry::Transform,
 };
 
-fn camera(extent: [u32; 2], base: Camera) -> CameraView<WatercolorCamera> {
+pub(super) fn camera(extent: [u32; 2], base: Camera) -> CameraView<WatercolorCamera> {
     let mut camera = WatercolorCamera::new(base);
     camera.light.direction = [0., 0., -1.];
     for i in 0..crate::settings::EFFECTS.len() {
@@ -20,7 +20,7 @@ fn camera(extent: [u32; 2], base: Camera) -> CameraView<WatercolorCamera> {
 }
 
 impl Views {
-    async fn red(
+    pub(super) async fn red(
         &mut self,
         view: &CameraView<WatercolorCamera>,
         meshes: &Meshes,
@@ -49,7 +49,7 @@ impl Views {
             .collect())
     }
 
-    fn finish(mut self, meshes: &mut Meshes) -> PipelineResult<()> {
+    pub(super) fn finish(mut self, meshes: &mut Meshes) -> PipelineResult<()> {
         self.renderer.clear(&mut self.runtime)?;
         meshes.release_gpu(&mut self.runtime)?;
         self.runtime.collect_released_images()?;

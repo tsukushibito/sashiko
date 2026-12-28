@@ -1,4 +1,6 @@
+#ifndef WATERCOLOR_POINTS
 #include "surface.hlsli"
+#endif
 
 Texture2D<float> shadowMap : register(t3);
 SamplerState pointClamp : register(s4);
@@ -59,6 +61,9 @@ Wash main(Brush input) {
     float light = saturate(diffuse + 0.10 * variation);
     float3 cool = lerp(diluted * view.shade.rgb, view.shade.rgb, 0.22);
     float3 color = lerp(cool, diluted, 0.20 + 0.80 * light);
+#ifdef WATERCOLOR_POINTS
+    color = illuminate(color, pigment, input.position, n);
+#endif
     float3 reflection = view.paper.rgb * pow(max(0.0001, color), strength);
     float distortion = paint.n1.w * mask.r;
     float granulation = paint.n2.w * mask.g;

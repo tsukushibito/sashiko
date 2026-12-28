@@ -1,4 +1,4 @@
-// Keep these sixteen float4s in sync with frame::ViewData.
+// The first sixteen float4s match frame::ViewData in both wash variants.
 struct View {
     float4 c0, c1, c2, c3;
     float4 lightX, lightY, lightZ;
@@ -11,6 +11,10 @@ struct View {
     float4 pixel;     // inverse extent, diagnostic, paper scale
     float4 effects;   // bleed, edges, distortion, granulation
     float4 textureInfo; // relief, inverse filter extent, inverse shadow side
+#ifdef WATERCOLOR_POINTS
+    // Two float4s per source. Only the extended wash reads this suffix.
+    float4 points[2 * WATERCOLOR_POINTS];
+#endif
 };
 ConstantBuffer<View> view : register(b0);
 

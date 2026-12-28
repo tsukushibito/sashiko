@@ -1,7 +1,7 @@
 //! Shadow, MRT wash, depth-aware reduction, separable filters and paper.
 use crate::{
     WatercolorMaterials, WatercolorPipeline, WatercolorScene,
-    frame::{self, VIEW_BYTES, ViewData},
+    frame::{self, LIT_BYTES, VIEW_BYTES, ViewData},
 };
 use BindingResource::{ImageView as Texture, Sampler};
 use sashiko_renderer::{
@@ -23,6 +23,9 @@ use sashiko_renderer::{
 const VIEW: &str = "watercolor view";
 const BUFFER: BufferDesc = BufferDesc {
     size: VIEW_BYTES as u64,
+};
+const EXTENDED: BufferDesc = BufferDesc {
+    size: LIT_BYTES as u64,
 };
 const MAP: &str = "watercolor control";
 const SHADOW: &str = "watercolor shadow";
@@ -68,11 +71,12 @@ pub fn reserve<E>(
         resources: 1,
         passes: 1,
         accesses: 1,
-        upload_bytes: VIEW_BYTES,
+        upload_bytes: LIT_BYTES,
         name_bytes: VIEW.len() * 2,
         ..Default::default()
     })?;
     p.reserve_buffer(BUFFER, 1)?;
+    p.reserve_buffer(EXTENDED, 1)?;
     for sampler in [
         SamplerDescriptor::NearestClamp,
         SamplerDescriptor::LinearClamp,
@@ -84,12 +88,18 @@ pub fn reserve<E>(
         pass.transient_attachment(SHADOW, ImageDesc::depth32(side, side))?;
         pass.draws(&programs.shadow, limit)
     })?;
-    p.reserve_raster_pass(WASH, SampleCount::X1, |pass| {
-        pass.transient_attachment(WASH, ImageDesc::rgba16_float(w, h))?;
-        pass.transient_attachment(CONTROL, ImageDesc::rgba8(w, h))?;
-        pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
-        pass.draws(&programs.wash, limit)
-    })?;
+    // The two wash programs are mutually exclusive in a view.
+    let wash = |program: &ManagedRasterProgram| -> Result<_, GraphError> {
+        let mut choice = Preparation::new(p.frames_in_flight());
+        choice.reserve_raster_pass(WASH, SampleCount::X1, |pass| {
+            pass.transient_attachment(WASH, ImageDesc::rgba16_float(w, h))?;
+            pass.transient_attachment(CONTROL, ImageDesc::rgba8(w, h))?;
+            pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
+            pass.draws(program, limit)
+        })?;
+        Ok(choice)
+    };
+    p.add_alternatives(&[&wash(&programs.wash)?, &wash(&programs.points)?])?;
     for (filter, program) in [
         (REDUCE, &programs.reduce),
         (X, &programs.horizontal),
@@ -197,9 +207,24 @@ pub fn record<E: 'static>(
         .ok_or_else(|| GraphError::invalid_input("watercolor pipeline is not initialized"))?;
     let size = camera.extent;
     let [w, h] = size;
-    let data = ViewData::pack(camera.camera, size, *shadow_side)?;
-    let view = g.buffer(VIEW, BUFFER)?;
-    g.upload_non_index_buffer(VIEW, view, 0, &data.bytes)?;
+    let data = ViewData::pack(&camera.camera, size, *shadow_side)?;
+    let points = &camera.camera.points;
+    let (program, desc) = if points.is_empty() {
+        (&programs.wash, BUFFER)
+    } else {
+        (&programs.points, EXTENDED)
+    };
+    let view = g.buffer(VIEW, desc)?;
+    if points.is_empty() {
+        g.upload_non_index_buffer(VIEW, view, 0, &data.bytes)?;
+    } else {
+        g.upload_non_index_buffer(VIEW, view, 0, &data.with_points(points))?;
+    }
+    let wash_view = BindingResource::Buffer {
+        buffer: view,
+        offset: 0,
+        size: desc.size,
+    };
     let shadow = target(g, SHADOW, ImageDesc::depth32(*shadow_side, *shadow_side))?;
 
     // Import posed geometry just once, even when both raster passes use it.
@@ -232,14 +257,14 @@ pub fn record<E: 'static>(
             let map = paint.control.as_ref().unwrap_or(neutral);
             let image = g.import_image(MAP, map.image().snapshot())?;
             let inputs = bindings([
-                uniform(view),
+                wash_view,
                 Texture(g.image_view(image, 0, 0)?),
                 Sampler(SamplerDescriptor::LinearRepeat),
                 Texture(shadow),
                 Sampler(SamplerDescriptor::NearestClamp),
             ]);
             washes.push(RasterDraw {
-                bindings: Some(g.raster_bindings(&programs.wash, &inputs)?),
+                bindings: Some(g.raster_bindings(program, &inputs)?),
                 parameters: frame::paint(obj, paint)?,
                 ..draw
             });
@@ -271,7 +296,7 @@ pub fn record<E: 'static>(
             color_resolves: &[],
             depth: Some(attach(depth, 1.)),
         },
-        |pass| pass.draw(&programs.wash, washes.iter()),
+        |pass| pass.draw(program, washes.iter()),
     )?;
 
     let reduced = REDUCE.record(g, &programs.reduce, size, view, &wash, depth)?;

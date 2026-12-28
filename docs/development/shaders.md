@@ -107,7 +107,7 @@ WGSL を再解析して SPIR-V に戻し、元のステージ、バインディ�
 共通ステージは[クック先](../../tools/sashiko-asset-cook/shaders/sample-layout.json)の `webgpu/` に置く。
 `--validate-packaged` では変換入力と出力の[承認ハッシュ](../../crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json)も検証する。
 
-[水彩の7段](../guides/watercolor.md#watercolor-cook)は `cargo xtask shaders watercolor --backend webgpu --with-output`
+[水彩の8段](../guides/watercolor.md#watercolor-cook)は `cargo xtask shaders watercolor --backend webgpu --with-output`
 で個別にクックする。水彩の承認済み SPIR-V に共通の変換器を適用し、入力と出力を
 [水彩の承認一覧](../../crates/sashiko-renderer-watercolor/shaders.sha256)で照合する。
 Lab で使う SDR 出力とスキニング用の `skin.comp` は共通の承認一覧で照合する。

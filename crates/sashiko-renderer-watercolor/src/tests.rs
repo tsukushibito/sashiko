@@ -76,6 +76,7 @@ fn reviewed_wgsl_keeps_manual_depth_and_inline_parameters() {
     assert_eq!(p.wash.parameter_layout().size, frame::PAINT_BYTES);
     for (program, sampler) in [
         (p.wash, 4),
+        (p.points, 4),
         (p.reduce, 4),
         (p.horizontal, 4),
         (p.vertical, 4),
@@ -115,7 +116,7 @@ fn packed_view_uses_parallel_rays_only_for_orthographic_cameras() {
         clip[2] = depth;
         clip[3][0] = -eye[0];
         let camera = Camera::new(clip, eye, [0., 0., 1.], [1., 2.], projection).unwrap();
-        let data = frame::ViewData::pack(WatercolorCamera::new(camera), [64; 2], 512).unwrap();
+        let data = frame::ViewData::pack(&WatercolorCamera::new(camera), [64; 2], 512).unwrap();
         let f = |i: usize| f32::from_le_bytes(data.bytes.as_chunks::<4>().0[i]);
         assert_eq!([f(44), f(45), f(46)], expected);
         assert_eq!(f(50) == 1., projection == Projection::Orthographic);
@@ -128,7 +129,7 @@ fn vertical_light_and_odd_extent_keep_the_packed_view_finite() {
     view.light.direction = [0., 1., 0.];
     view.light.center = [0., 3., 1.];
     view.light.radius = 2.;
-    let data = frame::ViewData::pack(view, [301, 199], 512).unwrap();
+    let data = frame::ViewData::pack(&view, [301, 199], 512).unwrap();
     let f = |i: usize| f32::from_le_bytes(data.bytes.as_chunks::<4>().0[i]);
     assert!((0..64).all(|i| f(i).is_finite()));
     // A point toward the light has less depth. Corners stay in the shadow volume.
@@ -136,4 +137,76 @@ fn vertical_light_and_odd_extent_keep_the_packed_view_finite() {
     assert_eq!([depth(5.), depth(3.), depth(1.)], [0., 0.5, 1.]);
     assert_eq!([f(61), f(62)], [1. / 151., 1. / 100.]);
     assert_eq!([f(48), f(49), f(50)], [1., 2., 1.]);
+}
+
+#[test]
+fn point_sets_validate_at_creation_and_pack_the_first_and_last_pair() {
+    use WatercolorPointLight as Light;
+    let lamp = Light {
+        position: [-1.25, 2., 3.],
+        radius: 2.,
+        color: [0.5, 0.25, 1.],
+        intensity: 1.5,
+    };
+    let mut view = camera();
+    assert!(view.points.is_empty());
+    let base = frame::ViewData::pack(&view, [79, 23], 256).unwrap();
+    let mut all = [lamp; WatercolorPointLights::CAPACITY];
+    all.last_mut().unwrap().position[2] = -7.;
+    view.points = WatercolorPointLights::new(&all).unwrap();
+    let bytes = base.with_points(&view.points);
+    assert_eq!(bytes.len(), 1024);
+    assert_eq!(base.bytes, bytes[..256]);
+    let word = |offset: usize| f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    assert_eq!(
+        [word(256), word(260), word(264), word(268)],
+        [-1.25, 2., 3., 0.25]
+    );
+    assert_eq!(
+        [word(272), word(276), word(280), word(284)],
+        [0.75, 0.375, 1.5, 24.]
+    );
+    assert_eq!([word(1000), word(1016), word(1020)], [-7., 1.5, 0.]);
+    assert!(WatercolorPointLights::new(&[lamp; WatercolorPointLights::CAPACITY + 1]).is_err());
+    for bad in [
+        Light {
+            position: [f32::NAN; 3],
+            ..lamp
+        },
+        Light {
+            color: [f32::INFINITY; 3],
+            ..lamp
+        },
+        Light {
+            color: [-0.1; 3],
+            ..lamp
+        },
+        Light { radius: 0., ..lamp },
+        Light {
+            radius: -1.,
+            ..lamp
+        },
+        Light {
+            radius: f32::MAX,
+            ..lamp
+        },
+        Light {
+            radius: f32::MIN_POSITIVE,
+            ..lamp
+        },
+        Light {
+            intensity: -1.,
+            ..lamp
+        },
+        Light {
+            intensity: f32::NAN,
+            ..lamp
+        },
+        Light {
+            intensity: 16.1,
+            ..lamp
+        },
+    ] {
+        assert!(WatercolorPointLights::new(&[lamp, bad]).is_err());
+    }
 }

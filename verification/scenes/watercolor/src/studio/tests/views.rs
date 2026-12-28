@@ -1,4 +1,5 @@
 //! Exercise the public pipeline directly, without the Lab's SDR encoder.
+mod points;
 mod strokes;
 
 use super::*;
@@ -29,6 +30,7 @@ pub(crate) async fn verify(
 ) -> PipelineResult<()> {
     let backend = Backend { canvas, stages };
     two_views(backend).await?;
+    points::verify_lights(backend).await?;
     strokes::crease(backend).await?;
     for size in [[256, 64], [257, 65]] {
         strokes::diffusion(backend, size).await?;
@@ -126,7 +128,7 @@ async fn two_views(backend: Backend<'_>) -> PipelineResult<()> {
     }
     let size = [64, 64];
     let base = still::camera(size, [0., 0., 8.])?;
-    let views = [0u64, 1].map(|n| {
+    let mut views = [0u64, 1].map(|n| {
         let mut camera = WatercolorCamera::new(base);
         camera.settings.view = WatercolorView::Wash;
         camera.settings.paper = if n == 0 { [1., 0., 0.] } else { [0., 0., 1.] };
@@ -185,6 +187,11 @@ async fn two_views(backend: Backend<'_>) -> PipelineResult<()> {
         // Also draw the empty wash, then a hidden shadow caster and a visible surface.
         scene.objects[0].camera_visible = i % 2 == 0;
         scene.objects[1].camera_visible = i % 3 != 0;
+        views[1].camera.points = if i % 2 == 0 {
+            points::pair(i as f32, 2.)?
+        } else {
+            Default::default()
+        };
         #[cfg(all(feature = "memory-profiling", not(target_arch = "wasm32")))]
         let before = sashiko_renderer::core::measurement::Snapshot::now();
         let mut frame = renderer.begin_frame(&mut pool)?;

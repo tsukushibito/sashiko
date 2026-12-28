@@ -23,6 +23,7 @@ ABI = {
     "shadow.vert": ("cb7",),
     "wash.vert": ("cb0", "cb7", "t1", "s2"),
     "wash.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
+    "points.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
     "reduce.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "horizontal.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "vertical.frag": ("cb0", "t1", "t2", "t3", "s4"),
@@ -95,10 +96,11 @@ def compile_stage(sdk, name, backend, work, report):
 def check_layout(name, backend, text):
     expected = sorted(ABI[name])
     push = 64 if name == "shadow.vert" else 128
-    sizes = {"cb0": 256, "cb7": push}
+    points = name == "points.frag"
+    sizes = {"cb0": 1024 if points else 256, "cb7": push}
     mesh = ("vec3", "vec3", "vec4", "vec2")
     brush = ("vec3", "vec3", "vec2", "vec2")
-    inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush}.get(name, ())
+    inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush, "points.frag": brush}.get(name, ())
     if name.endswith(".vert"):
         outputs = () if name == "shadow.vert" else brush
     else:
@@ -117,6 +119,14 @@ def check_layout(name, backend, text):
             for block in report.get(key, []):
                 members = report["types"][block["type"]]["members"]
                 fields = [(e["type"], e["offset"]) for e in members]
+                if key == "ubos" and points:
+                    suffix = members[-1]
+                    if (block.get("block_size") != sizes["cb0"]
+                            or fields[-1] != ("vec4", length)
+                            or suffix.get("array") != [48] or suffix.get("array_stride") != 16
+                            or suffix.get("array_size_is_literal") != [True]):
+                        raise ValueError(f"{name}: unexpected point light layout")
+                    fields.pop()
                 if fields != [("vec4", i) for i in range(0, length, 16)]:
                     raise ValueError(f"{name}: unexpected {key} layout")
         for key, interface in [("inputs", inputs), ("outputs", outputs)]:
@@ -133,6 +143,8 @@ def check_layout(name, backend, text):
             sizes[r] for r in expected if r in sizes
         ):
             raise ValueError(f"{name}: unexpected constant sizes")
+        if points and not re.search(r"float4 points\[48\];\s*; Offset:\s+256\b", text):
+            raise ValueError(f"{name}: unexpected point light layout")
         head = text.split("; shader hash:", 1)[0]
         for section, interface in zip(head.split("; Output signature:"), (inputs, outputs), strict=True):
             slots = re.findall(r"^; (?:TEXCOORD|SV_Target)\s+(\d+)\s+([xyzw]+)\s+", section, re.M)

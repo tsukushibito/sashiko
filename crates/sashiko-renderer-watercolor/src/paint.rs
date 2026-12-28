@@ -220,8 +220,72 @@ impl Default for WatercolorSettings {
     }
 }
 
+/// Finite, unshadowed source. Radius is measured in world units. Color is
+/// linear Rec.709 (0..=1); intensity is an artistic gain (0..=16).
+#[derive(Clone, Copy, Debug)]
+pub struct WatercolorPointLight {
+    pub position: [f32; 3],
+    pub radius: f32,
+    pub color: [f32; 3],
+    pub intensity: f32,
+}
+
+/// Validated per-view lights. Selection and culling belong to the caller.
+/// Use the default (empty) set for the original directional wash.
+#[derive(Clone, Copy, Debug)]
+pub struct WatercolorPointLights {
+    pub(crate) rows: [[f32; 4]; 2 * Self::CAPACITY],
+}
+impl Default for WatercolorPointLights {
+    fn default() -> Self {
+        Self {
+            rows: [[0.; 4]; 2 * Self::CAPACITY],
+        }
+    }
+}
+impl WatercolorPointLights {
+    pub const CAPACITY: usize = 24;
+
+    /// Create a new set without allocating. Out-of-range values and radii
+    /// whose inverse square cannot be represented normally are rejected.
+    pub fn new(points: &[WatercolorPointLight]) -> Result<Self, GraphError> {
+        if points.len() > Self::CAPACITY {
+            return Err(GraphError::invalid_input(
+                "too many watercolor point lights",
+            ));
+        }
+        let mut result = Self::default();
+        for (dst, &p) in result.rows.as_chunks_mut::<2>().0.iter_mut().zip(points) {
+            let inverse_square = (p.radius * p.radius).recip();
+            if !p.position.into_iter().all(f32::is_finite)
+                || p.radius <= 0.
+                || !inverse_square.is_normal()
+                || !(0.0..=16.0).contains(&p.intensity)
+                || !unit(p.color)
+            {
+                return Err(GraphError::invalid_input("invalid watercolor point light"));
+            }
+            let [x, y, z] = p.position;
+            let [r, g, b] = p.color.map(|v| v * p.intensity);
+            dst[0] = [x, y, z, inverse_square];
+            dst[1] = [r, g, b, 0.];
+        }
+        result.rows[1][3] = points.len() as f32;
+        Ok(result)
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows[1][3] as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct WatercolorCamera {
+    pub points: WatercolorPointLights,
     pub camera: Camera,
     pub light: WatercolorLight,
     pub settings: WatercolorSettings,
@@ -231,11 +295,12 @@ impl WatercolorCamera {
         Self {
             camera,
             light: WatercolorLight::default(),
+            points: WatercolorPointLights::default(),
             settings: WatercolorSettings::default(),
         }
     }
 
-    pub(crate) fn check(self) -> Result<(), GraphError> {
+    pub(crate) fn check(&self) -> Result<(), GraphError> {
         let s = self.settings;
         let l = self.light;
         if !unit(s.paper)

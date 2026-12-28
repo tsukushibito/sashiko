@@ -1,6 +1,6 @@
 //! The only shader import boundary. Neither the ABI nor the hash list
 //! comes from the host's asset directory.
-use crate::frame::{PAINT_BYTES, SHADOW_BYTES, VIEW_BYTES};
+use crate::frame::{LIT_BYTES, PAINT_BYTES, SHADOW_BYTES, VIEW_BYTES};
 use sashiko_renderer::{
     PipelineResult,
     core::{
@@ -134,11 +134,27 @@ const WASH: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
     ..POST
 };
 
+const POINTS: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
+    bindings: &[
+        BindingLayout {
+            min_size: LIT_BYTES as u64,
+            ..slot(0, Uniform, BOTH)
+        },
+        slot(1, SampledImage, BOTH),
+        slot(2, Sampler, BOTH),
+        slot(3, SampledDepth, PS),
+        slot(4, Sampler, PS),
+    ],
+    binding_bytes: &[LIT_BYTES as u64, 0, 0, 0, 0],
+    ..WASH
+};
+
 /// Immutable programs. Loading and digest checking happen only during setup.
 #[derive(Clone)]
 pub struct WatercolorPrograms {
     pub(crate) shadow: ManagedRasterProgram,
     pub(crate) wash: ManagedRasterProgram,
+    pub(crate) points: ManagedRasterProgram,
     pub(crate) reduce: ManagedRasterProgram,
     pub(crate) horizontal: ManagedRasterProgram,
     pub(crate) vertical: ManagedRasterProgram,
@@ -232,10 +248,11 @@ impl WatercolorPrograms {
             } else {
                 layout.bindings
             };
-            // SAFETY: Only the six fixed pairings below can reach here. All
+            // SAFETY: Only the seven fixed pairings below can reach here. All
             // formats are pinned by stage, reviewed against these layouts and
-            // the core fullscreen or SurfaceVertex inputs. Fixed float4 fields
-            // only (no dynamic CB indexing), no storage or side effects. All
+            // the core fullscreen or SurfaceVertex inputs. The extended view has 48 additional
+            // float4s. The loop is bounded to 24 pairs in shader; all other
+            // fields have fixed offsets. No storage or side effects. All
             // image reads use the listed samplers at explicit level zero,
             // including depth and edge taps. See shaders/ and the cook ABI check.
             Ok(unsafe {
@@ -249,6 +266,7 @@ impl WatercolorPrograms {
         Ok(Self {
             shadow: build(SHADOW, Some("shadow.vert"), None, &[])?,
             wash: build(WASH, Some("wash.vert"), Some("wash.frag"), &[(0, 4)])?,
+            points: build(POINTS, Some("wash.vert"), Some("points.frag"), &[(0, 4)])?,
             reduce: build(POST, None, Some("reduce.frag"), &[(0, 4)])?,
             horizontal: build(POST, None, Some("horizontal.frag"), &[(0, 4)])?,
             vertical: build(POST, None, Some("vertical.frag"), &[(0, 4)])?,

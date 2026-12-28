@@ -140,6 +140,7 @@ fn view(
         id: ViewId(1),
         extent,
         camera: WatercolorCamera {
+            points: Default::default(),
             camera,
             settings,
             light: WatercolorLight {

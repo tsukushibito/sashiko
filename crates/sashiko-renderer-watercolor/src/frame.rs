@@ -1,5 +1,5 @@
 //! Stable, explicitly packed ABI shared with shaders/view.hlsli and surface.hlsli.
-use crate::{WatercolorCamera, WatercolorLight, WatercolorMaterial};
+use crate::{WatercolorCamera, WatercolorLight, WatercolorMaterial, WatercolorPointLights};
 use sashiko_renderer::{
     camera::{Projection, cross, dot},
     core::graph::{GraphError, RasterConstants},
@@ -8,6 +8,7 @@ use sashiko_renderer::{
 };
 
 pub const VIEW_BYTES: usize = 256;
+pub const LIT_BYTES: usize = VIEW_BYTES + 32 * WatercolorPointLights::CAPACITY;
 pub const PAINT_BYTES: u32 = 128;
 pub const SHADOW_BYTES: u32 = 64;
 
@@ -59,7 +60,7 @@ pub struct ViewData {
 
 impl ViewData {
     pub fn pack(
-        view: WatercolorCamera,
+        view: &WatercolorCamera,
         [w, h]: [u32; 2],
         shadow_side: u32,
     ) -> Result<Self, GraphError> {
@@ -117,6 +118,20 @@ impl ViewData {
         }
         let shadow = std::array::from_fn(|i| [x[i], y[i], z[i], f32::from(i == 3)]);
         Ok(Self { bytes, shadow })
+    }
+
+    pub fn with_points(&self, points: &WatercolorPointLights) -> [u8; LIT_BYTES] {
+        let mut bytes = [0u8; LIT_BYTES];
+        bytes[..VIEW_BYTES].copy_from_slice(&self.bytes);
+        for (dst, value) in bytes[VIEW_BYTES..]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(points.rows.as_flattened())
+        {
+            dst.copy_from_slice(&value.to_le_bytes());
+        }
+        bytes
     }
 
     pub fn shadow<E>(&self, obj: &Instance<E>) -> Result<RasterConstants, GraphError> {
