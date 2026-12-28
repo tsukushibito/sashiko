@@ -2,7 +2,9 @@
 
 ## 雨を曳く鹿の通しプレイ
 
-`sashiko-ietd`、基準 `fdfa3390`。Windows x64 で[ゲームの手順](../../examples/rainbound-hart/README.md#ソースから起動する)に従い、
+渓流と橋の更新後（`a8145c2cc527`）の[通し検査](world.md#同じ地形でのゲーム進行)でも、結末と集落への帰還までの更新回数は変わらなかった。
+以下は橋を更新する前の `sashiko-ietd`（基準 `fdfa3390`）の記録。
+Windows x64 で[ゲームの手順](../../examples/rainbound-hart/README.md#ソースから起動する)に従い、
 [里山の谷](world.md#satoyama-valley)を生成した。地形の版は `14b59c3b7c9e5437883f269e9f45ababb152b7f9e27fe09d34c03ef5a21a63a1`。
 同じ取得済み素材からオフラインで再生成した場合も一致した。
 
@@ -38,7 +40,7 @@
 
 ## 確認済みの範囲と制限
 
-- **[初夏の里山の谷](world.md#satoyama-valley)**　1,024 m 四方の谷でアカマツの岸から木橋までに浅瀬、淵、岩を回り込む瀬を作りました。F3 と F4 で[目標図](../design/satoyama.md#stream-reach)の構図を見比べ、[P で約 59 m 下れます](../../verification/scenes/terrain/README.md#satoyama-valley)。RTX 3060・1080p の水上移動は晴天で平均 59.99～60.00 fps。雨天は初回 57.88～59.80 fps、[追試](world.md#水上移動の追試)は 60 fps 前後で、25 ms を超える表示間隔が残りました。木橋を歩いて往復したときの目標と足元の水平距離は 2 cm 未満です。川は固定水位、家屋は外形と衝突まで、外周の山は眺望専用です。
+- **[初夏の里山の谷](world.md#satoyama-valley)**　1,024 m 四方の谷でアカマツの岸から木橋までに浅瀬、淵、岩を回り込む瀬を作りました。F3 と F4 で[目標図](../design/satoyama.md#stream-reach)の構図を見比べ、[P で約 59 m 下れます](../../verification/scenes/terrain/README.md#satoyama-valley)。RTX 3060・1080p での[統合後の再計測](world.md#ゲームと合わせた後の再計測)は木橋と晴雨の水上移動の 6 条件とも平均 60.00 fps。最初の雨天は 57.88～59.80 fps で、[25 ms を超える表示間隔](world.md#水上移動の追試)がありました。木橋を歩いて往復したときの目標と足元の水平距離は 2 cm 未満です。川は固定水位、家屋は外形と衝突まで、外周の山は眺望専用です。
 
 - **[初夏の里山と四種の原木](vegetation.md#woodland)**　コナラ、アラカシ、スギ、ヤマツツジを一本ずつ生成し、原木とゲーム用 5 段を 3 方向で比較しました。投影面積の相対差は中景で最大 6.5%、最遠段で最大 3.2%。スギは手前の小枝を最大 96 本まで原木に差し替えます。コナラに近づいたときの影を 32 枚で移行し、8 枚前との平均輝度差は最大 24.62 から 8.40 階調に減りました。[Terrain Lab](../../verification/scenes/terrain/README.md#satoyama) ではアカマツを含めて計 10,763 本、二つの岩峰と踏み跡を 768 m 四方に配置しました。RTX 3060・1080p・60 Hz で詳細計測を止めた晴天・雨天の 12 条件の平均はそれぞれ約 60 fps。提示間隔が 25 ms を超えたのは計 7,200 区間中 1 回（雨天の歩行で 26.86 ms）です。[移動時の性能と制約](vegetation.md#woodland-performance)も参照してください。
 - **[草原のアカマツ](vegetation.md#akamatsu-meadow)**　近景は GPU で針葉を復元し、[中景・遠景](vegetation.md#pine-card-quality)は枝に合わせてカードを選び、UV に固定した確率判定で針葉の隙間を残します。正面の被覆率は中景 13.86%、遠景 22.18%。固定閾値と比べ、枝先が細く見える一方で動くと粒状感が増えます。29 本で 71.04 MiB を共有します。[簡易 GPU 針葉との比較](vegetation.md#pine-lod-study)も参照してください。
