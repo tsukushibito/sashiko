@@ -1,5 +1,6 @@
 mod lamina;
 use super::*;
+use sashiko_vegetation::cooked::woodland::TIP_COLUMN;
 type Point = [f32; 2];
 const SIDE: usize = TreeMap::Twigs.side() / CELLS;
 const N: usize = SIDE * 2;
@@ -19,6 +20,7 @@ struct Tile {
     species: Species,
     pixels: Vec<Sample>,
     compound: bool,
+    transmission: f32,
     tone: f32,
 }
 impl Tile {
@@ -113,6 +115,7 @@ impl Tile {
             Species::Sugi => ([40. + t * 28., 75. + t * 39., 42. + t * 14.], 0.122, 63.),
             Species::Yamatsutsuji => ([49. + t * 31., 84. + t * 28., 33. + t * 14.], 0.254, 80.),
         };
+        let trans = trans * self.transmission;
         let (sin, cos) = angle.sin_cos();
         let width = if self.compound {
             0.52 + 0.61 * rand(2)
@@ -312,21 +315,70 @@ impl Tile {
         }
         self.leaf(b, angle, size * 0.87, key + 193, slope(1., 0.));
     }
-    // Keep a ragged margin around the branch. The ends turn back inwards
-    // rather than being sliced by the straight edges of the chart.
+    // A short central leader and alternating laterals. Direct the outer
+    // blades across the shoot so they still read as broad leaves, without
+    // clipping a tip at the three edges of the triangle.
+    fn terminal(&mut self, id: usize) {
+        let seed = 37 + 729 * id as u64;
+        let jitter = |i| unit(seed, i);
+        let base = [0.5, 0.94];
+        let apex = [0.45 + 0.10 * jitter(1), 0.26];
+        self.stem(base, apex, 0.0058);
+        self.leaf(apex, jitter(2) * 0.54 - 0.27, 0.22, seed + 40, [0.; 2]);
+        for i in 0..5 {
+            let k = 83 * i + 3;
+            let side = if (i + id as u64).is_multiple_of(2) {
+                1.
+            } else {
+                -1.
+            };
+            let node = between(base, apex, 0.23 + 0.135 * i as f32);
+            let tip = [
+                0.5 + side * (0.064 + 0.037 * i as f32 + 0.04 * jitter(k + 1)),
+                node[1] - (0.16 + 0.059 * jitter(k)),
+            ];
+            self.stem(node, tip, 0.0038);
+            for (n, direction) in [-0.46, 0.99, 0.28].into_iter().enumerate() {
+                let key = k + n as u64 * 19;
+                let p = between(node, tip, 0.30 + 0.34 * n as f32);
+                let angle = side * (direction + (jitter(key + 3) - 0.5) * 0.53);
+                let (dx, dy) = angle.sin_cos();
+                // Horizontal clearance shrinks by dx and grows by dy/2
+                // along the blade. Allow room for its midrib and margin.
+                let room = 0.5 * (1. - p[1]) - (p[0] - 0.5).abs() - 0.034;
+                let span = (0.182 + 0.069 * jitter(key + 9))
+                    .min((p[1] - 0.044) / dy)
+                    .min(room / (dx.abs() - 0.5 * dy + 0.107).max(0.05));
+                let roll = (jitter(key + 34) - 0.5) * 0.66;
+                self.leaf(
+                    p,
+                    angle,
+                    span,
+                    seed + key,
+                    [roll, 0.28 * (jitter(key + 23) - 0.5)],
+                );
+            }
+        }
+    }
     fn fan(&mut self, id: usize) {
+        if id % CELLS >= TIP_COLUMN {
+            return self.terminal(id);
+        }
+        // The large fans appear only in distant, paired crown lobes.
+        let count: u64 = 20;
         let seed = 1489 * id as u64 + 271;
         let u = |k| unit(seed, k);
         let bend = 0.19 * (u(411) - 0.5);
         let hue = self.tone;
-        let spine = |t: f32| [0.5 + bend * t * (1. - t) * 3., 0.94 - 0.813 * t];
+        let height = 0.813;
+        let spine = |t: f32| [0.5 + bend * t * (1. - t) * 3., 0.94 - height * t];
         for j in 0..13 {
             let t = j as f32 / 13.;
             self.stem(spine(t), spine(t + 1. / 13.), 0.0064 - 0.0041 * t);
         }
-        for j in 0..27 {
+        for j in 0..count {
             let k = 71 * j + 25;
-            let t = (j as f32 + 0.32 + u(k) * 0.67) / 28.;
+            let t = (j as f32 + 0.32 + u(k) * 0.67) / (count + 1) as f32;
             let sign = if (j + id as u64).is_multiple_of(2) {
                 1.
             } else {
@@ -335,27 +387,28 @@ impl Tile {
             let a = spine(t);
             let y = a[1] - 0.043 - 0.126 * u(k + 2) * (1. - t);
             let arc = (1. - (2.36 * y - 1.13).powi(2)).clamp(0., 1.).sqrt();
-            let b = [0.5 + sign * arc * (0.158 + 0.241 * u(k + 3)), y];
-            let size = 0.044 + 0.022 * (1. - t);
+            let reach = 0.158 + 0.241 * u(k + 3);
+            let b = [0.5 + sign * arc * reach, y];
+            let size = 0.063 + 0.025 * (1. - t);
             self.tone = hue * (0.423 + 1.078 * u(k + 4));
             let pivot = between(a, b, 0.38 + 0.37 * u(k + 6));
             self.shoot(a, b, size, seed * 118 + k);
-            for n in 0..3 {
+            for n in 0..2 {
                 let key = seed * 529 + k + n * 7;
                 let side = if n == 1 { -1. } else { 1. };
-                let fork = if n < 2 { pivot } else { between(a, b, 0.24) };
-                let x = fork[0] + sign * (0.021 + unit(key, 1) * 0.104);
-                let y = fork[1] - side * (0.049 + unit(key, 2) * 0.112);
+                let x = pivot[0] + sign * (0.021 + unit(key, 1) * 0.104);
+                let y = pivot[1] - side * (0.049 + unit(key, 2) * 0.112);
                 // A tapered group of terminal leaves. Redirect the
                 // shoot, keeping the complete leaves across its end.
                 let r = (x - 0.50).hypot(y - 0.48);
-                let f = (0.402 - 0.054 * unit(key, 4)) / r.max(0.01);
+                let edge = 0.385;
+                let f = (edge - 0.054 * unit(key, 4)) / r.max(0.01);
                 let tip = between([0.5, 0.48], [x, y], f.min(1.));
-                self.shoot(fork, tip, size * (0.78 + 0.23 * unit(key, 3)), key + 59);
+                self.shoot(pivot, tip, size * (0.78 + 0.23 * unit(key, 3)), key + 59);
             }
         }
         self.tone = hue;
-        self.shoot(spine(0.74), spine(1.), 0.045, seed * 51);
+        self.shoot(spine(0.74), spine(1.), 0.066, seed * 51);
     }
     fn draw(&mut self, id: usize) {
         if self.species != Species::Sugi {
@@ -417,6 +470,7 @@ pub(super) fn atlas(species: Species) -> (Pixels, Pixels) {
         species,
         pixels: vec![Sample::default(); N * N],
         compound: false,
+        transmission: 1.,
         tone: 1.,
     };
     for id in 0..CELLS * CELLS {
@@ -453,11 +507,37 @@ pub(super) fn atlas(species: Species) -> (Pixels, Pixels) {
         if tile.compound {
             // Match the energy of the finer leaf population after the
             // downsampled twigs and their occlusion share a texel.
+            let tip = id % CELLS >= TIP_COLUMN;
+            // One coarse sheet resolves a population of backlit blades.
+            // Keep its transmitted energy independent of light direction.
+            tile.transmission = match species {
+                Species::Sugi => 1.65,
+                _ if tip => 1.,
+                _ => 1.64,
+            };
             tile.tone *= match species {
-                Species::Sugi => 1.278,
-                Species::Konara => 1.159,
-                Species::Arakashi => 1.111,
-                Species::Yamatsutsuji => 1.043,
+                Species::Sugi => 1.665,
+                Species::Konara => {
+                    if tip {
+                        1.116
+                    } else {
+                        1.175
+                    }
+                }
+                Species::Arakashi => {
+                    if tip {
+                        1.096
+                    } else {
+                        1.239
+                    }
+                }
+                Species::Yamatsutsuji => {
+                    if tip {
+                        1.046
+                    } else {
+                        1.159
+                    }
+                }
             };
         }
         if id < 8 && id % 4 >= 2 && species == Species::Sugi {
@@ -555,4 +635,47 @@ pub(super) fn atlas(species: Species) -> (Pixels, Pixels) {
         }
     }
     (color, detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_blades_fit_the_triangle_in_each_atlas_cell() {
+        let mut tile = Tile {
+            species: Species::Konara,
+            pixels: vec![Sample::default(); N * N],
+            compound: true,
+            transmission: 1.,
+            tone: 1.,
+        };
+        for species in [Species::Konara, Species::Arakashi, Species::Yamatsutsuji] {
+            tile.species = species;
+            for id in [10, 11, 14, 15] {
+                tile.pixels.fill(Sample::default());
+                tile.draw(id);
+                let mut covered = 0;
+                for (i, pixel) in tile.pixels.iter().enumerate() {
+                    if pixel.detail[2] == 0 {
+                        continue;
+                    }
+                    let u = (i % N) as f32 + 0.5;
+                    let v = (i / N) as f32 + 0.5;
+                    let margin = 0.5 * (0.995 * N as f32 - v) - (u - 0.5 * N as f32).abs();
+                    assert!(
+                        margin > 0. && v > 0.005 * N as f32,
+                        "{species:?} tile {id}: ({u}, {v}) clips a leaf"
+                    );
+                    covered += 1;
+                }
+                // Leave air around the branches but keep a readable silhouette.
+                let ratio = covered as f32 / (N * N) as f32;
+                assert!(
+                    (0.09..0.23).contains(&ratio),
+                    "{species:?} tile {id}: {ratio}"
+                );
+            }
+        }
+    }
 }

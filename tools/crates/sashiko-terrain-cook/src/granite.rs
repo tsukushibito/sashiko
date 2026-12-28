@@ -23,6 +23,9 @@ pub use support::RockSupport;
 mod tests;
 
 pub const PROTOTYPES: usize = 12;
+/// Rounded stream stones are opt-in pins. Keep the existing cliff and
+/// talus indices and avoid loading extra models in landscapes without them.
+pub const RIVER_STONES: std::ops::Range<usize> = PROTOTYPES..PROTOTYPES + 4;
 pub const PERIOD_M: f32 = 2.56;
 
 pub fn library(seed: u64, weathering: f32) -> io::Result<RockLibrary> {

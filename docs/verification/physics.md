@@ -67,4 +67,4 @@ cargo run --locked --release -p sashiko-worker-budget --example physics_overlap 
 
 ## Echoes of the Valley の再生
 
-現行の `/2` では[ヘッドレスの記録・再生](../../examples/echoes-of-the-valley/docs/inspection.md#通しプレイを再現する)を手続き生成の地形と準備済みの地形（版 `cbe87679`）で実行した。両方とも西側 15,430 tick・41 区画公開、東側 15,059 tick・47 区画公開で帰還、チェックポイント 8、勝利となった。`29b3253a` の樹木実装を取り込んだ `4598c49c` では、準備済み地形のコピーに [樹木のデータ](../guides/examples.md)を追加した。4 経路とも統合前の記録を再生でき、新旧の記録ファイルと進行ログはそれぞれバイト単位で一致した。実行中の地形編集で衝突形状を置き換え、再訪した場合の試験も通過した。
+現行の `/2` では[ヘッドレスの記録・再生](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#通しプレイを再現する)を手続き生成の地形と準備済みの地形（版 `cbe87679`）で実行した。両方とも西側 15,430 tick・41 区画公開、東側 15,059 tick・47 区画公開で帰還、チェックポイント 8、勝利となった。`29b3253a` の樹木実装を取り込んだ `4598c49c` では、準備済み地形のコピーに [樹木のデータ](../guides/examples.md)を追加した。4 経路とも統合前の記録を再生でき、新旧の記録ファイルと進行ログはそれぞれバイト単位で一致した。実行中の地形編集で衝突形状を置き換え、再訪した場合の試験も通過した。

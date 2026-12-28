@@ -5,9 +5,15 @@ use crate::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer_pbr::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
+mod current;
+mod sediment;
+pub(super) use sediment::bed;
 mod grove;
+mod structures;
 mod woodland;
 pub use grove::{Grove, GroveCounts};
+pub(super) use structures::{structures, surround};
+pub(super) use woodland::Source as WoodlandSource;
 pub use woodland::{Woodland, WoodlandCounts};
 mod outcrops;
 pub(super) use outcrops::Camera;
@@ -74,6 +80,11 @@ pub const OBJECTS: usize = TILES.len() + 6;
 pub const OUTCROP: usize = OBJECTS;
 // Fixed IDs used by the water motion/depth captures, independent of prop counts.
 pub const WATER_TOKENS: [u32; 2] = [14, 15];
+/// One static batch, after the reserved river and pool capture IDs.
+pub const STRUCTURES: usize = WATER_TOKENS[1] as usize;
+pub const SURROUND: usize = STRUCTURES + 1;
+pub const STREAM_BED: usize = SURROUND + 1;
+pub(super) const STATIC_DRAWS: usize = OBJECTS + 4;
 
 #[derive(Default)]
 pub struct Buffer {
@@ -286,7 +297,13 @@ impl Geometry {
     ) -> Result<Self> {
         if ground.atlas.is_some() {
             let cover = Cover::default();
-            let rays = gi.then(|| cover.surface_rays(ground.surface()));
+            // Regional probes take their occluders and materials from
+            // resident sectors. Only the receiver surface is shared.
+            let rays = gi.then(|| {
+                let mut data = Rays::default();
+                data.terrain(ground.surface());
+                data
+            });
             return Ok(Self {
                 pages: Vec::new(),
                 cover,
@@ -380,7 +397,12 @@ impl Geometry {
 
 pub fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
     finish_water(
-        channel(&ground.detail, ground.pools.river())?,
+        channel(
+            &ground.detail,
+            ground.pools.river(),
+            ground.scene.stream,
+            ground.rocks.as_deref(),
+        )?,
         ground,
         bounds,
     )
@@ -388,8 +410,14 @@ pub fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
 
 use sashiko_renderer_pbr::passes::water::{WaterMesh, WaterVertex};
 /// Build the river portion while the priority flood is still running.
-pub fn channel(detail: &TerrainDetail, sheet: &crate::terrain::WaterSheet) -> Result<WaterMesh> {
+pub fn channel(
+    detail: &TerrainDetail,
+    sheet: &crate::terrain::WaterSheet,
+    stream: Option<crate::terrain::StreamReach>,
+    rocks: Option<&crate::terrain::RockField>,
+) -> Result<WaterMesh> {
     let mut mesh = WaterMesh::default();
+    let reach = stream.map(|area| current::Reach::new(area, rocks));
     // Several triangles in the refined cell share the same river corner.
     // Reuse the detailed ground and flow queries only for this generation.
     let mut recent = [None::<(Vec3, WaterVertex)>; 16];
@@ -399,10 +427,13 @@ pub fn channel(detail: &TerrainDetail, sheet: &crate::terrain::WaterSheet) -> Re
             return *vertex;
         }
         let xz = [p.x(), p.z()];
+        let mut current = detail.base().flow_at(xz).expect("water inside terrain");
+        let aeration = reach.as_ref().map_or(0., |r| r.flow(p, &mut current));
         let vertex = WaterVertex {
             bed: [p.x(), detail.height(xz).expect("channel bed"), p.z()],
             river_level: p.y(),
-            current: detail.base().flow_at(xz).expect("water inside terrain"),
+            current,
+            aeration,
         };
         recent[cursor] = Some((p, vertex));
         cursor = (cursor + 1) % recent.len();
@@ -424,6 +455,7 @@ pub fn finish_water(
             bed: p.to_array(),
             river_level: 0.,
             current: [0.; 2],
+            aeration: 0.,
         });
         mesh.triangle(points, Some(face.pool))?;
     }

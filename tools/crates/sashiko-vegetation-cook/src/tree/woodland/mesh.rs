@@ -154,10 +154,22 @@ fn retained(twig: usize, slot: usize) -> usize {
 }
 
 // Each pass around the shoot picks the next leaf kept at LOD 1.
-// The two groups of four also seed the LOD 3 volume reduction.
-pub(super) fn small_leaves(shape: &flush::Form, form: usize, start: usize) -> [&flush::Blade; 8] {
+// Groups of four also seed the LOD 4–5 crown lobes. A five-twig
+// oak shoot has at least three distinct retained nodes per twig.
+pub(super) fn small_leaves(
+    shape: &flush::Form,
+    form: usize,
+    start: usize,
+    species: Species,
+) -> impl Iterator<Item = &flush::Blade> {
     let count = shape.twigs.len();
-    std::array::from_fn(|j| {
+    use sashiko_vegetation::cooked::woodland::{OAK_BLADES, SHRUB_BLADES};
+    let blades = if species.oak() {
+        OAK_BLADES
+    } else {
+        SHRUB_BLADES
+    };
+    (0..blades).map(move |j| {
         let twig = (j + form) % count;
         let leaves = &shape.twigs[twig].leaves;
         let index = start + j % count + j / count;
@@ -236,18 +248,22 @@ impl Crown<'_> {
             d.shoot_span() * [0.0125, 0.016, 0.025][lod],
             d.height_m,
         );
+        // The mean position of the spreading shoots in flush::grow.
+        // At a distance each triangle also represents its neighbours.
+        let axis = f.tip - f.base;
+        let center =
+            f.base + axis * 0.5 + (facing(axis, f.outward) * 0.29 + Vec3::Y * 0.095) * f.span;
         for (i, s) in cluster.shoots.iter().enumerate() {
             let node = f.base + (f.tip - f.base) * s.node;
             if lod == 2 && !cedar {
                 let shape = &self.forms[s.form];
-                let size = if d.species == Species::Yamatsutsuji {
-                    1.335
-                } else {
-                    1.585
-                };
+                // Account for overlap within the shoot when matching the
+                // projected area of the full crown with fewer blades.
+                let size = if d.species.oak() { 1.324 } else { 1.335 };
+                let outer = s.outward * 0.23 + facing(s.tip - center, s.outward) * 0.85;
                 twig.emit(wood, node, s.tip, d.shoot_span() * 0.016, d.height_m);
-                for blade in small_leaves(shape, s.form, i + s.tone) {
-                    blade.small(mesh, s, d.height_m, size);
+                for blade in small_leaves(shape, s.form, i + s.tone, d.species) {
+                    blade.small(mesh, s, d.height_m, size, outer);
                 }
                 continue;
             }

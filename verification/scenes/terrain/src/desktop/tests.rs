@@ -2,6 +2,23 @@ use super::Args;
 use clap::Parser;
 
 #[test]
+fn stream_qa_keeps_the_bed_and_banks_separate_from_water_and_plants() {
+    use super::{capture::part_name, geometry::*};
+    assert_eq!(part_name(0), "tile-00");
+    assert_eq!(part_name(OBJECTS - 4), "distant-rock");
+    assert_eq!(part_name(OBJECTS - 1), "cedar-crowns");
+    for (slot, name) in [
+        (OUTCROP, "bedrock"),
+        (STRUCTURES, "structures"),
+        (SURROUND, "surround"),
+        (STREAM_BED, "stream-bed"),
+    ] {
+        assert_eq!(part_name(slot), name);
+        assert!(!WATER_TOKENS.contains(&(slot as u32 + 1)));
+    }
+}
+
+#[test]
 fn pine_options_keep_the_comparison_on_one_plot() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
@@ -37,6 +54,63 @@ fn scheduled_presentation_needs_a_capped_foreground_run() {
     assert!(parse(&["--frames", "661"]).is_err());
     assert!(parse(&["--max-fps", "60", "--shots", "out"]).is_err());
     parse(&["--max-fps", "60", "--frames", "661"]).unwrap();
+}
+
+#[test]
+fn water_channels_allow_the_same_camera_on_both_sides_of_the_bridge() {
+    for view in ["bridge", "deck", "stream-gallery"] {
+        let opts = Args::try_parse_from([
+            "terrain-lab",
+            "--satoyama",
+            view,
+            "--water-view",
+            "reflection",
+        ])
+        .unwrap()
+        .options;
+        assert!(matches!(
+            opts.water_view,
+            Some(super::WaterChannel::Reflection)
+        ));
+        assert!(!opts.bare_ground);
+    }
+    assert!(Args::try_parse_from(["terrain-lab", "--water-view", "reflection"]).is_err());
+}
+
+#[test]
+fn satoyama_can_revisit_a_lighting_setup_without_recording() {
+    for view in ["shallows", "stream-run", "stream-gallery"] {
+        let mut args = vec![
+            "terrain-lab",
+            "--satoyama",
+            view,
+            "--sun-minute",
+            "845",
+            "--cloud-cover",
+            "17",
+            "--rain-mm-h",
+            "0",
+        ];
+        if view == "stream-gallery" {
+            args.extend(["--shots", "capture"]);
+        }
+        let opts = Args::try_parse_from(args).unwrap().options;
+        assert_eq!(opts.sun_minute, Some(845));
+        assert_eq!(opts.cloud_cover, Some(17));
+        assert_eq!(opts.rain_mm_h, Some(0));
+        assert_eq!(opts.shots.is_some(), view == "stream-gallery");
+        assert!(!opts.dry);
+    }
+    for invalid in [["--cloud-cover", "101"], ["--sun-minute", "1440"]] {
+        assert!(
+            Args::try_parse_from(
+                ["terrain-lab", "--satoyama", "bridge"]
+                    .into_iter()
+                    .chain(invalid)
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]

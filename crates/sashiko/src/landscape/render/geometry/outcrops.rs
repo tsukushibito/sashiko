@@ -94,6 +94,7 @@ pub(in crate::landscape::render) struct Camera {
     axes: [Vec3; 3],
     slopes: [f32; 2],
     norms: [f32; 2],
+    far: f32,
     focal: f32,
     sun: Option<Vec3>,
     fixed: Option<usize>,
@@ -113,6 +114,7 @@ impl Camera {
             axes: lens.axes(),
             slopes,
             norms: slopes.map(|s| s.hypot(1.)),
+            far: lens.far_m,
             focal,
             sun,
             fixed,
@@ -122,7 +124,7 @@ impl Camera {
         let v = p - self.eye;
         let depth = v.dot(self.axes[2]);
         if depth + radius < 0.075
-            || depth - radius > 550.
+            || depth - radius > self.far
             || (0..2).any(|i| {
                 v.dot(self.axes[i]).abs() > self.slopes[i] * depth + self.norms[i] * radius
             })
@@ -427,7 +429,7 @@ impl Outcrops {
             if stream {
                 return Ok(Self {
                     visible: Vec::with_capacity(
-                        extra + super::super::meadow::MAX_CASTERS + OBJECTS + 1,
+                        extra + super::super::meadow::MAX_CASTERS + STATIC_DRAWS,
                     ),
                     ..Self::default()
                 });
@@ -451,7 +453,7 @@ impl Outcrops {
                 draws: Vec::with_capacity(limit),
             },
             visible: Vec::with_capacity(
-                extra + limit + super::super::meadow::MAX_CASTERS + OBJECTS + 1,
+                extra + limit + super::super::meadow::MAX_CASTERS + STATIC_DRAWS,
             ),
             limit,
             ..Default::default()
@@ -591,10 +593,18 @@ impl Outcrops {
         }
         grass.register(scene, self.limit + trees, crowns);
     }
+    /// Grove and woodland derive their own capacities from this prefix.
+    pub(in crate::landscape::render) fn reserve_game_draws(&mut self, draws: usize) -> Result<()> {
+        if draws != 0 {
+            self.visible
+                .try_reserve_exact(self.draw_capacity() + draws)?;
+        }
+        Ok(())
+    }
     pub(super) fn draw_capacity(&self) -> usize {
         self.visible
             .capacity()
-            .max(super::super::meadow::MAX_CASTERS + OBJECTS + 1)
+            .max(super::super::meadow::MAX_CASTERS + STATIC_DRAWS)
     }
 
     /// Survey override for the camera. Collision and GI stay unchanged.

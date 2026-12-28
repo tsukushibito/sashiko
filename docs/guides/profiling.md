@@ -18,13 +18,13 @@ cargo sashiko --project DIR profile run NAME --assets GAME --output OUT
 
 `project.modes` は対応する計測モードです。ゲームが出力した FrameReport は `cargo sashiko profile index --help` で取り込み方法を確認できます。
 
-以下は「残響の谷」の計測例です。[素材の準備](assets.md)で得た `$game` と[新しい出力先](getting-started.md#出力を分ける)を使います。初めに通常走行のフレーム時間を測り、遅い区間に絞って CPU や GPU の内訳を調べます。
+以下は [frame-scene の準備](examples.md#準備)で得た `$assets` と新しい出力先を使う例です。
 
 ```powershell
-$project = "examples/echoes-of-the-valley"
+$project = "verification/scenes/frame"
 cargo sashiko --project $project profile list
-cargo sashiko --project $project profile doctor valley-tour --assets $game
-cargo sashiko --project $project profile run valley-tour --assets $game --output "$taskRun/frames" --api d3d12 --warmup 60 --frames 240 --json
+cargo sashiko --project $project profile doctor motion --assets $assets
+cargo sashiko --project $project profile run motion --assets $assets --output "$taskRun/frames" --api d3d12 --warmup 60 --frames 240 --json
 cargo sashiko profile summary "$taskRun/frames" --json
 cargo sashiko profile slow "$taskRun/frames" --top 3 --json
 ```
@@ -35,43 +35,32 @@ cargo sashiko profile slow "$taskRun/frames" --top 3 --json
 
 ## CLI でフレームの時間軸を調べる
 
-Windows で通常権限のまま、[残響の谷の起動用データ](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)と実 GPU を使う。
-デスクトップセッションでゲームが自動走行・終了する。ホストでの GUI 操作や ETW 収集は不要。
-Python 3.11、Rust MSVC と、画像を作る場合は Pillow と日本語フォント（メイリオなど）を使う。
-[素材の変換](assets.md#残響の谷)で `$game/package.json` を用意し、`doctor` で準備状態を確認する。
-[広域森林の高速飛行](../../examples/echoes-of-the-valley/docs/rendering.md#forest-trial)には、配布データとは別に `forest-trial.sfr` が必要。下の例では、未生成なら同じゲームの素材から用意する。
-[計測プリセット](../../examples/echoes-of-the-valley/profile/)が引数と追加の入力を宣言する。`profile doctor forest-flight --assets DIR` は必須ファイルが欠けている場合に失敗する。森林飛行では `inputs.input_sha256` に森林ファイルの SHA-256 が入る。比較時は素材、追加の入力、起動引数も照合する。
-各計測に別の新しいディレクトリを指定し、返された JSON の `run` を解析に使う。
+Windows と実 GPU で、同じシーンの基準走行と詳細計測を比べます。
+画像を作る場合は Python 3.11、Pillow と日本語フォント（メイリオなど）を使います。
+上と同じ `$project`、`$assets` を使い、各収録に新しい出力先を指定します。
 
 ```powershell
-$profileGame = { cargo sashiko --project examples/echoes-of-the-valley --json profile @args }
+$profileGame = { cargo sashiko --project $project --json profile @args }
 & $profileGame list
-if (!(Test-Path "$game/forest-trial.sfr")) {
-    cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-forest -- $game
-    if ($LASTEXITCODE) { throw "Forest preparation failed" }
-}
-$env:SASHIKO_PROFILE_ASSETS = $game
-& $profileGame doctor forest-flight
-if ($LASTEXITCODE) { throw "Check the game and forest data" }
-$opts = @("forest-flight", "--api", "d3d12")
-$base = & $profileGame run @opts --mode baseline --output "$taskRun/forest-base" | ConvertFrom-Json
+& $profileGame doctor motion --assets $assets
+if ($LASTEXITCODE) { throw "Check the frame scene" }
+$opts = @("motion", "--assets", $assets, "--api", "d3d12", "--frames", "600", "--warmup", "60")
+$base = & $profileGame run @opts --mode baseline --output "$taskRun/motion-base" | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Baseline failed" }
-$live = & $profileGame run @opts --output "$taskRun/forest-frames" | ConvertFrom-Json
+$live = & $profileGame run @opts --output "$taskRun/motion-frames" | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Frame capture failed" }
 $before = $base.run
 $run = $live.run
 & $profileGame compare $before $run
 ```
 
-- `profile run valley-tour` は通常の谷、`valley-visibility` は同じ経路の [Visibility Buffer](../design/materials.md#visibility-buffer)、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。
 - `--present-mode fifo|immediate|mailbox` で提示モードを指定する。既定は `fifo`。`--no-vsync` は `--present-mode immediate` の短縮指定で、両方は指定できない。`mailbox` は対応する Vulkan 環境だけで選べる。
 - `--max-fps N` で更新の開始頻度に上限を設ける。N は 1～65535 の整数で、計測時に省略すると上限なし。例えば `--api vulkan --present-mode immediate --max-fps 75`。再試行の間隔には影響しない。意図した待ちから次のイベント処理までを `frame_pacing` として集計する。待ちには早い起床までの複数の区間が含まれることがある。
 - `profile index` でもモードと上限を指定できる。`summary` と `compare` では `present_mode` と `max_fps` を確認する。同期の有無だけでは `fifo` と `mailbox` を識別できない。[ホストからの設定方法](../design/game-engine.md#frame-pacing)も参照。
-- Forward+ の[二段階 Hi-Z 判定](../design/rendergraph.md#two-pass-occlusion)だけを止めるには、通常の谷では `valley-no-occlusion`、森林では `forest-no-occlusion` を使う。比較結果ではプリセットと起動引数の差を確認する。深度プリパスはどちらでも有効。GPU 時間には `occlusion_*` と `scene_depth_recovered` の費用も含める。
 - `--cpu system`（既定）、`--cpu high-qos`、`--cpu cpu-sets` は[ゲームの主スレッド設定](../design/game-engine.md#frame-thread)。ゲームの `--tour --frame-thread 値` へ渡す。`--cpu performance-cores` はプロセス全体を高速コアに固定して HighQoS を指定する比較実験。ゲーム内の CPU Sets とは範囲が違う。
-- 谷の描画準備は `--render-threads auto` または主スレッドを含む正の整数で比較できる。`render_threads` に要求値と適用したチームの上限人数を保存し、指定時にゲームからの報告がなければ収録を失敗にする。自動設定では入力が 4,096 個未満のビューを主スレッドで判定する。`scene_objects` と `jobs.published_total` の増分で実行状況を確認できる。`render_preparation_ms` は warmup 後、同じフレームの `scene`、`graph_build`、`compile` がそろった分だけを合計してから集計する。主スレッドの合流待ちを含み、内部のジョブ時間は重ねて足さない。`cpu_time_ms_per_frame.process` はプロセス全体で消費した CPU 時間である。
+- 並列描画準備に対応するゲームでは `--render-threads auto` または主スレッドを含む正の整数で比較できる。`render_threads` に要求値と適用したチームの上限人数を保存し、指定時にゲームからの報告がなければ収録を失敗にする。自動設定では入力が 4,096 個未満のビューを主スレッドで判定する。`scene_objects` と `jobs.published_total` の増分で実行状況を確認できる。`render_preparation_ms` は warmup 後、同じフレームの `scene`、`graph_build`、`compile` がそろった分だけを合計してから集計する。主スレッドの合流待ちを含み、内部のジョブ時間は重ねて足さない。`cpu_time_ms_per_frame.process` はプロセス全体で消費した CPU 時間である。
 - `--frames 960 --warmup 120` なら 1 始まりの 121～960 枚を集計する。`--repeat 3` は個別の出力先を `runs` に返す。`--output` は新規ディレクトリを指定する。`--exe` を省くとモードに応じて release ビルドを作成する。指定した EXE は SHA-256 を記録するが、収録時の Git リビジョンだけではビルド元を保証できない。
-- `baseline` は `capture` で提示間隔と CPU 使用時間だけを採る比較用。既定の `frame` は `capture,frame-profiling`、Tracy 収録は `capture,frame-profiling,tracy` を使う。Windows のゲーム起動と収録は CLI が明示的に選択する。`--memory` は割り当てを調べる別収録に使い、正の warmup を指定する。定常区間は manifest の `memory_snapshot` で確認できる。`--stall-at 65` は 65 枚目の更新に 40 ms の試験遅延を入れるテスト専用。
+- モードごとに有効になる機能はプロジェクトの `[profile.modes]` で確認する。
 - `manifest.json` に起動コマンド、入力ハッシュ、アダプター、CPU 設定、時計の対応点を残す。`frames.ndjson` はヘッダーと提示成功ごとの原記録、`frames.sqlite` はフレーム検索用。`summary.json` は全区間の統計。比較前に `conditions_changed` を確認する。収録と画像生成は別プロセスで、同じ収録を繰り返し調べられる。
 
 ### 遅いフレームを調べて会話用の図にする
@@ -211,10 +200,10 @@ Terrain Lab とフレーム検証シーンで、通常の `--vulkan --frames N -
 ### Tracy と共通 API
 
 `& $profileGame setup` は[固定版 Tracy](../development/diagnostics.md#tracy-profiling)の ZIP とバイナリを検証してメインチェックアウトの `.tools` に配置する。
-通常と同じ起動手順に `--mode tracy --frames 240 --warmup 60` を付ける。localhost の 8086 番と既存の非管理者用制御処理を使い、個別の収録 ID とフレーム数を照合する。
+Tracy モードを宣言したプロジェクトの起動手順に `--mode tracy --frames 240 --warmup 60` を付ける。localhost の 8086 番と既存の非管理者用制御処理を使い、個別の収録 ID とフレーム数を照合する。
 記録量と解析負荷が大きいので短い再現区間から始める。`native/` にトレース、CSV エクスポートと解析用 DB が残る。
 `zones RUN N` は主スレッドの自己時間順。`--thread all` またはスレッド ID でフレーム区間内に完結した呼び出しを調べる。
-`callers RUN valley.draw` は全収録の呼び出し関係を返す。Tracy はフレーム番号で対応付ける。未計装コード、待ちや中断も自己時間に含み得る。
+`callers RUN ZONE` は全収録の呼び出し関係を返す。Tracy はフレーム番号で対応付ける。未計装コード、待ちや中断も自己時間に含み得る。
 
 Sashiko の Windows アプリで `presentation` と描画 API を選んだ上で `frame-profiling` を追加し、描画・提示が空で他のパス収集器のない境界で
 `sashiko::profiling::FrameProfiler::start(&mut renderer, frames)` を呼ぶ。

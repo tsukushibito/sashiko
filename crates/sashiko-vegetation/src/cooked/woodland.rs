@@ -6,6 +6,13 @@ pub mod branch;
 pub mod facets;
 pub mod volume;
 
+/// STW2 keeps every shoot contiguous in LOD 2. The last two atlas
+/// columns on the bottom rows are reserved for its LOD 3 silhouette.
+pub const GENERATOR_VERSION: u32 = 8;
+pub const OAK_BLADES: usize = 12;
+pub const SHRUB_BLADES: usize = 8;
+pub const TIP_COLUMN: usize = 2;
+
 pub fn layers(bytes: &[u8]) -> Result<[&[u8]; 5], Error> {
     if bytes.len()
         != TreeMap::ALL

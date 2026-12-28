@@ -204,25 +204,19 @@ impl Panel {
         } else if matches!(shown, Preview::Grass(_)) {
             self.grass_tools(e)?;
         } else {
-            let (left, width, labels): (_, _, &[&str]) = if tree {
-                (
-                    if shown.tree().is_some_and(|t| t.maps.woodland) {
-                        w - 474.
-                    } else {
-                        w - 423.
-                    },
-                    51.,
-                    if shown.tree().is_some_and(|t| t.maps.woodland) {
-                        &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "自動", "原本"]
-                    } else if shown.lobes().is_some() {
-                        &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "自動"]
-                    } else {
-                        &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"]
-                    },
-                )
+            let labels: &[&str] = if shown.tree().is_some_and(|t| t.maps.woodland) {
+                &[
+                    "LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "LOD 5", "自動", "原本",
+                ]
+            } else if shown.lobes().is_some() {
+                &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "LOD 4", "LOD 5", "自動"]
+            } else if tree {
+                &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"]
             } else {
-                (w - 334., 72., &["LOD 0", "LOD 1", "LOD 2"])
+                &["LOD 0", "LOD 1", "LOD 2"]
             };
+            let width = if tree { 51. } else { 72. };
+            let left = w - 117. - width * labels.len() as f32;
             self.fill(rect(left, 79., w - left - 18., 42.), DARK, 9.);
             for (i, label) in labels.iter().enumerate() {
                 self.button(
@@ -363,7 +357,7 @@ impl Panel {
                         _ => format!("{}    {:.2} m", t.design.name(), t.asset.height),
                     },
                     match t.tree.specimen() {
-                        Some(s) if lod == 6 => format!(
+                        Some(s) if lod == 7 => format!(
                             "原本 {} 枚 / {} 三角形",
                             s.leaves,
                             s.triangles() + t.asset.lods[0].wood.indices.len() / 3
@@ -387,13 +381,10 @@ impl Panel {
             }
         };
         let stats = match (lod, shown.canopy()) {
-            (3 | 4, Some(_)) if let Some(shapes) = shown.lobes() => {
-                format!(
-                    "LOD {lod}    /    {} 三角形",
-                    shapes[lod - 3].indices.len() / 3
-                )
+            (3..=5, Some(_)) if let Some(shapes) = shown.lobes() => {
+                format!("LOD {lod}    /    {} 三角形", shapes.triangles()[lod - 3])
             }
-            (5, Some(_)) if shown.lobes().is_some() => "自動    /    里山    LOD 0–4".into(),
+            (6, Some(_)) if shown.lobes().is_some() => "自動    /    里山    LOD 0–5".into(),
             (3, Some(c)) => format!("LOD 3    /    {} 三角形", c.relief.indices.len() / 3),
             (4, Some(_)) => "Impostor    /    9 方向".into(),
             (5, Some(_)) => "自動    /    投影誤差 2 px".into(),

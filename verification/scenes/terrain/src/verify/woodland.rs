@@ -7,6 +7,7 @@ use sashiko::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+mod valley;
 
 #[derive(Default)]
 struct SectorCheck {
@@ -98,9 +99,13 @@ fn walking(ground: &Ground) -> Result<f32> {
 // Follow the whole centreline at walking speed, including the small
 // stones and the boundaries at z=0. This uses the player's capsule.
 fn footpath(ground: &Ground) -> Result<f32> {
-    let mut feet = ground.feet(satoyama::TRAIL[0])?;
+    walk_path(ground, &satoyama::TRAIL)
+}
+
+fn walk_path(ground: &Ground, path: &[[f32; 2]]) -> Result<f32> {
+    let mut feet = ground.feet(path[0])?;
     let mut worst = 0_f32;
-    for line in satoyama::TRAIL.windows(2) {
+    for line in path.windows(2) {
         let [x, z] = line[0];
         let [a, b] = line[1];
         let dx = a - x;
@@ -197,6 +202,11 @@ pub(super) fn check(
     }
     let clearance = walking(&ground)?;
     let mut deviation = footpath(&ground)?;
+    let mut valley = if scene.blocks.is_empty() && scene.surround.is_none() {
+        None
+    } else {
+        Some(valley::check(&cook, &ground)?)
+    };
     let mut checked = SectorCheck::default();
     if let Some(path) = sectors {
         let atlas = TerrainAtlas::open(path)?;
@@ -208,9 +218,13 @@ pub(super) fn check(
         if (nearby - clearance).abs() > 0.025 {
             return Err("trunk shifted across sector boundary".into());
         }
+        if let Some(data) = &mut valley {
+            let _reader = ground.open_collision([66., 0.])?;
+            data["sector_crossing_lateral_error_m"] = json!(valley::crossing(&ground)?);
+        }
     }
     Ok(
-        json!({"plants":plants,"banks":counts,"forms":forms,"trail_lateral_error_m":deviation,"outcrops":rocks,"sector_edge_samples":checked.samples,"grounded_gravel":checked.gravel,"max_gravel_shift_m":checked.max_gravel_shift,
+        json!({"valley":valley,"plants":plants,"banks":counts,"forms":forms,"trail_lateral_error_m":deviation,"outcrops":rocks,"sector_edge_samples":checked.samples,"grounded_gravel":checked.gravel,"max_gravel_shift_m":checked.max_gravel_shift,
         "trunk_clearance_m":clearance,"compaction":[worn,verge],"document":digest.to_string()}),
     )
 }

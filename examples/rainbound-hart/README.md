@@ -1,0 +1,69 @@
+# 雨を曳く鹿
+
+日照りが続く山あいの里。土は乾ききっているのに、蹄の跡だけが水で満ちている。
+猟師の弓を手に、初夏の里山で白い神鹿を追う三人称アクションの試作です。
+人物と獣は簡易モデルで、手足や弓をプログラムで動かしています。
+
+Windows 版は `assets` を隣に置いたまま `rainbound-hart.exe` を開きます。里山の読み込みに時間がかかります。
+集落の道が映ったら操作できます。動きを見たい場合は、実行ファイルのあるフォルダーで PowerShell から
+`.\rainbound-hart.exe --demo` を実行してください。消音は `--mute`、Vulkan を使う場合は `--vulkan` を付けます。
+
+## 遊び方
+
+| 操作 | キーまたはマウス |
+| --- | --- |
+| 歩く・走る | WASD・Shift を押しながら移動 |
+| 見回す | マウス・方向キー |
+| 次の足跡や近くの相手に注目する | F または右ボタンを押し続ける |
+| 弓を引く・射る | J または左ボタンを押し、離す |
+| 太刀を振る | K または中央ボタン |
+| かわす | 移動方向と Space。方向を入れないと右へ回避 |
+| 区間をやり直す | 結末までの間に R。倒れたときも同じ。終了すると進行は残りません |
+| 休む・再開する | P。別のウィンドウに移ったときも休止 |
+| 操作表示の切り替え・終了 | H・Esc |
+
+1. **集落で弓を試す。** F と W を押し続けて青い蹄の跡をたどります。巻藁の的に近づいたら立ち止まり、F を押したまま J で弓を引きます。照準の下の線が水色になったら J だけ離します。手動で狙う場合は、遠くの的ほど少し上を狙います。
+2. **木橋を渡る。** 山犬が詰めてきたら太刀を、動きの遅い泥人形には弓を使えます。橋の中央を通って林道を上ります。落武者には刀を振り上げたときか、振り下ろした直後に攻撃します。
+3. **一頭の雨を追う。** 神鹿を追って、もう一度橋の中央を通ります。姿を見失ったら、雨音のする方を探してください。草原で赤い予告が見えたら、突進の線から横へかわします。神鹿が頭を上げたら角の赤い結び目を狙います。胴に矢を当てても浄化は進みません。
+4. **雨を見届ける。** 角の黒い矢を三本とも祓うと、谷全体に雨が降ります。そのまま散策したり、F で里へ戻る道を確かめたりできます。
+
+## ソースから起動する
+
+Windows x64 の D3D12 または Vulkan を使用します。[初回の準備](../../docs/guides/terrain-lab.md#初回の準備)を済ませ、
+PowerShell 7 でリポジトリのルートから実行します。`$taskRun` は[自分の作業の出力先](../../docs/guides/getting-started.md#出力を分ける)です。
+
+~~~powershell
+$p = 'examples/rainbound-hart'
+git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png" --exclude=""
+cargo xtask shaders cook
+cargo xtask shaders materials --project terrain
+cargo sashiko --project $p doctor
+$cooked = cargo sashiko --project $p cook --output "$taskRun/hart" --json | ConvertFrom-Json
+if ($LASTEXITCODE) { throw "Satoyama cook failed" }
+$assets = $cooked.assets
+cargo sashiko --project $p run --assets $assets
+~~~
+
+初回は固定した地表素材を取得して、樹木・草・地形を生成します。以後は出力先の `valley/player` を `--assets` に指定すれば再生成は不要です。
+同じ版の [Terrain Lab の谷](../../verification/scenes/terrain/README.md#satoyama-valley)を `--valley --publish` で作ってあれば、その `player` も直接読み込めます。草原だけの版には集落や橋がありません。
+
+~~~powershell
+cargo sashiko --project $p run --assets $assets -- --check
+cargo sashiko --project $p run --assets $assets -- --demo --mute
+cargo sashiko --project $p run --assets $assets -- --vulkan --shots "$taskRun/hart-views"
+cargo sashiko --project $p package --assets $assets --output "$taskRun/hart-windows"
+~~~
+
+- `--check` は画面を作らず、実際の里山で移動、戦闘、浄化、集落への帰還までを検査します。
+- `--demo` は自動操作で最後まで遊び、雨を見届けて終了します。`--mute` は消音、`--vulkan` は描画方式の切り替えです。
+- `--shots` は途中の描画を間引き、節目の画面を20枚、新しいディレクトリに保存します。実機を共有する場合は[共有 GPU の手順](../../docs/development/testing.md#shared-gpu)に従ってください。
+- `package` はこのゲームの `cook` で得た素材を指定します。出力には実行ファイル、地形、描画プログラム、ライセンス情報が入ります。
+
+GPU や素材がない環境では `cargo run --locked -p rainbound-hart` で、テスト用の平面を使って同じ操作と進行を確認できます。
+この場合、里山の起伏、遮蔽物や橋板との衝突、画面と音は検査しません。
+
+固定更新のヒープ操作は `cargo run --release --locked -p rainbound-hart --features memory-profiling` で計測できます。
+この構成に描画用シェーダーは不要です。里山の `--check` と、描画も含める `native,memory-profiling` の使い方は
+[通しプレイの検証記録](../../docs/verification/current.md#雨を曳く鹿の通しプレイ)を参照してください。
+
+[企画とキャラクター原画](../../docs/design/rainbound-hart.md)・[4面図](../../docs/design/rainbound-hart.md#character-views)

@@ -1,17 +1,18 @@
 //! Directional, depth-fitted coverage for *shadow* passes. A separate
-//! volumetric representation is used for the camera at both coarse levels.
+//! volumetric representation is used for the camera at all three coarse levels.
+use super::volume::Habit;
 use crate::{
     Mesh, Vec3,
     model::{Canopy, VIEW_COUNT as VIEWS},
 };
-/// Four camera transitions in metres, evaluated once for each prototype.
+/// Five camera transitions in metres, evaluated once for each prototype.
 /// The same broad leaves can grow on a small bush. Its height alone
 /// would turn distinct blades into clumps while still tens of pixels
 /// across. Use the actual mean spread of the retained L2 leaves.
 /// Folded cedar sprays have a different chart and topology; their
 /// slender crowns use crown width rather than stem length.
-pub fn errors(canopy: &Canopy, sprays: &Mesh) -> [f32; 4] {
-    let span = if sprays.vertices.first().is_some_and(|v| v.uv[1] < 0.5) {
+pub(super) fn errors(canopy: &Canopy, sprays: &Mesh, habit: Habit) -> [f32; 5] {
+    let span = if habit != Habit::Cedar {
         let leaves = sprays.vertices.as_chunks::<3>().0;
         leaves
             .iter()
@@ -22,10 +23,37 @@ pub fn errors(canopy: &Canopy, sprays: &Mesh) -> [f32; 4] {
         0.
     };
     let size = canopy.height().min(canopy.size[0]);
-    let pixels = [50., 10., 7.2, 4.1];
-    let relative = [0.00089, 0.00210, 0.00354, 0.00865];
-    std::array::from_fn(|i| (relative[i] * size).max(span / pixels[i]))
+    let pixels = [
+        50.,
+        10.,
+        7.2,
+        if habit == Habit::Shrub { 2.15 } else { 4.1 },
+    ];
+    // A tall broadleaf loses individual petioles at the third boundary.
+    // Keep those shoots while the crown occupies a large part of the
+    // frame even when the individual leaf triangles have become smaller.
+    let relative = if habit == Habit::Oak {
+        [0.00089, 0.00235, 0.00505, 0.00865]
+    } else {
+        [0.00089, 0.00210, 0.00354, 0.00865]
+    };
+    let [e0, e1, e2, e3] = std::array::from_fn(|i| (relative[i] * size).max(span / pixels[i]));
+    [
+        e0,
+        e1,
+        e2,
+        e3,
+        skyline_error(canopy.height(), canopy.size[0], e3),
+    ]
 }
+/// A thin tree covers fewer pixels than a spreading tree of equal height.
+/// Switch at the area of a 56 px square, but retain tall silhouettes until
+/// their larger extent drops below 80 px. This is independent of residency.
+fn skyline_error(height: f32, width: f32, last: f32) -> f32 {
+    let footprint = (height * width).sqrt() / 56.;
+    footprint.max(height.max(width) / 80.).max(last * 1.5)
+}
+
 /// Distance from an eye to the central stem segment. Keep the foot
 /// of a tall tree detailed even when its centre is high above the eye.
 pub fn distance(center_distance: f32, vertical: f32, height: f32) -> f32 {
@@ -394,7 +422,7 @@ mod tests {
     use super::*;
     #[test]
     fn short_crowns_keep_large_blades_and_scale_with_their_source() {
-        let thresholds = |size: f32, width: f32, uv: f32| {
+        let thresholds = |size: f32, width: f32, habit: Habit| {
             let c = Canopy {
                 center: Vec3::Y,
                 size: [1.6 * size, 2. * size],
@@ -408,20 +436,25 @@ mod tests {
                     leaves.vertices.push(crate::Vertex {
                         position,
                         normal: Vec3::Z,
-                        uv: [0.25, uv],
+                        uv: [0.25, if habit == Habit::Cedar { 0.75 } else { 0.25 }],
                         tangent: [1., 0., 0., 1.],
                         wind: [0.; 2],
                     });
                 }
             }
-            errors(&c, &leaves)
+            errors(&c, &leaves, habit)
         };
-        let shrub = thresholds(1., 0.11, 0.25);
-        let narrow = thresholds(1., 0.01, 0.25);
-        let cedar = thresholds(1., 0.11, 0.75);
+        let shrub = thresholds(1., 0.11, Habit::Shrub);
+        let narrow = thresholds(1., 0.01, Habit::Shrub);
+        let cedar = thresholds(1., 0.11, Habit::Cedar);
         assert_eq!(narrow, cedar);
+        let area = 1.6 * 2. / crate::model::GUTTER;
+        assert!((cedar[4] - area.sqrt() / 56.).abs() < 1e-6);
+        assert_eq!(skyline_error(20., 1., 0.02), 0.25);
+        assert_eq!(skyline_error(1., 20., 0.02), 0.25);
+        assert!(shrub[4] >= 1.5 * shrub[3]);
         assert!(shrub.windows(2).all(|v| v[0] < v[1]));
-        assert_eq!(shrub.map(|e| e * 2.), thresholds(2., 0.22, 0.25));
+        assert_eq!(shrub.map(|e| e * 2.), thresholds(2., 0.22, Habit::Shrub));
         assert!(0.11 / narrow[2] > 18.);
         assert!((0.11 / shrub[2] - 7.2).abs() < 0.001);
     }

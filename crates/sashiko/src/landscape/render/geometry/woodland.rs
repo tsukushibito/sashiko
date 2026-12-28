@@ -8,6 +8,7 @@ mod district;
 mod floor;
 mod horizon;
 mod pages;
+mod reflections;
 mod ridge;
 use crate::vegetation::{
     Mesh,
@@ -27,28 +28,36 @@ use std::{collections::BTreeMap, sync::Arc};
 const NEAR_MOTION: usize = 40;
 const MOTION_BASE: u64 = 1 << 46;
 const PARTS: usize = 2;
-const IMAGES: usize = 3 * PARTS;
+// Levels 0 through 3 use the bark and leaf materials separately. The
+// two outer levels each use a single instanced mesh, including the stem.
+const DISTANT: usize = 4 * PARTS;
 const VIEWS: usize = crate::vegetation::model::VIEW_COUNT;
-const STEM: usize = IMAGES + 2;
+const STEM: usize = DISTANT + 2;
 const MESHES: usize = STEM + VIEWS + 1;
 // Reuse the last individual-leaf mesh, but never batch its light-only
 // instances together with the camera. Include both sides of each fade.
-const LEAF_SHADOW: usize = IMAGES - 1;
+const LEAF_SHADOW: usize = 3 * PARTS - 1;
 const BRANCH_SHADOWS: usize = 2;
 const RUNS: usize = MESHES + 1;
-// A distant placement uses one static volume at any angle. In a fade,
-// the nearest trees need up to two woody and two leaf draws in colour.
+// Each distant placement may show two volumes in a fade. Nearby trees
+// can also need a separate bark draw on each side of a transition.
 const DETAILED: usize = 1024;
 fn cameras(sites: usize) -> usize {
     let nearby = sites.min(DETAILED);
-    2 * PARTS * nearby + (sites - nearby) + sites.min(pages::LIMIT) * pages::EXTRA
+    2 * PARTS * nearby + 2 * (sites - nearby) + sites.min(pages::LIMIT) * pages::EXTRA
 }
 fn capacity(sites: usize, casters: usize) -> usize {
     cameras(sites) + casters + 2 * casters.min(DETAILED)
 }
 
+struct Prototype {
+    bank: usize,
+    tree: CookedTree,
+    needles: Option<bank::branch::Library>,
+    volumes: bank::volume::Volumes,
+}
 pub(in crate::landscape::render) struct Source {
-    models: Vec<(usize, CookedTree, Option<bank::branch::Library>)>,
+    models: Vec<Prototype>,
     banks: Vec<Arc<[u8]>>,
     sites: Vec<Site>,
 }
@@ -60,7 +69,7 @@ struct Site {
     radius: f32,
     height: f32,
     width: f32,
-    errors: [f32; 4],
+    errors: [f32; 5],
     trunk: f32,
     phase: f32,
     horizon: horizon::Horizon,
@@ -70,7 +79,8 @@ struct Site {
     detail: f32,
     shadow_lean: [f32; 2],
     importance: f32,
-    history: LodFade<4>,
+    history: LodFade<5>,
+    had_bark: bool,
     light: facets::Aspect,
     turn: [f32; 2],
 }
@@ -127,12 +137,17 @@ impl Source {
             };
             let (model, library) = CookedTree::decode_with_library(&read(&format!("{id}.tree"))?)?;
             let library = library.ok_or("woodland tree has no shoot library")?;
-            let library =
-                Some(library).filter(|l| l.branches.iter().any(|b| !b.needles.is_empty()));
             bank::check(&model, &banks[b])?;
             let canopy = &model.canopy;
             let [w, h] = canopy.size;
-            let errors = facets::errors(canopy, &model.parts[1].levels[2]);
+            let volumes = bank::volume::build(
+                canopy,
+                &model.parts[0].levels[2],
+                &model.parts[1].levels[2],
+                library.shoot_count(),
+            )?;
+            let needles =
+                Some(library).filter(|l| l.branches.iter().any(|b| !b.needles.is_empty()));
             let radius = 0.5 * (2. * w * w + h * h).sqrt();
             for p in scene.plants.iter().filter(|p| p.asset == *id) {
                 let [x, z] = p.xz;
@@ -165,7 +180,7 @@ impl Source {
                     radius: (radius + 0.3) * k,
                     height: canopy.height() * k,
                     width: w * k,
-                    errors: errors.map(|e| e * k),
+                    errors: volumes.errors.map(|e| e * k),
                     phase: x * 0.83 - z * 0.39,
                     horizon: Default::default(),
                     bed,
@@ -175,11 +190,17 @@ impl Source {
                     shadow_lean: [0.; 2],
                     importance: 1.,
                     history: Default::default(),
+                    had_bark: false,
                     light: Default::default(),
                     turn: [s, c],
                 });
             }
-            models.push((b, model, library));
+            models.push(Prototype {
+                bank: b,
+                tree: model,
+                needles,
+                volumes,
+            });
         }
         horizon::Horizon::prepare(&mut sites);
         Ok(Some(Self {
@@ -193,14 +214,14 @@ impl Source {
             + self
                 .models
                 .iter()
-                .filter_map(|s| s.2.as_ref())
+                .filter_map(|s| s.needles.as_ref())
                 .map(|t| t.branches.len())
                 .sum::<usize>()
     }
     pub(in crate::landscape::render) fn motion_slots(&self) -> usize {
         self.sites.len().min(NEAR_MOTION) * 4
             + self.sites.len().min(pages::LIMIT) * pages::EXTRA
-            + if self.models.iter().any(|m| m.2.is_some()) {
+            + if self.models.iter().any(|m| m.needles.is_some()) {
                 needles::RESERVE
             } else {
                 0
@@ -251,7 +272,7 @@ pub struct WoodlandCounts {
     pub grounded: usize,
     /// Fully hidden by the intervening terrain, after frustum culling.
     pub behind_ridge: usize,
-    pub levels: [usize; 5],
+    pub levels: [usize; 6],
     pub triangles: usize,
     pub shadow_triangles: usize,
     /// Spatial crowns drawn into the shadow map, including outgoing ones.
@@ -416,7 +437,13 @@ impl Woodland {
         let mut buckets = models.len() * RUNS;
         let mut sprigs = Vec::with_capacity(models.len());
         let mut extra = 0;
-        for (key, mut m, library) in models {
+        for Prototype {
+            bank: key,
+            tree: mut m,
+            needles: library,
+            volumes,
+        } in models
+        {
             let [leaf, medium, _] = &mut m.parts[1].levels;
             let close = if let Some(library) = library {
                 let (pages, shoots) = needles::Sprigs::new(
@@ -470,10 +497,17 @@ impl Woodland {
                 Ok(materials.insert_pbr(leaf.crown_view(wet)?))
             };
             let distant = [far(0.)?, far(0.5)?, far(1.)?];
-            let volumes =
-                bank::volume::build(&m.canopy, &m.parts[0].levels[2], &m.parts[1].levels[2])?;
-            crowns.push(ridge::Crown::new(&volumes[1], m.canopy.height()));
-            for shape in &volumes {
+            crowns.push(ridge::Crown::new(
+                &volumes.distant,
+                &volumes.skyline,
+                m.canopy.height(),
+            ));
+            group.push(Piece {
+                mesh: meshes.create(surface(&volumes.wood, Surface::Bark)?)?,
+                triangles: volumes.wood.indices.len() / 3,
+                materials: atlas[key][0],
+            });
+            for shape in [&volumes.leaves, &volumes.distant, &volumes.skyline] {
                 group.push(Piece {
                     mesh: meshes.create(shape.render_mesh()?)?,
                     triangles: shape.indices.len() / 3,
@@ -740,20 +774,28 @@ impl Woodland {
             );
             let errors = if detailed {
                 let mut errors = budget.balance(
-                    site.errors.map(|x| x * site.detail * site.importance),
+                    std::array::from_fn(|j| site.errors[j] * site.detail * site.importance),
                     group[PARTS + 1].triangles,
                     reach,
                 );
                 tips.keep(rank, distance / focal, &mut errors);
                 errors
             } else {
-                site.history = Default::default();
+                // Do not carry a two-part mesh into a single-part budget.
+                // Keep the history of the outer pair between frames.
+                if site.had_bark {
+                    site.history = Default::default();
+                }
                 [0.; 4]
             };
+            let outer = site.errors[4] * site.importance;
+            let errors = [errors[0], errors[1], errors[2], errors[3], outer];
             let selection = site.history.select(errors, focal, distance, 1.);
+            site.had_bark = false;
             for layer in selection.layers(255) {
                 let level = layer.level;
-                if level == 4
+                site.had_bark |= level < 4;
+                if level >= 4
                     && !moving
                     && p.ridge
                         .hides(root - camera.eye, site.height, p.crowns[site.key])
@@ -766,14 +808,14 @@ impl Woodland {
                     counts.transitions += 1;
                 }
                 let transform = layer.transform(canopy);
-                let (start, end) = if level >= 3 {
-                    let piece = IMAGES + level - 3;
-                    (piece, piece + 1)
+                let (start, end) = if level >= 4 {
+                    let index = DISTANT + (level - 4);
+                    (index, index + 1)
                 } else {
                     (PARTS * level, PARTS * (level + 1))
                 };
                 for (j, part) in group.iter().enumerate().take(end).skip(start) {
-                    let surface = if level < 3 && j == start {
+                    let surface = if level < 4 && j == start {
                         layer.transform(pose)
                     } else {
                         transform
@@ -831,6 +873,7 @@ impl Woodland {
                 "woodland.lod2",
                 "woodland.lod3",
                 "woodland.lod4",
+                "woodland.lod5",
             ]
             .into_iter()
             .zip(counts.levels)

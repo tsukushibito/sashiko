@@ -18,22 +18,22 @@ cargo sashiko --project DIR qa run NAME --assets GAME --output OUT
 
 対話操作には `run` の代わりに [`open`](#interactive) を使います。`quick` はプロジェクトが短縮検査を提供している場合に使えます。
 
-以下の操作例では「残響の谷」を使います。下見では全フレームを検査して数値と小さな画像を保存し、詳細な収録は気になる時刻とその前後に絞ります。
+下見では数値と小さな画像を保存し、詳細な収録は気になる時刻とその前後に絞ります。
 
 ## 準備
 
-Windows の D3D12 または Vulkan、PowerShell 7 を使います。[出力先](getting-started.md#出力を分ける)を決めて [谷の素材](assets.md#残響の谷)を準備し、`cook` の結果から `$game` を設定してください。実機を他の開発者と共有する場合は [GPU を使う試験](../development/testing.md#shared-gpu)も確認します。
+Windows の D3D12 または Vulkan、PowerShell 7 を使います。[小さなシーンの準備](examples.md#準備)で `$project`、`$assets` と `$taskRun` を設定してください。実機を共有する場合は [GPU を使う試験](../development/testing.md#shared-gpu)も確認します。
 
 ```powershell
-$qa = { cargo sashiko --project examples/echoes-of-the-valley --json qa @args }
-$env:SASHIKO_QA_ASSETS = (Resolve-Path $game).Path
-& $qa doctor --api vulkan
+$qa = { cargo sashiko --project verification/scenes/frame --json qa @args }
+$env:SASHIKO_QA_ASSETS = (Resolve-Path $assets).Path
+& $qa doctor cut --api vulkan
 & $qa list
 ```
 
-`list --session ID` は接続したゲームが宣言する操作と経路を返します。`doctor` は実行ファイル、データ、対象 API の外部シェーダーを読み、ハッシュを返します。別のゲームでは `doctor --scenario FILE.toml` に `run` と同じ設定を渡すと、対象ゲームと経路に加えてファイルのハッシュを確認できます。GPU の利用可否とゲームが提供する操作は起動時に確認します。`cargo sashiko` は [プロジェクト](../../examples/echoes-of-the-valley/sashiko.toml)で指定したゲームを `visual-qa` 付きでビルドします。既存の**信頼する検証ビルド**を使う場合は `--exe` を指定します。`--assets` は環境変数より優先します。`--output` にはゲーム素材の外の新しいディレクトリを指定します。リポジトリの開発では `--issue ID` も使えます。
+`list --session ID` は接続したゲームが宣言する操作と経路を返します。`doctor` は実行ファイル、データ、対象 API の外部シェーダーを読み、ハッシュを返します。別のゲームでは `doctor --scenario FILE.toml` に `run` と同じ設定を渡すと、対象ゲームと経路に加えてファイルのハッシュを確認できます。GPU の利用可否とゲームが提供する操作は起動時に確認します。`cargo sashiko` は [プロジェクト](../../verification/scenes/frame/sashiko.toml)で指定したゲームを宣言済みの QA 機能付きでビルドします。既存の**信頼する検証ビルド**を使う場合は `--exe` を指定します。`--assets` は環境変数より優先します。`--output` にはゲーム素材の外の新しいディレクトリを指定します。リポジトリの開発では `--issue ID` も使えます。
 
-`qa list` の `project` に[通常の経路](../../examples/echoes-of-the-valley/qa/play.toml)、[短縮検査](../../examples/echoes-of-the-valley/qa/quick.toml)、テープ用の経路とシナリオ名が出ます。`qa run step` は `qa run --scenario examples/echoes-of-the-valley/qa/step.toml` と同じ操作です。`qa summary RUN` などの保存済みデータの解析にはゲームの起動もプロジェクト指定も不要です。
+`qa list` は[シーンの設定](../../verification/scenes/frame/sashiko.toml)に登録されたシナリオを返します。
 
 `sashiko-qa` を直接呼ぶ場合、起動には `--exe` と `--assets`（または `SASHIKO_QA_EXE` と `SASHIKO_QA_ASSETS`）、`doctor`・`run`・`open`・`quick` には `--scenario` が必要です。`quick` には `[scenario]` と昇順の `checkpoints`、最後のフレームを含む短縮検査用ファイルを渡します。`--embedded` は外部素材を持たないホストで空の素材・シェーダーディレクトリを許可します。通常は両方にファイルが必要です。
 
@@ -41,18 +41,18 @@ $env:SASHIKO_QA_ASSETS = (Resolve-Path $game).Path
 
 [検証方針](../development/testing.md#image-regression)に沿って、対象が分かっているときはその箇所から始めます。例えば木の密度を変える場合、変更前に枝が重なる位置を選び、カメラと入力を固定して記録します。移動中なら境界を挟む数枚、静止画なら 1 枚で始められます。前後の比較を終えるまで同じ課題で変更前の記録を保ちます。
 
-1. 下の例や [TOML](../../examples/echoes-of-the-valley/qa/step.toml)、[対話操作](#interactive)で変更前の区間を決めます。`--only` を付けると、指定区間だけに原寸の保存を絞れます。
+1. 下の例や [TOML](../../verification/scenes/frame/qa/cut.toml)、[対話操作](#interactive)で変更前の区間を決めます。`--only` を付けると、指定区間だけに原寸の保存を絞れます。
 2. 変更前の実行結果 `$before` を残します。変更後に必要なデータを準備し、実行ファイルや素材が変わったときは `$qa` と `$env:SASHIKO_QA_ASSETS` を更新します。
 3. 同じ区間を `replay` し、`compare` で意図した変化と予期しない差を確認します。下見と詳細収録で解像度が違う場合、詳細収録同士を比較します。
 
-## 1 回の歩行で下見する
+## 描画方式を比較する
 
 描画方式を固定する場合は `--technique forward-plus` または `--technique visibility-buffer` を
 `quick`、`run`、`open` に追加します。省略時はゲームの既定です。指定は `run.json` に記録され、
 `replay` でも明示的に変更するまで引き継ぎます。`compare` の `same_technique` は指定が
 同じかどうかを表します。実際の設定は `device.json` にあります。
 
-[岩の材質 LOD](../../examples/echoes-of-the-valley/docs/rendering.md#boulder-material)だけを変える場合は
+対応するプロジェクトで材質 LOD だけを変える場合は
 `--material-lod auto`、`full`、`distant` を使います。クックで採用していない版は有効になりません。
 この設定も `replay` に引き継がれます。比較結果が `same_material_lod: false` なら、
 画素が同じでも異なる条件を比較したため `REVIEW` になります。材質の遷移で描画が一つ増えると、
@@ -62,23 +62,15 @@ $env:SASHIKO_QA_ASSETS = (Resolve-Path $game).Path
 
 <a id="camera-occlusion"></a>
 
-「残響の谷」の Forward+ を同じ経路で比較する場合は、`quick --technique forward-plus --occlusion two-pass` で収録し、同じ範囲を `replay` の `--occlusion off` と `--occlusion two-pass` で保存します。指定を省いた再生は元の指定を引き継ぎます。`compare` は指定が異なると `same_occlusion: false` と `REVIEW` を返します。`changed_color`、`changed_evidence`、比較できたフレーム数と各面の差を確認してください。
+対応するゲームの Forward+ を同じ経路で比較する場合は、`quick --technique forward-plus --occlusion two-pass` で収録し、同じ範囲を `replay` の `--occlusion off` と `--occlusion two-pass` で保存します。指定を省いた再生は元の指定を引き継ぎます。`compare` は指定が異なると `same_occlusion: false` と `REVIEW` を返します。`changed_color`、`changed_evidence`、比較できたフレーム数と各面の差を確認してください。
 
 `samples.ndjson` の `info.state.occlusion` には、先に残した件数 `early`、今回の深度で描画に戻した件数 `recovered`、最終的に省いた件数 `hidden` が入ります。合計が判定対象のインスタンス数です。履歴がないフレーム、対象のないフレーム、判定を無効にした場合は `null` です。読み戻しを含むため、速度は別途[プロファイル](profiling.md)で比較します。
 
-大岩の裏から横へ移動した瞬間の描画漏れを調べるには、[専用の経路](../../examples/echoes-of-the-valley/qa/occlusion.toml)を使います。
-同じ実行ファイルと素材で 19～40 枚目を記録します。Vulkan は両方の起動で `--api vulkan` を指定します。
+## 短縮検査を提供するゲームでの下見
 
-```powershell
-& $qa run occlusion --api d3d12 --technique forward-plus --occlusion off --output "$taskRun/rock-off"
-& $qa run occlusion --api d3d12 --technique forward-plus --occlusion two-pass --output "$taskRun/rock-on"
-& $qa compare "$taskRun/rock-off" "$taskRun/rock-on"
-```
-
-30 枚目の大岩の手前から 31 枚目で左へ移動します。カメラの履歴を維持するので、前回の岩に隠れた物体がその場で復帰するかを確認できます。
-20、36 枚目はカメラを切り替えるため、判定を休んで深度を作り直します。[実機での判定数と画素差](../verification/renderer.md#two-pass-occlusion)も参照してください。
-
-対象を探したいときは `quick` を使います。既定の D3D12 または `--api vulkan` のどちらかで「残響の谷」を 1 回だけ起動します。通常構成の検証ビルドで、日常の下見を 1 分程度に収めることが目標です。[実測値と対象範囲](../verification/runtime.md#visual-qa)も参照してください。
+以下の `quick` の例は、森林の LOD と往復移動を含む短縮検査があるプロジェクト向けです。
+`$qa` のプロジェクトパスと `SASHIKO_QA_ASSETS` を対象のゲームに合わせてください。
+`frame-scene` は [カメラカットの例](#カメラカットを8枚で確認する)に進みます。
 
 ```powershell
 $scan = & $qa quick --api d3d12 --output "$taskRun/scan" | ConvertFrom-Json
@@ -109,38 +101,22 @@ $after = & $qa replay $before.run --from $n --frames 1 --output "$taskRun/after"
 
 `lod_peak` が空の場合は `issues` や `timeline` で選んだ番号を使います。`--extent` を省略すると元の解像度を使います。解像度を変えたら `objects` で可視画素を選び直してください。`same_build`、`same_data`、`same_extent` と比較した範囲を確認します。変更前後の両方で差が出ることを想定した箇所は、狙いどおりか画像で判断します。
 
-## カメラカットを 10 枚で確認する
+## カメラカットを8枚で確認する
 
-最初は [短い TOML](../../examples/echoes-of-the-valley/qa/step.toml) で、カメラを切り替えた直後に前の視点の履歴が残っていないかを確認できます。640×360 で 10 枚を検査し、カットと復帰の前後を含む 7 枚を指定しています。保存枠は 1 GiB です。
-
-```powershell
-$sample = & $qa run step --api vulkan --output "$taskRun/cut" | ConvertFrom-Json
-$sample | Select-Object verdict,checked,saved_count,missing_count
-$cut = & $qa inspect $sample.run --frame 4 --pixel 350,275 --view weight --around 1 | ConvertFrom-Json
-$cut.sample.taa
-$cut.context.image
-```
-
-4 枚目は `reasons` に `no_history` があり、`weight` は 0 になります。`context.image` は 3～5 枚目の重みを並べた PNG のパスです。重みは 0 が紺、0.5 が赤紫、1 が黄で、この例では中央の画像全体が紺になります。画面全体は `& $qa timeline $sample.run --from 4 --to 5` の `metrics.mean_history_weight` と `metrics.history_reasons` で調べます。[両 API の実測値](../verification/runtime.md#visual-qa)も参照してください。
-
-## 谷の天候を同じ視点で比べる
-
-[`weather`](../../examples/echoes-of-the-valley/qa/weather.toml) は谷の入口から雲と樹冠を見上げます。
-最初のフレームでプレイを開始し、その後 60 Hz で 7,200 回進めます。
-実行時間は読み戻しや検査の速さで変わります。ゲーム内では[120 秒の一日](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)です。
+[準備](#準備)で設定した `frame-scene` の [cut](../../verification/scenes/frame/qa/cut.toml) は、
+256×160 の 8 枚のうち、視点が変わる 5 枚目の前後を保存します。
 
 ```powershell
-& $qa run weather --output "$taskRun/day"
-& $qa timeline "$taskRun/day" --from 4800 --to 4802
+$run = (& $qa run cut --api d3d12 --output "$taskRun/cut" | ConvertFrom-Json).run
+& $qa summary $run
+python -B verification/scenes/frame/check.py $run
 ```
 
-既定の 640×360 で全フレームを検査し、1・1,201・2,401・3,601・4,801・6,001・7,201 枚目を保存します。
-`samples.ndjson` の `info.state.environment` に時計、太陽方向、直射照度の設定、雲の変位、
-主人公の位置の雲量・降水強度・風速などを記録します。カメラを動かしても観測地点は主人公です。
+天候を比較する場合は[屋外のシーン](examples.md#env-scene)を使います。
 
 ## 対象に合わせた一括検査
 
-`run --scenario FILE.toml` は指定した条件で検査します。谷では通常の `play` と、[朝から夕方までの録画](../../examples/echoes-of-the-valley/qa/weather.toml)用の `weather` を選べます。既定は 1920×1080、準備 0 枚、観察 60 枚です。`--warmup` と `--frames` で上書きできます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。`run --tape FILE.json` で仮想入力のテープも使えます。谷の既定シナリオで `run --save 4,6 --frames 6 --only` と指定すると、[play.toml](../../examples/echoes-of-the-valley/qa/play.toml) の Enter 入力でプレイを開始します。
+`run --scenario FILE.toml` は指定した条件で検査します。`--warmup` と `--frames` で準備と観察の枚数を上書きできます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。`run --tape FILE.json` で対応するホストに仮想入力を送れます。
 
 独自のシナリオは TOML で作成し、`run --scenario FILE.toml` と `open --scenario FILE.toml` の両方で使えます。`game` と `route` は必須です。`extent`、`warmup`、`frames`、`save`、`around`、`limit_mib`、`save_events`、`checks` と `actions` が指定できます。`list` で既定値を取得できます。TOML の `save = []` は明示区間なしを表します。入力は [仮想入力のコマンド](../development/inspector.md#input-inspector)を `kind = "input"` に入れ、同じ tick 内では記載順に送ります。`kind = "camera"` の `pose` はワールド座標の eye と forward、履歴を切る cut です。pose の省略でゲームのカメラに戻します。`kind = "track"` の `object` には配置 ID を指定できます。省略すると追跡を解除します。
 
@@ -164,10 +140,10 @@ $run = $sample.run
 & $qa summary $run
 & $qa issues $run --limit 10
 & $qa timeline $run --from 4 --to 5
-& $qa objects $run --frame 5 --prefix forest/ --limit 5
-& $qa inspect $run --frame 5 --view color --pixel 350,275 --around 1
-& $qa inspect $run --frame 5 --view sun --crop 250,200,200,150
-& $qa inspect $run --frame 5 --view weight --crop 250,200,200,150
+& $qa objects $run --frame 5 --limit 5
+& $qa inspect $run --frame 5 --view color --pixel 128,80 --around 1
+& $qa inspect $run --frame 5 --view sun --crop 64,40,128,80
+& $qa inspect $run --frame 5 --view weight --crop 64,40,128,80
 & $qa texel $run --frame 5 --view shadow0 --pixel 768,768
 & $qa analyze $run
 ```
@@ -215,12 +191,12 @@ VSM の収録では `samples.ndjson` の `info.vsm` に要求・常駐・未割�
 
 ## 同じゲームを別の CLI から操作する
 
-`open` 単独では Enter でプレイを開始して 1 枚目で止まります。指定範囲と `capture` だけを原寸で保存します。`--scenario` を渡したときはその保存条件を使います。
+以下は入力、カメラ、追跡に対応するゲームでの操作例です。対象のプロジェクトと素材を指定し、`NAME` をそのゲームのシナリオ名に置き換えます。
 
 実機は他の計測と重ねず、`open` から `close` まで一つのセッションとして扱います。`open` は準備と 1 フレームの収録を終え、停止してから返ります。`session` の値を別のターミナルで使うこともできます。
 
 ```powershell
-$s = & $qa open step --api d3d12 --output "$taskRun/interactive" | ConvertFrom-Json
+$s = & $qa open NAME --api d3d12 --output "$taskRun/interactive" | ConvertFrom-Json
 $id = $s.session
 try {
     & $qa list --session $id
@@ -243,14 +219,14 @@ try {
 }
 ```
 
-- 停止中は OS イベントと検証用通信だけを処理し、シミュレーション、描画、TAA 履歴の更新を止めます。「残響の谷」では自動露出やタイトル画面の雲も検証用の時計で進むため、停止時間が次の描画に加算されません。`step`、`capture`、`recapture` は指定したフレームまで進んでから戻ります。連続再生の `resume` は `pause` で止められます。
+- 停止中は OS イベントと検証用通信だけを処理し、シミュレーション、描画、TAA 履歴の更新を止めます。`step`、`capture`、`recapture` は指定したフレームまで進んでから戻ります。連続再生の `resume` は `pause` で止められます。
 - `preview` は現在の `preview.png` を置き換えます。`objects`、`members` は保存先の代わりに `--session` で利用できます。`track` は以降の各フレームの可視面積、矩形、LOD を記録します。画面外なら面積 0、`--object` を省くと追跡を解除します。
 - `input` と `camera` は停止中に次の tick へ追加します。`capture --frames N` は今のフレームと続く N 枚を指定します。`recapture` は同じプロセスとウィンドウを使い、ゲーム、配信状態、レンダラーを作り直して先頭から再生します。結果は `recapture-0001` などの新しいサブディレクトリに保存し、指定区間の末尾で停止します。以後の `run` フィールドで対象を確認します。
 - 各プロセスの標準入出力は一つのブローカーが所有します。同一マシンの所有者に絞った名前付きパイプで接続し、15 分間無操作なら終了処理に入ります。終了時には `close` を使ってください。個人セーブを読み書きせず、制作データの編集や任意のファイルパスを受け付けません。
 
 ## 容量、再収録、比較
 
-1 枚の原寸データ量は各格子で異なります。谷の 1080p、1536 角の 4 カスケード、履歴ありなら生データだけで約 170 MiB です。保存枠は `.bin`、`.json`、`.png` の組に対し既定 1024 MiB です。`quick` の記録を再生するときの枠は 576 MiB で、谷の 1080p の目安は 3 枚です。実行ログ、索引、プレビュー、派生画像は別です。既定で確認候補の前後 2 枚を含め、重なる番号は重複保存しません。指定区間の将来分を見積もって確保し、収まらなかった番号は `missing` に残します。`--only` で検査を続けたまま保存を指定区間だけにできます。
+1 枚の原寸データ量は各格子で異なります。例えば 1080p、1536 角の 4 カスケード、履歴ありなら生データだけで約 170 MiB です。保存枠は `.bin`、`.json`、`.png` の組に対し既定 1024 MiB です。`quick` の記録を再生するときの枠は 576 MiB で、例えば 1080p の目安は 3 枚です。実行ログ、索引、プレビュー、派生画像は別です。既定で確認候補の前後 2 枚を含め、重なる番号は重複保存しません。指定区間の将来分を見積もって確保し、収まらなかった番号は `missing` に残します。`--only` で検査を続けたまま保存を指定区間だけにできます。
 
 ```powershell
 $again = (& $qa replay $run --from 3 --frames 3 --limit-mib 512 --output "$taskRun/again" | ConvertFrom-Json).run

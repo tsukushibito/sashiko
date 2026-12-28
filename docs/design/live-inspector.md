@@ -139,7 +139,7 @@ frame 引数は session 内の通し ID。返却する `frame` は実際の描�
 MP4 には ALAC で格納し、再デコード後の全サンプル、表示時刻、長さを元の入力区間と照合する。
 区間内の画面は最終 tick の状態を表し、MP4 内ではその区間の先頭から表示する。
 
-[クライアントの実行方法](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)
+[クライアントの実行方法](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)
 
 ### 直前の映像、ゲーム音、操作とイベント
 

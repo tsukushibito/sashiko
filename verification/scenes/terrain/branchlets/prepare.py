@@ -43,7 +43,7 @@ def prepare(src, dest, patch=False):
         raise ValueError("--needle-patch requires a cedar specimen")
     if patch:
         master = json.loads((src / model["woodland"]["original"]).read_bytes())
-    tree = Stream(src / "model.tree", b"STW1")
+    tree = Stream(src / "model.tree", b"STW2")
     keys = Stream(src / model["woodland"]["leaf_controls"], b"SBL1")
     assert tree.read() == (2,)
     tree.surface()

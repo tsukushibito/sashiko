@@ -405,7 +405,14 @@ impl History {
             TemporalInput {
                 scene,
                 motion: velocity,
-                reactive: self.reactive,
+                // The water mesh is nearly stationary. Reflection, refraction
+                // and foam advect independently of its depth and motion.
+                // Leave an application's explicit confidence mask authoritative.
+                reactive: self.reactive.or_else(|| {
+                    sources
+                        .and_then(|s| s.water)
+                        .map(|(water, _)| water.reactive.image())
+                }),
                 archive,
                 previous,
                 destination: next,

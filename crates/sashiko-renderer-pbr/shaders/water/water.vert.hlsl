@@ -55,7 +55,9 @@ Face main(SurfaceVertex v) {
     // SV_Position.w convention differs between the two native backends.
     f.info = float4(depth,wet_before ? old_y-v.bed.y : -1.,f.position.w,0.);
 #else
-    f.info = float4(v.flow.xy*silt_a.w,depth,channel ? -1.-weather.w : saturate(pond.w));
+    // Stream turbidity is uniform. Reserve the negative range for the
+    // strength of each solid's wake, interpolated over the same wet faces.
+    f.info = float4(v.flow.xy*silt_a.w,depth,channel ? -1.-saturate(v.flow.z) : saturate(pond.w));
 #endif
 #endif
     if (!valid) f.position = float4(2.,2.,1.,1.);

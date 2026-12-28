@@ -1,10 +1,7 @@
 //! Prepare the same rendered levels as the editable tree, without
 //! constructing a new specimen or trusting a filename for the tree type.
 use super::{CookedTree, Result};
-use sashiko_vegetation_cook::{
-    Mesh,
-    cooked::{TreeMap, woodland},
-};
+use sashiko_vegetation_cook::cooked::{TreeMap, woodland};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -15,8 +12,10 @@ pub struct Imported {
     pub woodland: Option<Woodland>,
 }
 pub struct Woodland {
-    pub lobes: [Mesh; 2],
+    pub lobes: woodland::volume::Volumes,
     pub bank: Vec<u8>,
+    pub height: f32,
+    pub shoot_span: f32,
 }
 
 impl Imported {
@@ -25,7 +24,10 @@ impl Imported {
             return Err("tree file exceeds 512 MiB".into());
         }
         let (model, library) = CookedTree::decode_with_library(&fs::read(path)?)?;
-        let woodland = if library.is_some() {
+        let woodland = if let Some(library) = library {
+            let shoots = library.shoot_count();
+            let height = library.height;
+            let shoot_span = super::shoot_span(&library);
             drop(library);
             let file = bank_path(path)?;
             let length = TreeMap::ALL
@@ -43,8 +45,14 @@ impl Imported {
                 &model.canopy,
                 &model.parts[0].levels[2],
                 &model.parts[1].levels[2],
+                shoots,
             )?;
-            Some(Woodland { lobes, bank })
+            Some(Woodland {
+                lobes,
+                bank,
+                height,
+                shoot_span,
+            })
         } else {
             None
         };

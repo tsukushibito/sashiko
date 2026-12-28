@@ -19,6 +19,139 @@ def signal(rgb):
     return rgb[:, :, 2] - rgb[:, :, 0]
 
 
+def bed_echo(rgb):
+    # Compare oriented gradients on many cobbles, ignoring overall
+    # brightness and small glints. Average 4x4 pixels before differencing.
+    low = rgb.mean(axis=2, dtype=np.float32).reshape(270, 4, 480, 4).mean(axis=(1, 3))
+    edges = np.stack((low[2:-2, 4:] - low[2:-2, :-4],
+                      low[4:, 2:-2] - low[:-4, 2:-2]))
+    # Centred 960-pixel strip, y=980..1059. Search above it for a second
+    # copy shifted up 64..152 px along refraction (up to 24 px sideways).
+    row = edges[:, 243:263, 118:358]
+    norm = np.sqrt((row * row).sum())
+    require(norm > 250, "no riverbed detail")
+    peak = (-1, 0, 0)
+    for dy in range(16, 39):
+        for dx in range(-6, 7):
+            test = edges[:, 243-dy:263-dy, 118+dx:358+dx]
+            score = (row * test).sum() / (norm * max(np.sqrt((test * test).sum()), 1.0))
+            peak = max(peak, (float(score), 4 * dx, -4 * dy))
+    return peak
+
+
+def stream_samples(root, count):
+    rows = list(map(json.loads, (root / "grass.ndjson").read_text(encoding="utf8").splitlines()))
+    require(len(rows) == count and all(r["frame"] == n and r["faults"] == 0
+                                       for n, r in enumerate(rows, 1)), f"{root}: incomplete stream run")
+    return rows
+
+
+def stream_gallery(root):
+    # The dry 60 Hz stream gallery holds each view for one second. The
+    # echo test is specific to the shallow bed in the second view (F10).
+    view = stream_samples(root, 360)[119]
+    require(np.allclose([*view["eye"], view["yaw"], view["pitch"]],
+                        [95.65, 0.88, -31.23, 1.08991, -0.27981], atol=0.001, rtol=0),
+            f"{root}: unexpected shallows camera")
+    for n in range(60, 361, 60):
+        rgb = image(root, n)
+        require(rgb.shape == (1080, 1920, 3) and rgb.std() > 12,
+                f"{root}: wrong size or flat image at {n}")
+        if n == 120:
+            score, dx, dy = bed_echo(rgb)
+            require(score < 0.18, f"duplicated bed along the lower edge ({dx}, {dy}): {score}")
+
+    audio = np.fromfile(root / "audio.f32", "<f4")
+    require(audio.size == 6 * 48000 * 2 and np.isfinite(audio).all()
+            and np.abs(audio).max() < 1, "invalid stream audio")
+    frames = audio.reshape(6, 60, 800, 2)
+    power = np.mean(frames * frames, axis=2)
+    require(power.min() > 1e-10, "missing stream audio frame or channel")
+    rms = np.sqrt(power.mean(axis=(1, 2)))
+    require(rms[3] > rms[2] * 1.05, "the rapid is not louder than the pool")
+    return dict(bed_echo=score, offset_px=[dx, dy], rms=rms.tolist())
+
+
+def stream_optics(root):
+    # Reuse the dry gallery and keep each diagnostic in its own subdirectory.
+    # The water channel may change the image, never the camera, time or audio.
+    result = stream_gallery(root)
+    channels = ("shaded", "depth", "reflection", "transmission", "refraction")
+    folders = [root if name == "shaded" else root / name for name in channels]
+    baseline = None
+    for name, folder in zip(channels, folders):
+        rows = stream_samples(folder, 360)
+        require(all(r.pop("water_view", None) == name.capitalize() for r in rows),
+                f"{folder}: wrong water view")
+        capture = rows, (folder / "audio.f32").read_bytes()
+        if baseline is None:
+            baseline = capture
+        require(capture == baseline, f"{folder}: unregistered water view")
+
+    areas = []
+    for frame in range(60, 361, 60):
+        views = [image(folder, frame) for folder in folders]
+        require(all(v.shape == (1080, 1920, 3) for v in views), "expected 1080p water views")
+        shaded, depth = views[:2]
+        # Only use visibly resolved water. Unchanged sky can have the same
+        # display hue as the depth legend, and contributes no evidence here.
+        water = ((signal(depth) > 44) & (depth[:, :, 1] - depth[:, :, 0] > 20)
+                 & (np.abs(depth - shaded).max(axis=2) > 22))
+        areas.append(int(water.sum()))
+        require(areas[-1] > 5000, f"no water signal in view {frame}")
+        pixels = [v[water] for v in views]
+        for i, name in enumerate(channels):
+            for j in range(i):
+                require(np.abs(pixels[i] - pixels[j]).mean() > 8,
+                        f"view {frame}: indistinguishable {name} and {channels[j]}")
+    result["water_pixels"] = areas
+    return result
+
+
+def surface_pattern(path):
+    # F11 looks upstream through the gap between two large rocks.
+    # Subtract a broad local mean to keep the drifting highlights and foam.
+    with Image.open(path) as im:
+        require(im.size == (1920, 1080), f"{path}: expected 1080p")
+        field = np.asarray(im.crop((610, 538, 940, 760)).convert("L"), dtype=np.float32)
+    low = field.reshape(111, 2, 165, 2).mean(axis=(1, 3))
+    box = low.cumsum(axis=0).cumsum(axis=1)
+    mean = (box[9:, 9:] + box[:-9, :-9] - box[9:, :-9] - box[:-9, 9:]) / 81
+    return low[5:-4, 5:-4] - mean
+
+
+def crest_motion(first, second):
+    patch = first[6:-6, 6:-6]
+    norm = np.sqrt((patch * patch).sum())
+    require(norm > 100, "missing detail on the rapids")
+    corr = np.empty((11, 11))
+    for j in range(11):
+        for i in range(11):
+            region = second[1+j:1+j+patch.shape[0], 1+i:1+i+patch.shape[1]]
+            corr[j, i] = (region * patch).sum() / (norm * max(np.sqrt((region * region).sum()), 1))
+    dy, dx = np.unravel_index(corr.argmax(), corr.shape)
+    return (dy - 5) * 2, corr[dy, dx] - corr[5, 5]
+
+
+def rapids(root):
+    rows = stream_samples(root, 600)
+    poses = np.array([[*r["eye"], r["yaw"], r["pitch"]] for r in rows])
+    require(np.allclose(poses, [71.2, 0.22, -18.32, 0.81640, -0.08628], atol=0.001, rtol=0),
+            f"{root}: unexpected or moving camera")
+    # Sample frame pairs over more than three phases of advection.
+    # This checks apparent screen motion, not a physical flow measurement.
+    pairs = [crest_motion(surface_pattern(root / f"{n:03}.png"),
+                          surface_pattern(root / f"{n + 2:03}.png"))
+             for n in range(31, 590, 19)]
+    dy, gain = np.array(pairs).T
+    toward_eye = float(np.mean(dy > 0))
+    median_gain = float(np.median(gain))
+    require(toward_eye >= 0.8 and median_gain > 0.08,
+            f"rapids not moving downstream ({toward_eye=}, {median_gain=})")
+    return dict(samples=len(pairs), toward_eye=toward_eye,
+                median_dy_px=float(np.median(dy)), median_gain=median_gain)
+
+
 def diagnostics(root):
     # Thresholds are *display codes* for these locked cameras and exposures,
     # never estimates of physical extinction or centimetres of water.
@@ -206,6 +339,9 @@ def main():
     parser.add_argument("--moon", type=Path)
     parser.add_argument("--sequence", type=Path)
     parser.add_argument("--fallback", type=Path)
+    parser.add_argument("--stream-gallery", type=Path)
+    parser.add_argument("--stream-optics", type=Path)
+    parser.add_argument("--rapids", type=Path)
     args = parser.parse_args()
     result = {}
     if args.moon:
@@ -216,8 +352,15 @@ def main():
         result["sequence"] = continuous(args.sequence)
     if args.fallback:
         result["fallback"] = fallback(args.fallback)
+    if args.stream_gallery:
+        result["stream_gallery"] = stream_gallery(args.stream_gallery)
+    if args.stream_optics:
+        result["stream_optics"] = stream_optics(args.stream_optics)
+    if args.rapids:
+        result["rapids"] = rapids(args.rapids)
     if not result:
-        parser.error("specify --moon, --diagnostics, --sequence or --fallback")
+        parser.error("specify --moon, --diagnostics, --sequence, --fallback, "
+                     "--stream-gallery, --stream-optics or --rapids")
     print(json.dumps(result, indent=2))
 
 

@@ -1,9 +1,24 @@
 //! No source document, original textures or tools are needed to walk.
 #[cfg(all(windows, feature = "native"))]
 mod play;
+#[cfg(test)]
+mod tests;
 use sashiko::landscape::{TerrainAsset, TerrainRuntime};
+use sashiko::terrain::CameraSite;
 use std::path::PathBuf;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn start_camera(args: &[String], sites: &[CameraSite]) -> Result<Option<CameraSite>> {
+    let Some(position) = args.iter().position(|s| s == "--start-camera") else {
+        return Ok(None);
+    };
+    let index = args
+        .get(position + 1)
+        .ok_or("missing zero-based index after --start-camera")?
+        .parse::<usize>()?;
+    let site = sites.get(index).ok_or("no such camera in the terrain")?;
+    Ok(Some(*site))
+}
 
 fn main() -> Result<()> {
     let args = std::env::args().collect::<Vec<_>>();
@@ -16,7 +31,12 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| assets.join("terrain"));
     let asset = TerrainAsset::open(&root, 1_600_000)?;
     let ground = TerrainRuntime::new(&asset)?;
-    let feet = ground.feet(ground.scene.spawn(ground.detail.base().grid()))?;
+    let camera = start_camera(&args, &ground.scene.cameras)?;
+    let xz = camera.map_or_else(
+        || ground.scene.spawn(ground.detail.base().grid()),
+        |c| [c.eye[0], c.eye[2]],
+    );
+    let feet = ground.feet(xz)?;
     println!(
         "terrain {} at {:?}, {} pools",
         asset.revision,
@@ -97,7 +117,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     #[cfg(all(windows, feature = "native"))]
-    return play::run(&assets, &root, &asset, ground, feet, &args);
+    return play::run(&assets, &root, &asset, ground, feet, camera, &args);
     #[cfg(not(all(windows, feature = "native")))]
     Err("use --check or build for Windows with --features native".into())
 }

@@ -35,6 +35,7 @@ pub struct TerrainPhysics {
     rock_colliders: Vec<crate::physics::ColliderId>,
     columns: collision::columns::Columns,
     highest_rock: f32,
+    structures: Option<collision::Structures>,
     world: PhysicsWorld,
     walking: Option<PhysicsWorld>,
     trunks: Option<PreparedStaticMesh>,
@@ -77,6 +78,7 @@ impl TerrainPhysics {
         for p in &outcrops {
             rock_colliders.push(p.install(&mut world)?);
         }
+        let structures = collision::Structures::prepare(&scene.blocks, grid, &mut world)?;
         world.synchronize();
         // Picking and walking share both the detailed bed and the solid
         // outcrops. Only the walking and camera world adds tree trunks.
@@ -87,6 +89,9 @@ impl TerrainPhysics {
             }
             for p in &outcrops {
                 p.install(&mut solid)?;
+            }
+            if let Some(s) = &structures {
+                s.mesh.install(&mut solid)?;
             }
             let mut vertices = Vec::new();
             let mut triangles = Vec::new();
@@ -132,6 +137,7 @@ impl TerrainPhysics {
                 .fold(f32::NEG_INFINITY, f32::max),
             outcrops,
             rock_colliders,
+            structures,
             world,
             walking,
             trunks,
@@ -279,12 +285,14 @@ impl TerrainRuntime {
         if detail.base().grid() != pools.map().grid() {
             return Err("ground and water grids differ".into());
         }
+        scene.validate_scenery(detail.base().grid())?;
         let previous = previous.filter(|(old, _)| old.detail.base().grid() == detail.base().grid());
         #[cfg(feature = "physics")]
         let physics = match previous {
             Some((old, delta))
                 if delta.collision.is_empty()
                     && old.scene.plants == scene.plants
+                    && old.scene.blocks == scene.blocks
                     && match (&old.rocks, &rocks) {
                         (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.same_solids(b),
                         (None, None) => true,
@@ -401,7 +409,11 @@ impl TerrainRuntime {
         let bed = self
             .bed_height([x, z])
             .ok_or("outside the walkable terrain")?;
-        let start = bed.max(self.local().map_or(self.physics.highest_rock, |l| l.top)) + 1.;
+        let mut top = self.local().map_or(self.physics.highest_rock, |l| l.top);
+        if let Some(s) = &self.physics.structures {
+            top = top.max(s.top);
+        }
+        let start = bed.max(top) + 1.;
         self.feet_below(Vec3::new(x, start, z), start - bed + 1.)
             .ok_or_else(|| "no ground at walk start".into())
     }

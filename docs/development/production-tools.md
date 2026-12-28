@@ -36,8 +36,8 @@ $bin = Join-Path $target 'release'
 & "$bin/vegetation.exe" edit --preset konara --seed 42 --lod master
 ```
 
-- `7` で原本、`1`～`5` で LOD 0～4、`6` で自動表示に移ります。起動時にも
-  `--lod master`、`--lod 0`～`--lod 4`、`--lod auto` を選べます。
+- `8` で原本、`1`～`6` で LOD 0～5、`7` で自動表示に移ります。起動時にも
+  `--lod master`、`--lod 0`～`--lod 5`、`--lod auto` を選べます。
 - 樹高、幹径、樹冠幅、枝下高、葉の密度、幹の傾き、開けた側への張り出しを調整します。
   `A` で比較元を固定し、編集した後に Space で切り替えます。照明は `L`、全景への復帰は `F` です。
 - Ctrl+S で設計を保存し、Ctrl+O で読み込みます。Ctrl+E は比較用の原本とゲーム用の各段を書き出します。
@@ -51,7 +51,7 @@ $bin = Join-Path $target 'release'
 
 `--habitats` は開放地、林縁、林内の順に三本作ります。林縁の明るい側はローカルの +X です。
 通常の `batch` は同じ生育条件で種を変えます。各個体の `preset.json` から再編集できます。
-`master.gltf` は芽ごとに形を共有する原本、`tree-0.gltf`～`tree-4.gltf` は比較用のゲーム形状です。
+`master.gltf` は芽ごとに形を共有する原本、`tree-0.gltf`～`tree-5.gltf` は比較用のゲーム形状です。
 `tree.json` で葉の本数、段ごとの三角形数とファイル名を調べられます。
 `tree-0.blades` は GPU での復元実験用です。
 プレイヤーが読むのは個体ごとの `model.tree` と同じ樹種で共有する `model.foliage` です。
@@ -62,7 +62,10 @@ $bin = Join-Path $target 'release'
 ```
 
 起動時は読み取り専用の A に書き出した木を表示します。Space で編集できる B と同じ視点で切り替えます。
-両方で 1～5 と 6 を使えます。原本の小枝と成長過程の骨格は B にだけあります。
+両方で `1`～`6` と `7` を使えます。原本の小枝（`8`）と成長過程の骨格は B にだけあります。
+樹冠の一部を比べる場合は `--framing detail`、外側の枝先なら `--framing tip` を指定します。
+両方とも同じ樹高と LOD 0 の葉を基準に構図を決めるので、`--lod` の数字を変えても注視する位置は変わりません。
+里山の 4 樹種は [STW2](../design/forest.md#woodland) で保存します。旧版の木は `preset.json` から `game` で材質と一緒に再生成してください。
 A は木と同名の `.foliage` を読みます。配布版の `konara-42.tree` など、末尾に種の番号が付き、
 同名の材質がない場合は `konara.foliage` を参照します。
 形状に記録された樹皮と葉の色画像に一致しない材質や、不足したファイルは読み込み時にエラーになります。
@@ -298,7 +301,7 @@ foreach ($kind in "grass", "fern", "sasa", "yellow-flower", "blue-flower") {
 - [設計 JSON](../../tools/crates/sashiko-vegetation-cook/presets/fern.json) と同名の CLI 引数で上書きできます。`height`、`spread`、`width` は m 単位の形状パラメーターです。実際の高さは成熟度や反りでも変わります。`arch`、`twist`、`maturity`、`senescence` は 0～1、開花度 `bloom` と花弁数 `petals` は野花だけに使います。[種ごとの範囲](../../tools/crates/sashiko-vegetation-cook/src/herb/parameter.rs)は編集画面と共通です。
 - `compare` は GPU を使わず、シードごとの `<種類>-<シード>.png` に低い視点と斜め上から見た 3 段階の形を並べます。最終的な陰影と透過光は `edit --study` で確認します。
 - `generate` は `preset.json`、高さと各ファイルを示す `herb.json`、`herb-0.gltf`～`herb-2.gltf`、バッファ、色・法線・ORM の PNG、シダとササだけに `herb-shadow.gltf` も出力します。各 `.wind` は glTF の頂点順に、正規化した高さを h として h² と h をリトルエンディアンの float32 で記録します。
-- 谷に反映するには [素材の準備](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を済ませてゲームを閉じ、`& $veg valley --herb-design "$run/design/design.json" --out "$run/game"` を実行します。種類ごとに 1 回ずつ `--herb-design` を追加できます。未指定の種類は既定値に戻ります。谷はシード 42～45 と草・シダ・ササの群落、野花の単株を使います。設定ファイルは別に保管し、`prepare.py` を再実行したら上書きを再適用してください。
+- 共有原型セットに反映するには `& $veg valley --herb-design "$run/design/design.json" --out "$run/game"` を実行します。種類ごとに 1 回ずつ `--herb-design` を追加できます。未指定の種類は既定値に戻ります。
 - 谷で使える原型の半径は、風揺れを含めて **0.01～5 m** です。`spread` は編集時に 0.04～1.6 m の範囲で指定でき、群落の半径は株の位置やシードでも変わります。たとえばイネ科の既定値で `spread` を 0.8 m にすると、谷のシード 42 では半径が約 5.19 m になります。`valley` は出力を始める前に種類、シード、半径と許容範囲を報告して停止します。この場合は `spread` を小さくして再実行してください。
 
 [谷の配置と描画](../design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](../verification/vegetation.md#ground-cover)
@@ -339,7 +342,7 @@ $veg = "target/release/vegetation.exe"
 - `generate` は全段階を収めた `model.tree` のほかに、 `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
 - `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
 - `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/vegetation.md#vegetation)
-- `valley --out <ディレクトリ>` は[「残響の谷」](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `examples/echoes-of-the-valley/pipeline/prepare.py` が呼び出します。[生成器](../../tools/crates/sashiko-vegetation-cook/src/tree.rs)は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。カタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
+- `valley --out <ディレクトリ>` は[生成器](../../tools/crates/sashiko-vegetation-cook/src/tree.rs)の通常の 36 原型とスギ林の 16 原型に各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)を加えたセットを生成します。
 
 JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえ、下端から 3～5% の位置まで葉柄を連続させてください。余白を付けた各区画の上から 95% の行で中央付近の葉柄を検出して位置を合わせます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
 
@@ -410,9 +413,9 @@ cargo sashiko --project verification/scenes/audio run --assets $demo.assets
 
 ### 作曲と効果音を同じ環境で制作する
 
-[「残響の谷」の制作原本](../../examples/echoes-of-the-valley/sound/)を [produce.py](../../tools/sashiko-audio-studio/produce.py) で演奏し、試聴・編集用のファイルとゲーム用の音源をまとめて作る。プレイするだけなら [Git LFS から音源を取得](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)すればよい。
-
-Python 3.11 の仮想環境をメインチェックアウトの `.tools` に作る。`fetch` にはネット接続と 7z のメンバーを読める `tar`（Windows 11 の標準版など）が必要。原本は [recordings.json](../../examples/echoes-of-the-valley/sound/recordings.json) の SHA-256 で照合し、`$work/source/instruments` に保存する。次回は `render` からオフラインで実行できる。出力は課題内の `audio` を専用に使う。
+[produce.py](../../tools/sashiko-audio-studio/produce.py) に、信頼できる `project.py` と `recordings.json` がある音源プロジェクトを渡す。
+以下ではそのフォルダーを `$sound` とする。初回の `fetch` にはネット接続と 7z を読める `tar` が必要。
+原本は `recordings.json` の SHA-256 で照合し、`$work/source/instruments` に保存する。次回は `render` からオフラインで実行できる。
 
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
@@ -421,51 +424,20 @@ $envDir = Join-Path $main '.tools/audio-production'
 py -3.11 -m venv $envDir
 $py = Join-Path $envDir 'Scripts/python.exe'
 & $py -m pip install -r tools/sashiko-audio-studio/production/requirements.txt
-& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work fetch
-& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work render
+& $py -B tools/sashiko-audio-studio/produce.py --project $sound --work $work fetch
+& $py -B tools/sashiko-audio-studio/produce.py --project $sound --work $work render
 & $py -B tools/sashiko-audio-studio/produce.py --work $work verify
 & $py -B tools/sashiko-audio-studio/produce.py --work $work studio
 ```
 
 `$work/audio/index.html` を Chromium 系のブラウザーで開く。サーバーは不要。`preview` は試聴時に必要な FLAC をローカルで読み込むためのデータなので、移動するときは `audio` を丸ごとコピーする。`studio` の実行後は再レンダー時にページも更新する。開いているページは再読み込みする。
 
-- **まず聴く**　「花の方角」の野原、キャンプ、響石の近くを同じ小節で切り替える。最初にフェーダーや場面を操作するとその曲のパートを展開する。M は消音、S はソロ。波形とピアノロールで移動し、反復の先頭・末尾を小節番号で指定する。「音の標本」では連続試聴と 42 本の個別試聴ができる。
+- **まず聴く**　曲に複数の場面があれば、同じ小節で切り替えて聴き比べる。最初にフェーダーや場面を操作するとその曲のパートを展開する。M は消音、S はソロ。波形とピアノロールで移動し、反復の先頭・末尾を小節番号で指定する。「音の標本」では連続試聴と 素材ごとの個別試聴ができる。
 - **比較・指示**　同じ開始位置で曲全体を含む手元のファイルを B に選び、マスターの実効値に合わせて A/B 切り替え。ミキサーは試聴用。試聴メモは入力を始めた時刻に結び付く。ブラウザー内の保存はファイルの場所や設定に依存するので、共有・移動時は JSON で保存する。
-- **曲を直す**　[project.py](../../examples/echoes-of-the-valley/sound/project.py) に曲、目標音量、試聴の順序を置く。[楽譜](../../tools/sashiko-audio-studio/production/score.py)の `part.play(5, "B4:1.5@73 A4:.5 G4 E5 | D5:2 -:.5 A4:.5 F#4")` は第 5 小節から 2 小節を演奏する。長さは四分音符単位、`@` はベロシティ、`+` は和音、`-` は休符。移調、反行、逆行、拡大は `Phrase` を変換する。[奏法と伴奏](../../examples/echoes-of-the-valley/sound/ensemble.py)で発音の前後、速度、定位、残響を調整する。
-- **効果音を直す**　[移動と衝撃](../../examples/echoes-of-the-valley/sound/foley.py)、[響石、節目の音と谷風](../../examples/echoes-of-the-valley/sound/resonance.py)の `Layers` に、録音、減衰する倍音、雑音、周波数の変化を秒単位で重ねる。反復する素材では余韻を先頭に回す。新しい名前を足したら [梱包対象](../../examples/echoes-of-the-valley/pipeline/sound.py)と[発音条件](../design/open-world-action.md#valley-audio)も更新する。
+- 曲、目標音量、試聴の順序は各プロジェクトが定義する。[楽譜](../../tools/sashiko-audio-studio/production/score.py)で長さは四分音符単位、音量はベロシティで指定する。
+- 効果音は録音、減衰する倍音、雑音、周波数の変化を重ねて作る。反復する素材では余韻を先頭に回す。
 
 各マスター、`parts` のパート、`stems` のゲーム用レイヤー、`effects` の個別音はすべてステレオ 48 kHz / 24 bit FLAC。曲ごとに MIDI（打楽器を含む）と MusicXML（音高を持つパート）を出力する。演奏時のタイミングの揺れや残響は楽譜には含めない。ほかの作品では `--project` に信頼できる `project.py` と `recordings.json` のあるディレクトリを、`--work` には作品別の出力先を渡す。`project.py` は Python として実行される。
-
-```powershell
-# 既存のセッションで一曲または効果音を更新する
-& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work render --only meadow
-& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work render --only effects
-# 両端を含む第 13～20 小節。木管と総奏のラウドネスをそろえて audio/A.wav と B.wav を作る
-& $py -B tools/sashiko-audio-studio/produce.py --work $work cut meadow --bars 13:20 --solo Flute --solo Clarinet --reference "$work/audio/meadow.flac"
-& $py -B -m unittest discover -s tools/sashiko-audio-studio -p test_production.py
-```
-
-`verify` はループ境界、無音、クリップ、4 倍補間ピーク、モノラル化、直流成分、楽譜の長さ、各パートの和とステム、ゲーム用 FLAC の復号結果を確認する。ループ前後の音楽的なつながりは反復試聴でも確認する。Playwright と Chromium があれば `python -B tools/sashiko-audio-studio/production/preview_test.py $work` でブラウザーを検査できる。別の実行ファイルには `--chromium <パス>` を使う。
-
-### 「残響の谷」に反映して通しで聴く
-
-採用する音源だけを `sound/banks` にコピーして Git LFS で管理する。次の例では全曲を更新する。`cook` で渡す `--ui-only` は[ゲームの素材準備](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を済ませた `$run` に対して使う。初回は `-- --offline --ui-only` を省く。音声だけの録音に主人公の FBX、描画、出力デバイスは不要。
-
-```powershell
-$banks = 'examples/echoes-of-the-valley/sound/banks'
-Copy-Item "$work/audio/banks/*.zip" -Destination $banks
-& $py -B tools/sashiko-audio-studio/produce.py --work $work verify --banks $banks
-$run = Join-Path $taskRun "valley"
-cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only
-cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/west.wav" --record "$work/route.json"
-cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/east.wav" --east-first
-cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/repeat.wav" --replay "$work/route.json"
-& $py -B tools/sashiko-audio-studio/produce.py --work $work analyze "$work/west.wav"
-$env:SASHIKO_VALLEY_ASSETS = "$run/game"
-cargo xtask test --release -p echoes-of-the-valley --features audio-review,memory-profiling --lib -- audio:: --include-ignored --test-threads=1 --nocapture
-```
-
-`--bounce` は未使用のファイル名に 32 bit float WAV を作る。最大音量のミキサーで 1 tick ごとに 800 フレームを取り出し、最後に 7 秒の余韻を残す。出力行の `mix` にはイベントの tick と秒が出る。ファイルの欠損、クリップ、発音拒否、開始通知欠落、音源フレーム不足は録音失敗とする。実際のタイトル・メニューは[画面付き QA](../../examples/echoes-of-the-valley/docs/inspection.md#valley-media-qa)で聴く。[両ルートの測定結果](../verification/gameplay.md#valley-audio)
 
 ### 取り込みと配布
 

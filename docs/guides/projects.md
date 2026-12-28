@@ -49,53 +49,34 @@ cargo sashiko --project verification/hosts/inspector-door inspect --json
 
 物体の移動、カメラカット、LOD、影には、[検証用プロジェクトの手順](examples.md#frame-scene)を使えます。ゲームを起動せず、同じ入力で画質検査と計測を別々に実行できます。
 
-## 残響の谷の素材作成から描画品質の調査まで
+## カメラカットを検査する
 
-PowerShell 7 で [作業ディレクトリ](getting-started.md#出力を分ける)の `$taskRun` を用意します。[谷の素材とライセンス](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を確認し、必要な Git LFS ファイルと Python 依存を取得します。初回の素材準備にはネットワークを使います。
-
-```powershell
-$project = "examples/echoes-of-the-valley"
-$prepared = cargo sashiko --project $project cook --output "$taskRun/valley" --json | ConvertFrom-Json
-if ($LASTEXITCODE) { throw "Asset preparation failed" }
-$game = $prepared.assets
-cargo sashiko --project $project qa doctor --assets $game --api d3d12 --json
-```
-
-ゲームを遊ぶ場合は `cargo sashiko --project $project run --assets $game` を実行します。下見には、プレイする人のセーブと独立した検査環境を使います。実機を共有する場合は [GPU を使う試験](../development/testing.md#shared-gpu)に従って収録します。
+[小さなシーンの準備](examples.md#準備)で `$project` と `$assets` を設定します。
 
 ```powershell
-cargo sashiko --project $project qa quick --assets $game --output "$taskRun/scan" --json
-if ($LASTEXITCODE) { throw "Check the QA verdict" }
-cargo sashiko --project $project qa replay "$taskRun/scan" --from 36 --frames 2 --assets $game --output "$taskRun/detail" --json
-cargo sashiko qa summary "$taskRun/detail" --json
-cargo sashiko qa issues "$taskRun/scan" --limit 5 --json
+cargo sashiko --project $project qa list --json
+cargo sashiko --project $project qa run cut --assets $assets --api d3d12 --output "$taskRun/cut" --json
+cargo sashiko qa summary "$taskRun/cut" --json
 ```
-
-`qa run step` では[カメラ切り替えのシナリオ](../../examples/echoes-of-the-valley/qa/step.toml)を実行できます。`qa open` は対話セッションを開きます。`qa status --session ID` などで続け、最後に `qa close --session ID` を呼びます。`--output` には素材の外の新しいディレクトリを使います。リポジトリ内では `--issue ID` で課題別の保存先も使えます。
-
-`REVIEW` は観察が必要な候補です。`FAIL` と `UNVERIFIED` は終了コード 2 です。判定・未観察の項目と比較条件を併せて確認します。[画素からの調査](visual-qa.md)と [PNG の許容差による合否判定](../development/testing.md#png-diff)を用途に応じて使います。`qa diff BEFORE.png AFTER.png OUT` は後者を実行します。
-
-同じ素材を[性能計測](profiling.md)や[配布](packaging.md)にも使えます。
 
 ## プロファイルを収録する
 
 ```powershell
-cargo sashiko --project $project profile run valley-tour --assets $game --api d3d12 --frames 240 --warmup 60 --output "$taskRun/frames" --json
+cargo sashiko --project $project profile run motion --assets $assets --api d3d12 --frames 240 --warmup 60 --output "$taskRun/frames" --json
 cargo sashiko profile summary "$taskRun/frames" --json
 cargo sashiko profile slow "$taskRun/frames" --top 3 --json
 cargo sashiko profile timeline "$taskRun/frames" --json
 ```
 
-`profile run NAME` は既定の `frame`、比較用の `--mode baseline`、ゾーン収録の `--mode tracy` を選べます。`--memory` は別収録で使います。`profile compare RUN_A RUN_B` の `conditions_changed` が空かを確認してから数値を比較します。収録済みのデータはプロジェクトを指定せずに読めます。独自のゲームが出力した FrameReport は [`profile index`](profiling.md#frame-profiling) に渡せます。
+`profile run NAME` は既定の `frame`、比較用の `--mode baseline`、対応プロジェクトではゾーン収録の `--mode tracy` を選べます。`--memory` は別収録で使います。`profile compare RUN_A RUN_B` の `conditions_changed` が空かを確認してから数値を比較します。収録済みのデータはプロジェクトを指定せずに読めます。独自のゲームが出力した FrameReport は [`profile index`](profiling.md#frame-profiling) に渡せます。
 
 ## ゲームの配布物を作る
 
 ```powershell
 cargo sashiko --project verification/scenes/animation package --output "$taskRun/lab" --json
-cargo sashiko --project $project package --output "$taskRun/release" --json
 ```
 
-`artifact` は配布ファイルまたはディレクトリです。上の二つの Windows 用レシピは素材の準備、ビルド、内容検査と ZIP の作成まで行います。既存の配布物を上書きしないよう、新しい出力先を選びます。前回の入力を再利用するときは、同じ課題で保存した固定入力のある場所に `-- --offline` を指定できます。
+`artifact` は配布ファイルまたはディレクトリです。上の Windows 用レシピは素材の準備、ビルド、内容検査と ZIP の作成まで行います。既存の配布物を上書きしないよう、新しい出力先を選びます。
 
 ## 自分のゲームに設定を追加する
 
@@ -130,6 +111,6 @@ backends = ["d3d12", "vulkan"]
 | `qa` | `features`、`default`、`scenarios` の名前と TOML の対応を宣言します。`quick`、`tape` は任意です。ホストは QA の検査・保存・再生プロトコルに対応する必要があります。 |
 | `profile` | `modes` はモードごとの Cargo 機能、`presets` は名前と入力レシピの対応です。レシピの `args` はゲーム固有引数、`inputs` は追加ファイルです。`assets = "package"` は配布一覧、既定の `tree` は素材ツリーを識別します。 |
 
-[谷の設定](../../examples/echoes-of-the-valley/sashiko.toml)を参照してください。ゲーム固有の QA 入力や計測引数をツール本体に追加する必要はありません。映像を出す QA ホストと計測用ホストにはそれぞれ専用のプロトコルがあります。制作ツールをビルドしただけで任意のゲームに計装が加わることはありません。
+[小さなシーンの設定](../../verification/scenes/frame/sashiko.toml)を参照してください。ゲーム固有の QA 入力や計測引数をツール本体に追加する必要はありません。映像を出す QA ホストと計測用ホストにはそれぞれ専用のプロトコルがあります。制作ツールをビルドしただけで任意のゲームに計装が加わることはありません。
 
 Sashiko のチェックアウト外で素材グラフを使うと、実体のある入力からプロジェクト内の `.sashiko/` にキャッシュを作ります。Git ワークツリー間の共有は Sashiko のソース内で使い、`cook --local` でローカルに限定できます。プロジェクトのソース、外部ツールを置く `.tools/`、生成物の `target/`・`task-runs/` は分けて管理します。

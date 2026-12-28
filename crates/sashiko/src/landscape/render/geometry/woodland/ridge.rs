@@ -18,10 +18,10 @@ pub(super) struct Crown {
     top: f32,
 }
 impl Crown {
-    pub(super) fn new(mesh: &Mesh, height: f32) -> Self {
+    pub(super) fn new(mesh: &Mesh, skyline: &Mesh, height: f32) -> Self {
         let mut square = 0_f32;
         let mut top = 0_f32;
-        for v in &mesh.vertices {
+        for v in mesh.vertices.iter().chain(&skyline.vertices) {
             let p = v.position;
             square = square.max(p.x() * p.x() + p.z() * p.z());
             top = top.max(p.y());

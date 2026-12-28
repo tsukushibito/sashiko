@@ -6,7 +6,9 @@ use super::{
 };
 use sashiko_authoring::EditHistory;
 use sashiko_vegetation_cook::{
+    Mesh,
     cook::{Canopy, CookedTree, TreeSource, cook_tree},
+    cooked::woodland::{branch::Library, volume::Volumes},
     herb::{self, HerbAsset, HerbSkeleton},
     tree::{Segment, TreeAsset, TreeBuilder, TreeSkeleton, pine, woodland},
 };
@@ -42,7 +44,7 @@ pub struct TreePreview {
     pub tree: Skeleton,
     pub asset: TreeAsset,
     pub canopy: Canopy,
-    pub lobes: Option<[sashiko_vegetation_cook::Mesh; 2]>,
+    pub lobes: Option<Volumes>,
     pub maps: Arc<Maps>,
 }
 pub enum Skeleton {
@@ -87,6 +89,18 @@ pub struct HerbPreview {
     pub asset: HerbAsset,
     pub maps: HerbMaps,
 }
+
+// Frame a shoot from its local growth axis before expansion. The
+// archive and the editable tree share these forms, not a species label.
+fn shoot_span(library: &Library) -> f32 {
+    library
+        .branches
+        .iter()
+        .flat_map(|b| &b.levels[0].vertices)
+        .map(|v| v.position.y())
+        .fold(0.01, f32::max)
+}
+
 impl Preview {
     pub fn matches(&self, doc: &Document) -> bool {
         match (self, doc) {
@@ -103,7 +117,23 @@ impl Preview {
             Self::Grass(g) => g.mesh.height,
             Self::Tree(t) => t.asset.height,
             Self::Herb(h) => h.asset.height,
-            Self::Imported(t) => t.model.canopy.height(),
+            Self::Imported(t) => t
+                .woodland
+                .as_ref()
+                .map_or_else(|| t.model.canopy.height(), |w| w.height),
+        }
+    }
+    pub fn woodland_foliage(&self) -> Option<(&Mesh, f32)> {
+        match self {
+            Self::Tree(t) => {
+                let library = &t.tree.specimen()?.library;
+                Some((&t.asset.lods[0].foliage, shoot_span(library)))
+            }
+            Self::Imported(t) => {
+                let span = t.woodland.as_ref()?.shoot_span;
+                Some((&t.model.parts[1].levels[0], span))
+            }
+            _ => None,
         }
     }
     pub fn canopy(&self) -> Option<&Canopy> {
@@ -116,7 +146,7 @@ impl Preview {
 
     /// Only an editable specimen owns the original. Imported woodland
     /// snapshots have the same game levels but no editing controls.
-    pub fn lobes(&self) -> Option<&[sashiko_vegetation_cook::Mesh; 2]> {
+    pub fn lobes(&self) -> Option<&Volumes> {
         match self {
             Self::Tree(t) => t.lobes.as_ref(),
             Self::Imported(t) => t.woodland.as_ref().map(|w| &w.lobes),
@@ -213,10 +243,13 @@ impl PreviewCache {
             return Err(sashiko_vegetation_cook::Error::Cancelled.into());
         }
         let canopy = cook_tree(TreeSource::Generated(&asset, maps.surfaces()))?.canopy;
-        let lobes = if maps.woodland {
+        let lobes = if let Some(specimen) = tree.specimen() {
             let l = &asset.lods[2];
             Some(sashiko_vegetation_cook::cooked::woodland::volume::build(
-                &canopy, &l.wood, &l.foliage,
+                &canopy,
+                &l.wood,
+                &l.foliage,
+                specimen.library.shoot_count(),
             )?)
         } else {
             None

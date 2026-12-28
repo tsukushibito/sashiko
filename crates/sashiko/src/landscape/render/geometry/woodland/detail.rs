@@ -33,7 +33,10 @@ impl Budget {
         const DISTANT: f32 = 2_000_000.;
         const CLOSE: f32 = 860_000.;
         let room = DISTANT - (DISTANT - CLOSE) * close * close;
-        (room / self.triangles.max(room)).sqrt().max(0.65)
+        // Keep a floor for the nearest silhouettes, but allow a full
+        // stand behind a detailed tree to use its smaller spray meshes.
+        // At 40% radius the area is still 16% of an unpressured view.
+        (room / self.triangles.max(room)).sqrt().max(0.40)
     }
 
     fn density(&self) -> f32 {
@@ -112,7 +115,9 @@ mod tests {
         b.observe(1.);
         assert!((b.reach() - 0.5_f32.sqrt()).abs() < 1e-5);
         b.count(2., 1_500_000);
-        assert_eq!(b.reach(), 0.65);
+        assert!((b.reach() - (860_000_f32 / 3_220_000.).sqrt()).abs() < 0.00001);
+        b.count(2., 3_000_000);
+        assert_eq!(b.reach(), 0.4);
     }
 
     #[test]

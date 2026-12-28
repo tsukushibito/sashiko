@@ -39,9 +39,10 @@ Texture2D<float4> opaque_sun : register(t24);
 
 struct Output {
     float4 hdr : SV_Target0;
+    float4 reactive : SV_Target1;
 #ifdef SASHIKO_QUALITY
-    float4 token : SV_Target1;
-    float4 sun : SV_Target2;
+    float4 token : SV_Target2;
+    float4 sun : SV_Target3;
 #endif
     float z : SV_Depth;
 };
@@ -96,13 +97,19 @@ Output main(float4 position : SV_Position) {
     float3 delta=fog_ray(uv);
     float3 v=-normalize(delta);
     float distance_m=length(delta)*view_depth(min(surface,z));
-    float3 p=eye.xyz-v*distance_m;
+    float3 relative=-v*distance_m;
+    float3 p=eye.xyz+relative;
     float strain=min(2.,(length(ddx(layer.xy))+length(ddy(layer.xy)))*5.);
-    float footprint=min(1.,max(length(ddx(p)),length(ddy(p))));
-    float3 geometric=cross(ddx(p),ddy(p));
+    // Differentiate before adding the eye, to retain the submillimetre
+    // differences used by the normal when the origin is kilometres away.
+    float3 dx=ddx(relative),dy=ddy(relative);
+    float footprint=min(1.,max(length(dx),length(dy)));
+    float3 geometric=cross(dx,dy);
+    float texel_size=sqrt(length(geometric));
     geometric*=rsqrt(max(dot(geometric,geometric),1e-24));
     Output o;
     o.z=water ? surface:z;
+    o.reactive=0.;
     o.hdr=bed_color.Load(at);
 #ifdef SASHIKO_QUALITY
     o.token=opaque_token.Load(at);
@@ -140,36 +147,63 @@ Output main(float4 position : SV_Position) {
         return o;
     }
     bool river=layer.w<0.;
-    float mud=saturate(river ? -layer.w-1. : layer.w);
+    float mud=saturate(river ? weather.w : layer.w);
     float visibility=surface_visibility(p);
 #ifdef SASHIKO_QUALITY
     uint id=uint(river?inspection.x:inspection.y);
     o.token=float4(uint4(id,id>>8,id>>16,id>>24)&255u)/255.;
     o.sun=quality_sun;
 #endif
-    Ripples w=ripples(p,layer,distance_m,footprint,strain,size);
+    // At oblique angles a pixel spans several waves in only one direction.
+    // Retain the resolved transverse detail. Depth edges keep the full filter.
+    float span=river ? min(footprint,max(footprint*0.19,1.14*texel_size)):footprint;
+    Ripples w=ripples(p,layer,distance_m,span,strain,size);
+    // A sloping rapid reflects across its free surface. Use derivatives
+    // only inside a continuous face. Never take the bank as the wave slope.
+    if(river && abs(geometric.y)>0.90) {
+        float2 incline=geometric.xz/geometric.y;
+        float support=smoothstep(0.91,0.99,abs(geometric.y))*smoothstep(0.02,0.09,layer.z);
+        w.normal=normalize(w.normal+float3(incline.x,0.,incline.y)*support);
+    }
     float3 n=w.normal;
     float3 bent;
     float f=dielectric(-v,n,absorption.w,bent);
     float path;
-    float2 hit;
-    float3 bottom=through_water(p,bent,uv,layer.z,distance_m,size,path,hit);
+    float2 bed_xz;
+    float3 bottom=through_water(p,bent,-v,uv,layer.z,distance_m,size,path,bed_xz);
     float3 sigma_s=scattering.xyz+silt_s.xyz*mud;
     float3 sigma_t=extinction(absorption.xyz,scattering.xyz,silt_a.xyz,silt_s.xyz,mud);
     float3 trans=beer(sigma_t,path);
+    // The bed ray can hit a submerged boulder or a higher gravel bar
+    // before the terrain. Trace the light to that same depth. The slope
+    // limit matches the depth-to-distance conversion in through_water.
+    float object_depth=path*max(0.22,-bent.y);
     // Incident sunlight also traverses the surface before reaching the bed.
     float sun_y=saturate(sun_wind_x.y);
-    float lighting_depth=layer.z*rsqrt(max(1.-(1.-sun_y*sun_y)/(absorption.w*absorption.w),0.01));
+    float lighting_depth=object_depth*rsqrt(max(1.-(1.-sun_y*sun_y)/(absorption.w*absorption.w),0.01));
     float3 incoming=beer(sigma_t,lighting_depth);
     float sun_strength=visibility*sun_y*(1.-smoothstep(0.32,0.94,slab.z));
-    float focus=saturate(layer.z*15.)*(1.-smoothstep(0.48,1.7,layer.z))*(1.-mud);
-    float caustic=clamp(w.convergence*layer.z*0.35,-0.19,0.32)*focus*sun_strength;
+    float focus=saturate(object_depth*15.)*(1.-smoothstep(0.48,1.7,object_depth))*(1.-mud);
+    float caustic=clamp(w.convergence*object_depth*0.35,-0.19,0.32)*focus*sun_strength;
+    if(river && sun_strength>0. && footprint<0.065 && focus>0.) {
+        float2 source=bed_xz+sun_wind_x.xz*(lighting_depth/absorption.w);
+        caustic+=bed_focus(source,layer.xy,object_depth,footprint)*focus*sun_strength*min(1.,scattering.w);
+    }
     bottom*=incoming*(0.98+caustic);
     float3 ambient=diffuse.rgb+light_wind_z.rgb*(0.24*sun_y*visibility);
     float3 scatter=ambient*(1.-trans)*sigma_s/max(sigma_t,0.00001)*0.31;
     float3 reflected=reflection(p,v,reflect(-v,n),w,visibility,distance_m,size);
-    float3 color=lerp(bottom*trans+scatter,reflected,f);
+    // The bed pass estimates outgoing diffuse radiance for the incident
+    // irradiance. Correct the water-to-air leg only. The reflected scene
+    // and bubbles on the surface are both seen from air.
+    float3 color=(bottom*trans+scatter)*leaving_transmission(absorption.w,f)+reflected*f;
     color=lerp(color,ambient*0.83,saturate(w.froth));
+    // The opaque geometry and static bed keep their camera vectors. Shorten
+    // history where a moving crest exposes another part of the reflection.
+    float activity=saturate(0.36*length(layer.xy)+2.1*length(n.xz)+w.froth);
+    float confidence_loss=(0.072+0.30*activity+0.22*w.froth)*
+        (1.-smoothstep(0.035,0.16,span))*smoothstep(0.004,0.070,layer.z);
+    if(debug==0 && river)o.reactive.x=saturate(confidence_loss*scattering.w);
     // A wet grain can interrupt a millimetre film at the waterline.
     if(layer.z<0.012 && distance_m<16.){
         float4 chart=substrate.w>0. ? bank_chart.SampleLevel(linear_clamp,land_uv(p).xy,0.):0.;
@@ -181,7 +215,13 @@ Output main(float4 position : SV_Position) {
         margin+=reflected*min(f,0.36)*0.59;
         color=lerp(margin,color,lerp(edge,1.,smoothstep(0.008,0.012,layer.z)));
     }
-    if(debug==1)color=lerp(float3(0.015,0.045,0.092),float3(0.12,0.86,0.93),saturate(sqrt(layer.z*3.)));
+    if(debug==1){
+        // Preserve the millimetre-film scale for pools. A 33 cm upper
+        // bound hid the deeper reaches and the bed below a bridge.
+        float range_m=river ? 1.5 : 1./3.;
+        float level=saturate(sqrt(layer.z/range_m));
+        color=lerp(float3(0.015,0.045,0.092),float3(0.12,0.86,0.93),level);
+    }
     if(debug==2 || debug==3)color=float3(0.085,0.52,0.72);
     if(debug==4)color=lerp(float3(0.035,0.12,0.19),float3(0.82,0.33,0.056),mud);
     if(debug==5)color=reflected*f;

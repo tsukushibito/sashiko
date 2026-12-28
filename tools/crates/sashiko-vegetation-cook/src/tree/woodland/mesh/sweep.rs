@@ -106,20 +106,22 @@ impl Sweep<'_> {
         if l.root {
             return;
         }
-        let thin = l.order > 1 || (l.order > 0 && self.d.species == Species::Sugi);
+        let cedar = self.d.species == Species::Sugi;
+        let thin = l.order > 1 || (l.order > 0 && cedar);
         let (sides, step) = if l.order == 0 {
-            [(160, 1), (40, 2), (6, 4)][self.lod]
-        } else if thin {
-            if self.lod == 2 || self.lod == 1 && l.order == 2 && !l.start.is_multiple_of(3) {
-                if let Some(p) = self.tree.bones[l.start].parent {
-                    let base = self.anchors[p];
-                    self.anchors[l.start..l.start + l.count].fill(base);
-                }
-                return;
-            }
-            [(6, 1), (3, 3)][self.lod]
+            [(160, 1), (40, 2), (6, if cedar { 4 } else { 2 })][self.lod]
+        } else if cedar {
+            // A cedar branch sags before its leader rises. Keep the same
+            // bend in the two reductions, even on the side away from view.
+            [(6, 1), (3, 3), (3, 3)][self.lod]
+        } else if l.order == 2 {
+            // Keep the elbow and the actual insertion of every lateral. A
+            // single ribbon to the first bud used to cut across the fork.
+            [(6, 1), (3, 1), (3, 2)][self.lod]
         } else {
-            [(16, 1), (6, 1), (3, 4)][self.lod]
+            // Reduce the circumference first: skipping growth intervals
+            // straightens the silhouette, especially in an open crown.
+            [(16, 1), (6, 1), (3, 1)][self.lod]
         };
         let bones = &self.tree.bones[l.start..l.start + l.count];
         let stem = l.order == 0;
@@ -178,11 +180,13 @@ impl Sweep<'_> {
             }
         }
         let added = if joint.is_some() { 3 } else { 0 };
-        // Keep the collar and one straight span. The younger branches
-        // only need the extra sections at the closest level.
+        // Beyond the collar, match the LOD 1 curve on the large boughs.
+        // A chord between knot positions alone still has hard corners.
         let splits = if joint.is_some() {
             [4, 2][self.lod]
-        } else if self.lod == 0 && l.order == 2 && self.d.species != Species::Sugi {
+        } else if (!cedar && l.order == 1)
+            || (self.lod == 0 && l.order == 2 && self.d.species != Species::Sugi)
+        {
             2
         } else {
             1
@@ -324,6 +328,110 @@ impl Sweep<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_preserves_the_bark_sweeps_but_replaces_the_twig_strips() {
+        use sashiko_vegetation::{
+            cooked::woodland::volume,
+            model::{Canopy, GUTTER},
+        };
+        for species in Species::ALL {
+            let d = species.design();
+            let original = Original::generate(&d, || false).unwrap();
+            let mut scaffold = Mesh::default();
+            bake(&mut scaffold, &d, &original.tree, 2);
+            let level = mesh::build(&original, 2).unwrap();
+            let canopy = Canopy {
+                center: Vec3::Y * (d.height_m * 0.5),
+                size: [d.crown_m * GUTTER, d.height_m * GUTTER],
+                color: vec![0; Canopy::map_bytes()],
+                normal_depth: vec![0; Canopy::map_bytes()],
+                relief: Mesh::default(),
+            };
+            let shoots = original.clusters.iter().map(|f| f.shoots.len()).sum();
+            let lobes = volume::build(&canopy, &level.wood, &level.foliage, shoots).unwrap();
+            assert!(lobes.errors[0] > 0. && lobes.errors.windows(2).all(|e| e[1] > e[0]));
+            if species != Species::Sugi {
+                assert_eq!(lobes.leaves.indices.len(), 3 * shoots);
+                for leaves in [&level.foliage, &lobes.leaves] {
+                    for triangle in leaves.indices.as_chunks::<3>().0 {
+                        let [a, b, c] = triangle.map(|i| leaves.vertices[i as usize]);
+                        let face = (b.position - a.position).cross(c.position - a.position);
+                        assert!(face.dot(a.normal + b.normal + c.normal) > 0., "{species:?}");
+                    }
+                }
+                assert!(volume::build(&canopy, &level.wood, &level.foliage, shoots + 1).is_err());
+            }
+            assert_eq!(
+                lobes.wood.vertices.len(),
+                scaffold.vertices.len(),
+                "{species:?}"
+            );
+            assert_eq!(lobes.wood, scaffold);
+            assert!(lobes.wood.vertices.len() < level.wood.vertices.len());
+            let [middle, far, skyline] = lobes.triangles();
+            assert!(skyline < far);
+            assert!(middle < level.triangles() && middle > far && far < 1_400);
+            if species != Species::Sugi {
+                for (mesh, small) in [
+                    (&lobes.leaves, true),
+                    (&lobes.distant, false),
+                    (&lobes.skyline, false),
+                ] {
+                    assert!(mesh.vertices.iter().all(|v| {
+                        let [u, w] = v.uv;
+                        w >= 0.5 && (u >= 0.5) == small
+                    }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_broadleaf_sweeps_follow_the_original_elbows_and_attachment_points() {
+        for species in [Species::Konara, Species::Arakashi, Species::Yamatsutsuji] {
+            for design in species.design().habitats() {
+                let tree = branches::grow(&design);
+                let mut wood = Mesh::default();
+                let anchors = bake(&mut wood, &design, &tree, 2);
+                let mut offset = sashiko_vegetation::cooked::woodland::facets::stem(&wood)
+                    .vertices
+                    .len();
+                for l in tree.limbs.iter().filter(|l| !l.root && l.order > 0) {
+                    let stride = if l.order == 1 { 1 } else { 2 };
+                    let parent = tree.bones[l.start].parent.unwrap();
+                    let knots = &tree.bones[l.start..l.start + l.count];
+                    let points = std::iter::once(anchors[parent])
+                        .chain(knots.chunks(stride).map(|bones| bones.last().unwrap().tip));
+                    for (index, p) in points.enumerate() {
+                        if l.order == 1 && index >= 2 {
+                            let at = |k: usize| {
+                                if k == 0 {
+                                    anchors[parent]
+                                } else {
+                                    knots[k - 1].tip
+                                }
+                            };
+                            let mid = curved(&at, index, l.count, 0.5).0;
+                            let row = &wood.vertices[offset..offset + 4];
+                            let center = (row[0].position + row[1].position + row[2].position) / 3.;
+                            assert!((center - mid).length() < 1e-5);
+                            offset += 4;
+                        }
+                        let row = &wood.vertices[offset..offset + 4];
+                        assert_eq!(row[0].position, row[3].position);
+                        let center = (row[0].position + row[1].position + row[2].position) / 3.;
+                        assert!((center - p).length() < 1e-5);
+                        offset += 4;
+                    }
+                }
+                assert_eq!(offset, wood.vertices.len());
+                for f in &tree.fans {
+                    assert!((anchors[f.anchor] - f.base).length() < 1e-5);
+                }
+            }
+        }
+    }
 
     #[test]
     fn curved_branches_preserve_forks_and_share_the_tangent_at_every_anchor() {

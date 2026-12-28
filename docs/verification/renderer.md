@@ -634,7 +634,7 @@ Visibility Buffer の比較対象の色は成分ごとの差が 0.002 以内だ�
 
 ### 視錐台内の判定と画素差
 
-[谷の短縮検査](../../examples/echoes-of-the-valley/qa/quick.toml)の往復を各 100 フレーム再生した。
+[谷の短縮検査](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/qa/quick.toml)の往復を各 100 フレーム再生した。
 初回は履歴を作るため、表は 2～100 枚目の延べインスタンス数。
 保留分の内訳は同じフレームに復帰した列と、最終的に除外した列の和になる。
 判定対象数は解像度による LOD の違いも含む。
@@ -665,7 +665,7 @@ D3D12 の 3 画素と Vulkan の 8 画素で、すべて `terrain/2/4` 上の FP
 
 ### 大岩の裏から横へ移動する場面
 
-[大岩の経路](../../examples/echoes-of-the-valley/qa/occlusion.toml)を 640×360 で再生した。
+[大岩の経路](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/qa/occlusion.toml)を 640×360 で再生した。
 両 API の 30、31 枚目の件数は一致した。30 枚目は大岩が視界の大半を占めている。
 31 枚目はカメラの履歴を保って左へ 3.5 m 移動し、新たに見える物体をそのフレームで描いた。
 
@@ -702,7 +702,7 @@ CPU は描画準備の `render_preparation_ms`、GPU は提示を含まない `g
 境界箱と間接命令の入力も加わり、`upload_bytes` の中央値は 1,366 から 1,488 KiB になった。
 各回で GPU、CPU とも対象全フレームの時間を集計でき、計測区間中のウィンドウは常にフォーカスを維持した。
 
-再現には [谷のゲーム資産](../guides/assets.md#残響の谷)を生成し、[森林負荷試験](../../examples/echoes-of-the-valley/docs/rendering.md#forest-trial)用の
+再現には [谷のゲーム資産](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/docs/guides/assets.md#残響の谷)を生成し、[森林負荷試験](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#forest-trial)用の
 10 万 2,400 本の配置を `valley-forest` で追加する。以下の通常ツアーの例で API ごとに
 無効、有効、有効、無効の順を 2 巡する。森林飛行は上記のプリセットに置き換え、
 `--frames 960` で 1 巡する。出力先は毎回変える。
@@ -721,7 +721,7 @@ cargo sashiko --project $project --json profile compare "$taskRun/off" "$taskRun
 
 ### 提示ごとに完了を待つ GPU 計測
 
-大岩付近の時間は[レビューの GPU 計測](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)で調べる。
+大岩付近の時間は[レビューの GPU 計測](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)で調べる。
 画面を読み戻さず、画角 58°、1920×1080、`--froxel balanced` のまま、無効、有効、有効、無効の順に計測する。
 大岩の手前と左へ移動した位置を 240 枚ずつ維持し、それぞれの先頭 30 枚を除く。
 ゲームの QA とは解像度や近面の距離が異なるため、上の除外率をこの計測には当てはめない。
@@ -866,7 +866,7 @@ Vulkan ray query の反射は 0.0001。両構成で 3 件ずつ合格。
 ## Visibility Buffer と Forward+ の比較
 
 `sashiko-xs7n.5`。[描画経路](../design/materials.md#visibility-buffer)と
-[実行引数](../../examples/echoes-of-the-valley/docs/rendering.md#標準描画の方式を選ぶ)を参照。
+[実行引数](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#標準描画の方式を選ぶ)を参照。
 上の比較条件で再クックし、同一ビルド（exe の SHA-256 先頭 16 桁 `65faad879aaf47f4`）、
 同一ルートで `valley-tour` と `valley-visibility` を交互に 3 組ずつ測った。
 2 巡目は API の順を、各 API の 2 巡目と D3D12 の 3 巡目は方式の順を反転した。
@@ -984,7 +984,7 @@ D3D12 の起動・終了、外部デバイス、テクスチャ共有、ウィ�
 
 ### 谷の経路
 
-[岩の材質を切り替える手順](../../examples/echoes-of-the-valley/docs/rendering.md#boulder-material)で
+[岩の材質を切り替える手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#boulder-material)で
 `0e34ee2f` の同一ビルド（実行ファイルの SHA-256 先頭 16 桁 `44d09b9134ad6d83`）を使った。
 上記の経路、機材、解像度、VSync と同じ。`valley-tour`（Forward+ 自動）、
 `valley-visibility`（Visibility Buffer 自動）、`valley-visibility-full`（同じ方式で元の材質に固定）
@@ -1195,7 +1195,7 @@ CPU試験で形式・ステージ・境界が不正なバイナリの拒否と�
 
 現在の[単独実行手順](../development/renderer-examples.md#effects-scenes)では `effects-scenes` の `post` を使う。分離前後に同じ共通シェーダーを使い、Vulkan と D3D12 で通常・`--sky`・`--off` を撮影した。各 API 内で 3 枚とも PNG が一致し、開発検証を有効にした実機テストでも半精度画素の検査を通過した。
 
-`sashiko-hqs8`。Windows、RTX 3060、1920×1080、release。比較元は `ecd99b7f`。変更後は「残響の谷」の標準設定。昼間の歩行中は時間的 AA、動体速度、大気・雲、VFX、GTAO、ブルーム、色調、自動露出、シャープニングを使用する。[表示設定と検証シーン](../../examples/echoes-of-the-valley/docs/rendering.md#camera-post)・[描画順](../design/vulkan.md#camera-post)
+`sashiko-hqs8`。Windows、RTX 3060、1920×1080、release。比較元は `ecd99b7f`。変更後は「残響の谷」の標準設定。昼間の歩行中は時間的 AA、動体速度、大気・雲、VFX、GTAO、ブルーム、色調、自動露出、シャープニングを使用する。[表示設定と検証シーン](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#camera-post)・[描画順](../design/vulkan.md#camera-post)
 
 `capture,editor` で `--tour --stride 2 --frames 360 --mute --gpu-profile`。各 API で新旧を 3 回ずつ実行し、2 回目は順序を反転。毎回先頭 120 枚を除いた計 720 枚ずつの描画 Graph の GPU 時間を集計した。全走行で 720 tick、地形公開 12 回、同じ終点。開発検証、キャプチャー、提示待ちは計測に含まない。
 
@@ -1216,7 +1216,7 @@ CPU試験で形式・ステージ・境界が不正なバイナリの拒否と�
 
 ## GPU VFX の画質・容量・負荷
 
-`sashiko-m4n1`。Windows、RTX 3060、ドライバー 610.88、1920×1080、release。[サンプルと再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[描画設計](../design/vulkan.md#game-vfx)
+`sashiko-m4n1`。Windows、RTX 3060、ドライバー 610.88、1920×1080、release。[サンプルと再現手順](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[描画設計](../design/vulkan.md#game-vfx)
 
 「残響の谷」の `capture,editor` で `--tour --stride 2 --frames 360 --mute --gpu-profile` を使用した。時間的 AA と体積雲を有効にし、`--no-vfx` の有無を各 3 回比較した。2 組目は起動順を逆にした。各回の先頭 120 枚を除く計 720 枚ずつの描画 Graph の GPU 時間で、提示待ちと画面保存は含まない。開発検証は無効。全実行で 720 tick、地形公開 12 回、同じプレイヤー位置になった。
 

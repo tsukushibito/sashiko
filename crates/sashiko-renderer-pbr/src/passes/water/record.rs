@@ -11,6 +11,7 @@ pub(crate) struct WaterFrame<'a> {
     pub(super) levels: BufferHandle,
     pub(super) mesh: crate::mesh::Mesh,
     pub(crate) depth: ImageView,
+    pub(crate) reactive: ImageView,
     info: ImageView,
     screen_reflections: bool,
     shore: ImageView,
@@ -136,7 +137,11 @@ impl WaterPrograms {
             return Err(GraphError::invalid_input("water mesh layout mismatch"));
         }
         let terrain = g.import_image(LAND, surface.terrain)?;
-        let terrain = g.image_view(terrain, 0, 0)?;
+        let terrain = if surface.reflection_window.is_some() {
+            g.sampled_image_view(terrain, 0, 2)?
+        } else {
+            g.image_view(terrain, 0, 0)?
+        };
         let substrate = if let Some(b) = surface.bank {
             let chart = g.import_image(CHART, b.chart)?;
             let relief = g.import_image(RELIEF, b.relief)?;
@@ -243,6 +248,7 @@ impl WaterPrograms {
             levels,
             mesh,
             depth,
+            reactive: image(g, REACTIVE, ImageDesc::rgba8(w, h))?,
             info,
             shore,
             terrain,
@@ -295,12 +301,13 @@ impl WaterFrame<'_> {
         };
         let color = image(g, COLOR, ImageDesc::rgba16_float(w, h))?;
         let depth = image(g, DEPTH, ImageDesc::depth32(w, h))?;
-        let mut colors = [clear(color, [0.; 4]); 3];
+        let mut colors = [clear(color, [0.; 4]); 4];
+        colors[1] = clear(self.reactive, [0.; 4]);
         let mut qa = [hdr; 2];
         if let Some((opaque, finals)) = capture {
             for i in 0..2 {
                 qa[i] = g.image_view(opaque[i], 0, 0)?;
-                colors[i + 1] = clear(g.image_view(finals[i], 0, 0)?, [0.; 4]);
+                colors[i + 2] = clear(g.image_view(finals[i], 0, 0)?, [0.; 4]);
             }
         }
         let args = bindings([
@@ -330,7 +337,11 @@ impl WaterFrame<'_> {
             Sample(qa[0]),
             Sample(qa[1]),
         ]);
-        let outputs = if capture.is_some() { 3 } else { 1 };
+        let (outputs, inputs) = if capture.is_some() {
+            (4, &args[..])
+        } else {
+            (2, &args[..args.len() - qa.len()])
+        };
         g.raster(
             RESOLVE,
             RasterAttachments {
@@ -338,13 +349,7 @@ impl WaterFrame<'_> {
                 depth: Some(clear(depth, 1.)),
                 color_resolves: &[],
             },
-            |pass| {
-                pass.draw_fullscreen(
-                    &p.resolve,
-                    &args[..22 + outputs],
-                    RasterConstants::default(),
-                )
-            },
+            |pass| pass.draw_fullscreen(&p.resolve, inputs, RasterConstants::default()),
         )?;
         Ok((color.image(), depth.image()))
     }

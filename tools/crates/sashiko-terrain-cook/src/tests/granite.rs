@@ -1,7 +1,7 @@
 use super::document;
 use crate::{
     TerrainCook,
-    granite::{RockPin, RockRecipe},
+    granite::{PROTOTYPES, RIVER_STONES, RockPin, RockRecipe},
 };
 use sashiko_math::Vec3;
 use sashiko_terrain::{RockKind, RockPose};
@@ -81,7 +81,7 @@ fn reject_dangling_anchors_before_generating_textures() {
         vec![pin, pin],
         vec![RockPin { id: 0, ..pin }],
         vec![RockPin {
-            prototype: 12,
+            prototype: RIVER_STONES.end as u16,
             ..pin
         }],
         vec![RockPin {
@@ -98,6 +98,30 @@ fn reject_dangling_anchors_before_generating_textures() {
         });
         assert!(doc.validate().is_err());
     }
+}
+
+#[test]
+fn stream_anchors_extend_the_library_only_while_referenced() {
+    let mut doc = document();
+    doc.bedrock.get_or_insert_default().rocks = Some(RockRecipe {
+        pins: vec![example()],
+        ..Default::default()
+    });
+    let normal = TerrainCook::new(doc.clone()).unwrap();
+    let count = |c: &TerrainCook| c.rocks().unwrap().library.prototypes.len();
+    assert_eq!(count(&normal), PROTOTYPES);
+    let mut reach = doc.clone();
+    let pin = &mut reach.bedrock.as_mut().unwrap().rocks.as_mut().unwrap().pins[0];
+    pin.prototype = (RIVER_STONES.end - 1) as u16;
+    let river = normal.update(reach).unwrap().cooked;
+    assert_eq!(count(&river), RIVER_STONES.end);
+    river.rocks().unwrap().library.validate().unwrap();
+    let restored = river.update(doc).unwrap().cooked;
+    assert_eq!(count(&restored), PROTOTYPES);
+    assert_eq!(
+        restored.rocks().unwrap().instances,
+        normal.rocks().unwrap().instances
+    );
 }
 
 #[test]

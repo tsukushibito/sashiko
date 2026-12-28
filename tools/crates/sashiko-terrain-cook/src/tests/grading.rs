@@ -154,8 +154,8 @@ fn reserve_channels_masks_and_protected_work_even_when_cutting() {
             },
             effect: TerrainEffect::River {
                 levels: vec![1., 1.],
-                depth: 0.3,
-                speed: 0.75,
+                depth: 0.3.into(),
+                speed: 0.75.into(),
             },
         },
     );

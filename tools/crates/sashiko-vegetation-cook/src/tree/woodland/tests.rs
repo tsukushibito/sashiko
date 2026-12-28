@@ -36,7 +36,15 @@ fn each_reduced_blade_starts_on_a_distinct_original_node() {
                 if lod == 1 {
                     // Counts of retained leaves on a twig are three or four.
                     for start in 0..12 {
-                        let group = mesh::small_leaves(&form, id, start);
+                        let group: Vec<_> = mesh::small_leaves(&form, id, start, species).collect();
+                        assert_eq!(
+                            group.len(),
+                            if species == Species::Yamatsutsuji {
+                                8
+                            } else {
+                                12
+                            }
+                        );
                         for (j, blade) in group.iter().copied().enumerate() {
                             assert!(original.iter().any(|&b| std::ptr::eq(b, blade)));
                             assert!(group[..j].iter().all(|&b| !std::ptr::eq(b, blade)));
@@ -85,9 +93,10 @@ fn crowns_share_a_skeleton_across_all_lods() {
         assert!(levels[0] > levels[1] && levels[1] > levels[2]);
         assert!(levels[0] < 1_400_000 && levels[1] < 300_000);
         let limit = match species {
-            Species::Konara | Species::Arakashi => 45_000,
+            Species::Konara => 54_000,
+            Species::Arakashi => 68_000,
             Species::Sugi => 26_000,
-            Species::Yamatsutsuji => 13_000,
+            Species::Yamatsutsuji => 14_500,
         };
         assert!(levels[2] < limit);
         let top = tree.asset.lods[0]
