@@ -37,6 +37,28 @@ pub struct Transform {
     pub(super) normal: [[f32; 4]; 3],
 }
 
+/// Exact transform and instance controls used to compare shadow casters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShadowTransformKey {
+    model: [[u32; 4]; 3],
+    controls: [u32; 2],
+}
+
+impl ShadowTransformKey {
+    /// Match two animation steps of a rigid leaf proxy. Retain placement
+    /// and all controls except XZ shear about local Y and VSM coverage.
+    /// Atlas and terrain controls require a complete update.
+    pub fn foliage_base(mut self) -> Option<Self> {
+        if !(0.0..1.0).contains(&f32::from_bits(self.controls[1])) {
+            return None;
+        }
+        self.model[0][1] = 0;
+        self.model[2][1] = 0;
+        self.controls[1] = 0;
+        Some(self)
+    }
+}
+
 impl Transform {
     pub const IDENTITY: Self = Self {
         model: IDENTITY_ROWS,
@@ -333,6 +355,12 @@ impl Transform {
         )
     }
 
+    /// Preserve the exact instance state, including light-space coverage.
+    pub fn shadow_key(self) -> ShadowTransformKey {
+        let (model, controls) = self.instance_key();
+        ShadowTransformKey { model, controls }
+    }
+
     /// Encode the canonical 96-byte transform record.
     pub fn encode(self) -> [u8; TRANSFORM_BYTES] {
         let mut bytes = [0; TRANSFORM_BYTES];
@@ -364,6 +392,35 @@ fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foliage_pairing_is_limited_to_shear_and_virtual_coverage() {
+        let tree = Transform::IDENTITY.with_translation([-1., 2., 3.]).unwrap();
+        let base = tree.shadow_key().foliage_base();
+        assert!(base.is_some());
+        for coarse in [false, true] {
+            let wind = tree
+                .shear_xz(2., [0.13, -0.09])
+                .unwrap()
+                .with_virtual_shadow_coverage(155, coarse);
+            assert_ne!(tree.shadow_key(), wind.shadow_key());
+            assert_eq!(base, wind.shadow_key().foliage_base());
+        }
+        for t in [
+            tree.with_translation([-1., 3., 3.]).unwrap(),
+            tree.with_lod_coverage(153, false),
+            tree.with_foliage_occlusion(7, 17),
+        ] {
+            assert_ne!(base, t.shadow_key().foliage_base());
+        }
+        for t in [
+            tree.with_atlas_tile(AtlasTile::new(4, 0, 1).unwrap()),
+            tree.with_terrain_morph(0),
+            tree.with_patch_weights([80; 4]),
+        ] {
+            assert!(t.shadow_key().foliage_base().is_none());
+        }
+    }
 
     #[test]
     fn encode_uses_row_major_model_and_inverse_transpose() {

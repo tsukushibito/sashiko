@@ -539,11 +539,13 @@ impl StandardPipeline {
                     if !draw.casts_shadow {
                         return Ok(());
                     }
-                    Some(
-                        state
-                            .pages
-                            .surface(mesh, pose, self.materials[material], meshlets)?,
-                    )
+                    Some(state.pages.surface(
+                        mesh,
+                        pose,
+                        self.materials[material],
+                        source.0,
+                        meshlets,
+                    )?)
                 } else if self.sort_shadows && cascades.contains(&true) {
                     let slot = self.shadow_draws.len();
                     self.shadow_draws.push((command, cascades));

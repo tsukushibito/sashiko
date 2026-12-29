@@ -6,7 +6,7 @@ mod transform;
 mod vertex;
 pub use culling::{CascadeClip, Frustum, ViewCulling};
 pub use proxy::{ShadowCapsule, ShadowProxy};
-pub use transform::{AtlasTile, TRANSFORM_BYTES, Transform};
+pub use transform::{AtlasTile, ShadowTransformKey, TRANSFORM_BYTES, Transform};
 pub use vertex::SurfaceVertex;
 
 /// Finite world-space bounds enclosing scene geometry. Flat and point-sized

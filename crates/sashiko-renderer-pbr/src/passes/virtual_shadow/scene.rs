@@ -17,6 +17,35 @@ struct Surface {
     meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
     pose: Transform,
     material: GraphMaterial,
+    caster_source: usize,
+}
+
+/// The renderer observes casters in scene order and submits them in the
+/// camera or sun order. Receiver-only surfaces have no projection.
+pub(crate) struct ProjectedCaster {
+    pub source: usize,
+    pub axes: [[f64; 2]; 2],
+}
+
+/// One sparse index shared by all views recorded on this pipeline.
+/// The projection data itself only needs space for shadow casters.
+struct ProjectionSlots(Box<[usize]>);
+impl ProjectionSlots {
+    fn index<'a>(
+        &'a mut self,
+        current: &'a [ProjectedCaster],
+    ) -> impl Fn(usize) -> [[f64; 2]; 2] + 'a {
+        // Every caster has an entry for this observation. No full scene
+        // clear is needed when many camera-only draws have been reserved.
+        for (slot, caster) in current.iter().enumerate() {
+            self.0[caster.source] = slot;
+        }
+        move |source| {
+            let caster = &current[self.0[source]];
+            debug_assert_eq!(caster.source, source);
+            caster.axes
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -24,6 +53,7 @@ pub(crate) struct CacheTargets<'a> {
     pub atlas: crate::core::graph::ImageHandle,
     pub owners: crate::core::graph::BufferHandle,
     pub reuse: bool,
+    pub current: &'a [ProjectedCaster],
     pub changed: &'a [Option<super::CasterFootprint>],
     pub previous: &'a [super::CasterFootprint],
     pub phase: bool,
@@ -33,6 +63,7 @@ pub(crate) struct SceneShadows {
     capacity: usize,
     surfaces: Vec<Surface>,
     casters: CasterBatch,
+    projections: ProjectionSlots,
 }
 impl SceneShadows {
     pub(crate) fn prepare(
@@ -68,6 +99,9 @@ impl SceneShadows {
         Ok(Self {
             capacity: casting,
             casters: CasterBatch::for_scene(casting, &programs)?,
+            projections: ProjectionSlots(
+                vec![0; if casting > 0 { limits.max_draws } else { 0 }].into_boxed_slice(),
+            ),
             programs,
             surfaces: Vec::with_capacity(casting),
         })
@@ -85,6 +119,7 @@ impl SceneShadows {
         mesh: Mesh,
         pose: Transform,
         material: GraphMaterial,
+        caster_source: usize,
         meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
     ) -> Result<usize, GraphError> {
         if self.surfaces.len() == self.capacity {
@@ -99,6 +134,7 @@ impl SceneShadows {
             meshlets,
             pose,
             material,
+            caster_source,
         });
         Ok(self.surfaces.len() - 1)
     }
@@ -152,6 +188,7 @@ impl SceneShadows {
         } else {
             graph.image("directional virtual shadow atlas", super::ATLAS_DESC)?
         };
+        let project = cache.map(|c| self.projections.index(c.current));
         let mut add = |s: &Surface| {
             self.casters.add_surface(
                 &requests,
@@ -159,6 +196,7 @@ impl SceneShadows {
                 s.pose,
                 s.material,
                 s.meshlets.as_deref().unwrap_or_default(),
+                project.as_ref().map(|lookup| lookup(s.caster_source)),
             )
         };
         if let Some(order) = order {
@@ -179,5 +217,30 @@ impl SceneShadows {
             previous.is_some(),
         )?;
         self.programs.lighting(graph, &requests, &pages, atlas)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_slots_follow_scene_sources_through_sorting_and_replacement() {
+        let mut slots = ProjectionSlots(vec![0; 64].into_boxed_slice());
+        let caster = |source, value| ProjectedCaster {
+            source,
+            axes: [[value, value + 1.]; 2],
+        };
+        let active = [caster(1, 5.), caster(27, 3.), caster(58, 7.)];
+        {
+            let get = slots.index(&active);
+            for i in [0, 1, 2, 2, 0, 1] {
+                assert_eq!(get(active[i].source), active[i].axes);
+            }
+        }
+        let replaced = [caster(27, 12.), caster(63, 14.)];
+        let get = slots.index(&replaced);
+        assert_eq!(get(63), replaced[1].axes);
+        assert_eq!(get(27), replaced[0].axes);
     }
 }

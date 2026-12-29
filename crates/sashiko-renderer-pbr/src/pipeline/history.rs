@@ -1,5 +1,6 @@
 use super::{classification::Visibility, *};
 use crate::core::graph::GraphCapacityKind;
+use crate::geometry::ShadowTransformKey;
 use crate::mesh::{MeshHandle, MeshIndexRange};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -10,7 +11,7 @@ struct Caster {
     index_range: Option<MeshIndexRange>,
     material: MaterialHandle,
     material_revision: (u64, u64),
-    transform: InstanceKey,
+    transform: ShadowTransformKey,
     tint: [u32; 4],
     coverage: Option<(crate::core::graph::ResourceKey, u64)>,
     external: bool,
@@ -103,6 +104,15 @@ fn observe_caster(
     object: &RenderObject,
 ) -> Result<Caster, GraphError> {
     let material = input.materials.get(object.material)?;
+    observe_with_material(graph, input, object, material)
+}
+
+fn observe_with_material(
+    graph: &mut Graph,
+    input: SceneInput<'_>,
+    object: &RenderObject,
+    material: &MaterialInstance,
+) -> Result<Caster, GraphError> {
     let mut coverage = None;
     let revision = input.materials.revision_info(object.material)?;
     let external = match material {
@@ -159,7 +169,7 @@ fn observe_caster(
         } else {
             object.transform
         }
-        .instance_key(),
+        .shadow_key(),
         tint: object.tint.map(f32::to_bits),
     })
 }
@@ -190,7 +200,8 @@ impl RectangleHistory {
             )
         });
         self.maps.require_idle()?;
-        self.casters.observe(graph, input, results, |_, b| b)?;
+        self.casters
+            .observe(graph, input, results, |_, _, _, b| b)?;
         self.maps.begin(graph, input.lights, |face, previous| {
             let previous = previous.unwrap_or(0);
             if self
@@ -221,8 +232,8 @@ impl RectangleHistory {
 /// Rectangle shadows always invalidate both complete world bounds. The
 /// virtual atlas can additionally pair small, explicit foliage animations.
 pub(super) trait Footprint: Copy {
-    fn can_interleave(self) -> bool {
-        false
+    fn animation_key(self, _transform: ShadowTransformKey) -> Option<ShadowTransformKey> {
+        None
     }
     fn immediate(self) -> Self {
         self
@@ -230,21 +241,17 @@ pub(super) trait Footprint: Copy {
 }
 impl Footprint for Bounds {}
 
-// The animation key ignores only the two wind shear terms and the
-// complementary fade threshold. A material or mesh revision, a translation,
-// a new pose or a replaced texture must invalidate the complete footprint.
+// Only the footprint owner can allow partial updates. A material, mesh,
+// pose or texture revision must still invalidate the complete footprint.
 fn match_key<B: Footprint>((mut state, bounds): (Caster, Option<B>)) -> (Caster, bool) {
-    let (model, controls) = &mut state.transform;
-    let animate = !state.external
+    if !state.external
         && state.pose.is_none()
-        && bounds.is_some_and(B::can_interleave)
-        && (0.0..1.0).contains(&f32::from_bits(controls[1]));
-    if animate {
-        model[0][1] = 0;
-        model[2][1] = 0;
-        controls[1] = 0;
+        && let Some(base) = bounds.and_then(|b| b.animation_key(state.transform))
+    {
+        state.transform = base;
+        return (state, true);
     }
-    (state, animate)
+    (state, false)
 }
 
 pub(super) struct CasterChanges<B = Bounds> {
@@ -268,7 +275,7 @@ impl<B: Footprint> CasterChanges<B> {
         graph: &mut Graph,
         input: SceneInput<'_>,
         results: &[Visibility],
-        bound: impl Fn(usize, Option<Bounds>) -> Option<B>,
+        mut bound: impl FnMut(usize, &RenderObject, &MaterialInstance, Option<Bounds>) -> Option<B>,
     ) -> Result<(), GraphError> {
         self.pending.clear();
         for (i, (object, result)) in input.objects.iter().zip(results).enumerate() {
@@ -282,9 +289,10 @@ impl<B: Footprint> CasterChanges<B> {
                     Some(self.pending.len() + 1),
                 ));
             }
+            let material = input.materials.get(object.material)?;
             self.pending.push((
-                observe_caster(graph, input, object)?,
-                bound(i, result.bounds),
+                observe_with_material(graph, input, object, material)?,
+                bound(i, object, material, result.bounds),
             ));
         }
         self.find_changes();
@@ -459,6 +467,20 @@ mod tests {
             Some((shifted, Some(footprint))),
             Some((
                 Caster {
+                    geometry_revision: 2,
+                    ..bent
+                },
+                Some(footprint),
+            )),
+            Some((
+                Caster {
+                    external: true,
+                    ..bent
+                },
+                Some(footprint),
+            )),
+            Some((
+                Caster {
                     material_revision: (7, 9),
                     ..bent
                 },
@@ -473,6 +495,19 @@ mod tests {
             assert_eq!(changes.changed().len(), 1 + usize::from(update.is_some()));
             assert!(changes.changed().iter().all(|b| !b.unwrap().interleaved));
         }
+        // Replacing the registered material must bypass animation matching,
+        // even when the old transform and leaf footprint are still valid.
+        materials.update_pbr(mat, graph::Material::dielectric().roughness(0.2), &[])?;
+        let changed = observe_caster(
+            &mut graph,
+            SceneInput::new(&meshes, &materials, &[]),
+            &object.with_transform(moving),
+        )?;
+        changes.pending.clear();
+        changes.pending.push((changed, Some(footprint)));
+        changes.find_changes();
+        assert_eq!(changes.changed().len(), 2);
+        assert!(changes.changed().iter().all(|b| !b.unwrap().interleaved));
         changes.accepted.push(wind);
         changes.pending.clear();
         changes.find_changes();

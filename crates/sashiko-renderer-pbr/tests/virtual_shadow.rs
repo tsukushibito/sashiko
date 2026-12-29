@@ -142,11 +142,40 @@ fn check_requests(mut config: RuntimeConfig) {
         (0.63, 60., 7, 7),
         (1., 60., 0, LEVELS),
         (0.5, 0.1, 0, LEVELS),
+    ]
+    .map(|(z, distance, bias, level)| (z, distance, bias, 0_f32, 0_f32, level, level));
+    // A negative bias chooses L0 for each of these pixels. The actual
+    // orthographic receiver lies outside one or more snapped grids, or
+    // within a normal-offset texel of the edge. Check both signs and an
+    // eye displaced across a page boundary. The last two columns are the
+    // first level containing the centre and the first covering the halo.
+    let edges = [
+        (0.5, 60., -2, 4., 0., 1, 1),
+        (0.5, 60., -2, -4., 0., 1, 1),
+        (0.5, 60., -7, 12., 0., 3, 3),
+        (0.5, 60., -2, 2.559_875, 0., 0, 1),
+        (0.5, 60., -2, -2.559_875, 0., 0, 1),
+        (0.5, 60., -2, 2.58, 0.05, 0, 0),
+        (0.5, 60., -2, 2.58, 0.03, 1, 1),
     ];
-    for (compact, (z, distance, bias, first_level)) in [false, true]
-        .into_iter()
-        .flat_map(|compact| cases.map(|case| (compact, case)))
+    for (compact, (z, distance, bias, x, eye_x, first_level, covered)) in
+        [false, true].into_iter().flat_map(|compact| {
+            cases
+                .into_iter()
+                .chain(edges)
+                .map(move |case| (compact, case))
+        })
     {
+        let mut clip = identity;
+        clip[3][0] = -x;
+        let camera = ViewInput::new(
+            clip,
+            [eye_x, 0., -0.01],
+            [0., 0., 1.],
+            [0.01, 1.01],
+            Projection::Orthographic,
+        )
+        .unwrap();
         let mut graph = pool.begin().unwrap();
         let depth = graph.image("depth", depth).unwrap();
         let view = graph.image_view(depth, 0, 0).unwrap();
@@ -171,7 +200,7 @@ fn check_requests(mut config: RuntimeConfig) {
                 view,
                 camera,
                 sun,
-                bounds,
+                Bounds::new([-16.; 3], [16.; 3]).unwrap(),
                 ShadowSettings {
                     virtual_lod_bias: bias,
                     virtual_fallback: if compact {
@@ -200,11 +229,16 @@ fn check_requests(mut config: RuntimeConfig) {
         if first_level < LEVELS {
             let mut slot = 1;
             for level in std::iter::once(LEVELS - 1).chain(first_level..LEVELS - 1) {
-                if compact && level != first_level && level != LEVELS - 1 {
+                if compact && level > covered && level != LEVELS - 1 {
                     continue;
                 }
+                let scale = 25. / (1 << level) as f64;
+                let page = 64. + f64::from(x) * scale - (f64::from(eye_x) * scale).floor();
+                let halo = 1. / virtual_shadow::PAGE_TEXELS as f64;
+                let lo = (page - halo).floor() as usize;
+                let hi = ((page + halo).floor() as usize).min(PAGES_PER_AXIS - 1);
                 for y in [63, 64] {
-                    for x in [63, 64] {
+                    for x in lo..=hi {
                         expected[(level * PAGES_PER_AXIS + y) * PAGES_PER_AXIS + x] = slot;
                         slot += 1;
                     }
@@ -217,7 +251,7 @@ fn check_requests(mut config: RuntimeConfig) {
                 .iter()
                 .map(|b| u32::from_le_bytes(*b))
                 .eq(expected),
-            "unexpected virtual pages for depth {z}, distance {distance}, compact {compact}"
+            "unexpected virtual pages for depth {z}, x {x}, eye {eye_x}, bias {bias}, compact {compact}"
         );
     }
     // A dense plane straddles many workgroups, while the small sparse one
