@@ -214,9 +214,9 @@ impl<'a> Frame<'a> {
         let gain = camera.camera.pre_exposure;
         let mut input = input;
         input.post = post;
-        let wind = std::sync::OnceLock::new();
         if let Some(layer) = &mut input.meadow {
-            layer.surface = Some(&wind);
+            layer.motion &=
+                !self.film_capture && self.history.as_ref().is_some_and(|h| h.temporal.is_some());
         }
         if let Some(surface) = input.surface {
             let programs = self
@@ -264,6 +264,10 @@ impl<'a> Frame<'a> {
         let (hdr, velocity) = if !self.film_capture
             && let (Some(h), Some(progs)) = (self.history.as_mut(), &self.programs.temporal)
         {
+            let breeze = self
+                .recording
+                .update::<crate::pipeline::StandardPipeline>(camera.id)
+                .and_then(|u| u.scene.meadow_motion);
             let (hdr, mv) = self
                 .recording
                 .with_view_geometry::<crate::pipeline::StandardPipeline, _>(
@@ -293,7 +297,7 @@ impl<'a> Frame<'a> {
                                 source,
                                 Some(crate::passes::temporal::MotionSources {
                                     geometry: scene,
-                                    breeze: wind.get().copied(),
+                                    breeze,
                                     pipeline,
                                     world: input.world,
                                     water: input.water.zip(input.surface),

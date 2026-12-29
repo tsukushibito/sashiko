@@ -1,5 +1,5 @@
 //! Shade densely overlapping foliage after coverage, before post-processing.
-//! The existing camera prepass keeps terrain and grass depth in one image.
+//! A receiver may need grass coverage even on frames with forward lighting.
 //! The material pass stores the surviving leaf at each pixel. The lighting
 //! draw writes the same HDR and reflection outputs as opaque forward PBR.
 use super::*;
@@ -13,6 +13,9 @@ use crate::{
     pbr::instances::TRANSFORM_BINDING,
     techniques::batch::{buffer_binding, image_binding_placeholder},
 };
+
+mod coverage;
+pub(super) use coverage::Coverage;
 
 const PASS: &str = "meadow surfaces";
 const PLANES: [&str; 4] = [
@@ -31,24 +34,78 @@ pub(super) struct Deferred {
 pub(super) struct Lighting<'a> {
     program: &'a ManagedRasterProgram,
     bindings: [Binding; meadow::LIGHT_BINDINGS],
-    crown_fill: Option<[f32; 3]>,
+    pub(super) motion: ImageHandle,
 }
-impl Lighting<'_> {
-    pub(super) fn includes(&self, draw: &Draw, materials: &[GraphMaterial]) -> bool {
-        include(self.crown_fill, draw, materials)
+
+/// Stable codes for the optional per-frame profiler. Only a split pass
+/// can replace forward crown draws. Its depth and colour queues must agree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Path {
+    Early = 1,
+    Late = 2,
+    LocalLights = 3,
+    PerMaterial = 4,
+    Forward = 5,
+    Visibility = 6,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Plan {
+    pub(super) path: Path,
+    pub(super) crowns: CrownSelection,
+}
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct CrownSelection(Option<[f32; 3]>);
+
+pub(super) struct Routing {
+    pub(super) split: bool,
+    pub(super) visibility: bool,
+    pub(super) local_lights: bool,
+    pub(super) shared_depth: bool,
+    pub(super) unlit: bool,
+    pub(super) full_instances: bool,
+}
+
+impl Routing {
+    pub(super) fn plan(&self, fill: Option<[f32; 3]>) -> Plan {
+        let path = if self.visibility {
+            Path::Visibility
+        } else if self.local_lights {
+            Path::LocalLights
+        } else if fill.is_none() {
+            Path::PerMaterial
+        } else if !self.split {
+            Path::Forward
+        } else if self.shared_depth && !self.unlit {
+            Path::Early
+        } else {
+            // Resolve the closest leaf only after Unlit has completed
+            // camera depth. Fullscreen lighting cannot test it afterwards.
+            Path::Late
+        };
+        // Blades always have their own table. Only ordinary direct tree
+        // instances require a compatible table from the camera batch.
+        let combined = self.full_instances && matches!(path, Path::Early | Path::Late);
+        Plan {
+            path,
+            crowns: CrownSelection(fill.filter(|_| combined)),
+        }
     }
 }
 
 // Only direct, unbaked instances are eligible. Needles require a different
 // directional response. Per-pixel illuminants other than the common fill
 // cannot be recovered from these four attachments.
-pub(super) fn include(fill: Option<[f32; 3]>, draw: &Draw, materials: &[GraphMaterial]) -> bool {
-    fill.is_some()
-        && matches!(draw, Draw::Instanced { .. })
-        && materials[draw.material()].crown_fill() == fill
+impl CrownSelection {
+    pub(super) fn includes(self, draw: &Draw, materials: &[GraphMaterial]) -> bool {
+        self.0.is_some()
+            && matches!(draw, Draw::Instanced { .. })
+            && materials[draw.material()].crown_fill() == self.0
+    }
 }
 
 pub(super) struct Crowns<'a> {
+    pub selection: CrownSelection,
     pub batch: &'a mut Batch,
     pub programs: &'a ScenePrograms,
     pub transforms: Option<InstanceBuffer>,
@@ -154,12 +211,6 @@ impl Deferred {
             let handle = g.image(label, image)?;
             let target = g.image_view(handle, 0, 0)?;
             colors[index].view = target;
-            if index == 2
-                && let Some(out) = layer.draw.surface
-            {
-                out.set(handle)
-                    .map_err(|_| GraphError::invalid_input("duplicate meadow surface"))?;
-            }
             bindings[2 + index] = image_binding(1, index as u32, target);
         }
         // Only the common fill colour is used from this material.
@@ -186,12 +237,9 @@ impl Deferred {
         }
         // The camera depth batch is already in the graph. Borrow the
         // opaque batch scratch until the forward pass starts recording.
-        let mut crown_fill = None;
         if let Some(table) = trees.transforms
-            && table.page_bytes == crate::pbr::instances::InstanceTier::Full.bytes() as u64
-            && !trees.draws.is_empty()
+            && trees.selection.0.is_some()
         {
-            crown_fill = materials[layer.materials[0]].meadow_fill();
             trees.batch.reset_bindings(materials.len());
             trees.batch.record(
                 g,
@@ -211,7 +259,7 @@ impl Deferred {
                 trees
                     .draws
                     .iter()
-                    .filter(|d| include(crown_fill, d, materials))
+                    .filter(|d| trees.selection.includes(d, materials))
                     .copied(),
                 Some((&self.crowns, table)),
             )?;
@@ -228,7 +276,7 @@ impl Deferred {
                 }),
             },
             |pass| {
-                if crown_fill.is_some() && !trees.batch.is_empty() {
+                if trees.selection.0.is_some() && !trees.batch.is_empty() {
                     trees.batch.draw(pass, &self.crowns, Some(&self.crowns))?;
                 }
                 for &(args, set) in &self.draws {
@@ -239,7 +287,7 @@ impl Deferred {
         )?;
         Ok(Surfaces {
             bindings,
-            crown_fill,
+            motion: colors[2].view.image(),
         })
     }
     pub(super) fn lighting(
@@ -250,7 +298,7 @@ impl Deferred {
     ) -> Lighting<'_> {
         let Surfaces {
             bindings: base,
-            crown_fill,
+            motion,
         } = surfaces;
         let mut bindings = [base[0]; meadow::LIGHT_BINDINGS];
         bindings[..6].copy_from_slice(&base);
@@ -258,7 +306,7 @@ impl Deferred {
         bindings[6..].copy_from_slice(light);
         Lighting {
             program: &self.light,
-            crown_fill,
+            motion,
             bindings,
         }
     }
@@ -266,7 +314,7 @@ impl Deferred {
 #[derive(Clone, Copy)]
 pub(super) struct Surfaces {
     bindings: [Binding; 6],
-    crown_fill: Option<[f32; 3]>,
+    motion: ImageHandle,
 }
 impl Lighting<'_> {
     pub(super) fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
@@ -282,6 +330,59 @@ mod tests {
         program::{BindingType, CompareOp, DepthState, ShaderFormat},
     };
     use crate::passes::pbr::PbrShaderAssets;
+
+    #[test]
+    fn grass_uses_its_own_page_and_only_compatible_crowns_join_it() {
+        let fill = Some([0.015, 0.022, 0.03]);
+        let mut routing = Routing {
+            split: true,
+            visibility: false,
+            local_lights: false,
+            shared_depth: true,
+            unlit: false,
+            full_instances: false,
+        };
+        let alone = routing.plan(fill);
+        assert_eq!(alone.path, Path::Early);
+        assert_eq!(alone.crowns.0, None);
+        routing.full_instances = true;
+        assert_eq!(routing.plan(fill).crowns.0, fill);
+        routing.unlit = true;
+        assert_eq!(routing.plan(fill).path, Path::Late);
+        routing.unlit = false;
+        routing.shared_depth = false;
+        assert_eq!(routing.plan(fill).path, Path::Late);
+        let unmatched = routing.plan(None);
+        assert_eq!(unmatched.path, Path::PerMaterial);
+        assert_eq!(unmatched.crowns.0, None);
+        routing.local_lights = true;
+        let lit = routing.plan(fill);
+        assert_eq!(lit.path, Path::LocalLights);
+        assert_eq!(lit.crowns.0, None);
+        routing.local_lights = false;
+        routing.split = false;
+        assert_eq!(routing.plan(fill).path, Path::Forward);
+        routing.visibility = true;
+        assert_eq!(routing.plan(fill).path, Path::Visibility);
+    }
+
+    #[test]
+    fn forward_motion_reuses_camera_coverage_and_keeps_depth_read_only() {
+        let motion = meadow::motion(&PbrShaderAssets::default()).unwrap();
+        let depth =
+            crate::passes::pbr::model_depth_program(crate::pbr::instances::InstanceTier::Full);
+        assert_eq!(motion.bindings(), depth.bindings());
+        assert_eq!(motion.parameter_size(), 0);
+        assert_eq!(motion.color_outputs(), &[ImageFormat::Rgba16Float]);
+        assert_eq!(
+            motion.depth(),
+            DepthState::Required {
+                compare: CompareOp::Equal,
+                write: false,
+                require_load: true
+            }
+        );
+    }
 
     #[test]
     fn full_pages_need_one_set_per_material_and_used_page() {
@@ -307,6 +408,10 @@ mod tests {
             let assets = PbrShaderAssets::from_directory(format, &root);
             let write = meadow::surface(&assets).unwrap();
             let crowns = meadow::crowns(&assets).unwrap();
+            let motion = meadow::motion(&assets).unwrap();
+            assert_eq!(motion.vertex_attributes(), write.vertex_attributes());
+            assert_eq!(motion.depth(), depth(CompareOp::Equal));
+            assert_eq!(motion.color_outputs(), &[ImageFormat::Rgba16Float]);
             assert_eq!(
                 crowns.vertex_attributes(),
                 crate::pbr::PbrVertex::ATTRIBUTES

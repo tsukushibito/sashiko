@@ -156,6 +156,19 @@ impl GeometryPipeline {
         Ok(view)
     }
 
+    /// Complete the dedicated, single-sample VSM receiver image with
+    /// procedural strips, which have no ordinary mesh receiver draw.
+    pub(crate) fn append_meadow_receivers(
+        &mut self,
+        graph: &mut Graph,
+        frame: &PbrDrawInput<'_>,
+        depth: crate::core::graph::ImageView,
+    ) -> Result<(), GraphError> {
+        self.recipe
+            .common
+            .append_meadow_receivers(graph, frame, depth)
+    }
+
     pub fn prepare_view(
         &self,
         view: ViewInput,

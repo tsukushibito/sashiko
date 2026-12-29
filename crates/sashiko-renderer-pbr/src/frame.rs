@@ -332,6 +332,10 @@ impl Renderer {
         config.shader_assets.fog = programs.froxel.is_some();
         config.shader_assets.world = programs.world.is_some();
         config.shader_assets.meadow = programs.meadow.is_some();
+        config.shader_assets.meadow_motion = programs.meadow.is_some()
+            && config.samples == crate::core::graph::SampleCount::X1
+            && programs.temporal.is_some()
+            && programs.needs_motion_pass();
         if let Some(p) = &programs.post {
             if p.depth_required()
                 && (config.samples != crate::core::graph::SampleCount::X1

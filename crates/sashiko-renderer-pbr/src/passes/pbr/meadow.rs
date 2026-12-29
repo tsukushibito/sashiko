@@ -77,6 +77,28 @@ const fn loaded(compare: CompareOp) -> DepthState {
     }
 }
 
+/// Forward-only motion uses the same camera, alpha coverage and full
+/// transform page as the masked depth pass. The vertex grid needs no
+/// per-draw transform offset or other inline constants.
+pub(crate) fn motion(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, GraphError> {
+    static MOTION: RasterProgramDescriptor = RasterProgramDescriptor {
+        vertex_attributes: SURFACE.vertex_attributes,
+        parameters: NO_PARAMETERS,
+        color_outputs: &[Rgba16Float],
+        depth: loaded(CompareOp::Equal),
+        shaders: super::raster_assets!(
+            raster: ("meadow_surface.vert", "meadow_motion.frag"),
+            inline_constants: None,
+            nonfiltering: &[],
+        ),
+        ..full::CAMERA_DEPTH
+    };
+    // SAFETY: Same bounded grid fetch as SURFACE. The pinned fragment has
+    // only the material and alpha/sampler bindings of CAMERA_DEPTH. It can
+    // discard or write one finite colour, never depth or a storage resource.
+    assets.resolve(unsafe { ManagedRasterProgram::from_trusted_descriptor(&MOTION) })
+}
+
 pub(crate) fn lighting(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, GraphError> {
     const NAME: &str = "meadow_light.frag";
     let (format, code) = assets.lighting_stage(NAME)?;

@@ -162,7 +162,7 @@ MaterialSample sample_material(
 #else
     bool leaf = material.flags.x == 1u;
 #endif
-    // LeafFill::for_mode selects the legal atlas family before recording.
+    // LeafMode::fill selects the legal atlas family before recording.
     // Leave unrelated forward and visibility programs unchanged.
 #ifdef SASHIKO_CROWN_SURFACE
 #define SASHIKO_LEAF_MODE (material.flags.w == CROWN_VIEW ? CROWN_VIEW : BRANCH_CARD)
