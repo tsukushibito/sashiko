@@ -28,6 +28,9 @@ mod classification;
 #[path = "pbr_gpu/compact_lightmaps.rs"]
 mod compact_lightmaps;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "pbr_gpu/meadow.rs"]
+mod meadow;
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[path = "pbr_gpu/mixed.rs"]
 mod mixed;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
