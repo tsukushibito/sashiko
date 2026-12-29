@@ -589,6 +589,31 @@ python -B "$project/ground_pages.py" "$valley/rain.ndjson" --warmup 1200 --throu
 & $lab @wet --satoyama stream-run --shots "$valley/RainFrames" --all-frames --mute
 ```
 
+里山では `--shadow-quality lightweight` が既定です。`--shadow-quality standard` と比較する場合は
+`--virtual-lod-bias` を外します。バイアスの指定は段だけを上書きし、中間段の要求方針を残します。
+`--local-light` を加えると、視点に追従する 80 cd、半径 5 m の点光源を 1 灯使います。
+光源なしの予算と分けて計測し、`--satoyama stream-gallery` の同じ地点で点灯前後を比べます。
+
+`ground_pages.py` の `combined_gpu` は各フレームに属する地表生成、区画転送と提示を含めてから分位点を求めます。
+`depth` は共有または専用受光深度と追加のカメラ深度、`foliage` は草と樹冠の材質、
+`shadows` はページ要求とアトラス更新を含む影処理、`temporal` は草の動き補正と時間方向の処理です。
+分割時の照明とフォワードの葉は `scene_opaque` に入ります。内訳と親の値を二重に足さないでください。
+`foliage_paths` は材質を先に書く `early`、深度の確定を待つ `split_late`、局所光の `forward_local`、
+個別の補助光や診断用の `forward_fill`、他のフォワード描画の `forward_other`、
+可視性バッファの `visibility` を記録ごとに数えます。複数ビューや再記録ではフレーム数より多くなります。
+経路やカウンターが変わる版を比べるときはそれぞれを集計し、同じ負荷を要求する `--against` は使いません。
+
+[渓流の回帰比較](compare_stream.py)では `$before` と `$after` に同じ API、天候、解像度で取得した出力を指定します。
+`profiles` は計測区間の 600 件をすべて使います。定点には `--fixed` を加えます。点灯時は `--require-budget` を外します。
+`images` は `grass.ndjson` の視点・空・水分と連番を照合し、8 ビット RGB の平均絶対差、PSNR、
+8 階調超の画素率を求めます。移動では連続フレームの符号付き変化の差も求め、定点間のカットは含めません。
+
+```powershell
+python -B "$project/compare_stream.py" profiles "$before/rain.ndjson" "$after/rain.ndjson" --require-budget
+python -B "$project/compare_stream.py" images "$before/RainFrames" "$after/RainFrames"
+python -B "$project/compare_stream.py" images "$before/Gallery" "$after/Gallery" --gallery
+```
+
 GPU の詳細計測を外して提示間隔を調べる場合は次のようにします。最後の 600 区間だけが比較対象です。
 
 ```powershell

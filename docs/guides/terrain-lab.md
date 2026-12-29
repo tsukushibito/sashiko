@@ -30,6 +30,11 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 ```
 
 標準は D3D12、表示は 1280×720 です。太陽の影には仮想シャドウマップ（VSM）を使います。
+[影品質](terrain-runtime.md#terrain-shadow-quality)は `--satoyama` を指定すると `lightweight`、それ以外では `standard` です。
+`--shadow-quality standard` または `--shadow-quality lightweight` で明示的に切り替えられます。
+`--virtual-lod-bias -1` のように段だけを変えると、選んだ品質のページ要求方針はそのまま残ります。
+`--local-light` を付けると、カメラの右手に暖色の点光源が付きます。
+
 `$assets` から [初夏の里山](../../verification/scenes/terrain/README.md#satoyama)を作ると、
 草原と混交林を自由に移動し、数字キーで十か所の定点に、T でスギの枝先に移動できます。
 [谷を含めて生成](../../verification/scenes/terrain/README.md#satoyama-valley)すると、F3 でアカマツの岸、

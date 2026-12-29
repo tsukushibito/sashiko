@@ -210,6 +210,31 @@ CPU では `sashiko` の既定機能を無効にし、`asset,terrain` を選択�
 Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulkan` を選択します。
 [ゲームの初期化と更新](../../examples/terrain-walk/src/play.rs)が照明や天候を変更する例です。
 
+<a id="terrain-shadow-quality"></a>
+
+### 太陽の影と手元の光
+
+[TerrainSettings](../../crates/sashiko/src/landscape/render.rs) を作るときに `shadow_quality` を指定します。
+植生の種類や数が変わっても設定は変わりません。
+
+| `shadow_quality` | 高さ 1,080 画素のバイアス | 視点から 5 m での影の幅（1 テクセル） | 要求する段 |
+| --- | ---: | ---: | --- |
+| `None` | — | — | 太陽の影を無効にする |
+| `Some(ShadowQuality::Standard)` | 0 | 1.25 mm | 有効な最細段から最終段まで |
+| `Some(ShadowQuality::Lightweight)` | +2 | 5 mm | 有効な最細段と最終段 |
+
+標準設定は全解像度でバイアス 0 です。里山と配布サンプルが使う軽量設定は
+画面の高さが 1,200 画素以下で +2、2,400 画素以下で +1、それより高ければ 0 です。
+`virtual_lod_bias: Some(n)` で −7 から +7 の範囲で段だけを変更できます。
+[ページの要求と受光](../design/implementation-policy.md#標準-pbr-で太陽光に使う仮想シャドウマップ)は同じ距離境界を使います。
+
+`local_lights` に初期光源を渡して必要な数を準備します。毎フレームの位置や強さは
+`TerrainRenderer::local_lights` に反映します。光源を追加する際は準備済みの個数・種類を守ってください。
+[Terrain Lab の点光源](../../verification/scenes/terrain/src/desktop.rs)が視点に追従させる例です。
+材質を独自にクックする場合は配布プロファイルの `geometry` で `local_lights` を有効にします。
+
+### 地表の仮想テクスチャ
+
 固定地形の地表を全域 VT 960 で描くには `TerrainSettings` の `ground_texels_per_metre` に
 `Some(960)` を指定します。さらに `ground_source_cache` に書き込み可能なディレクトリを指定すると、
 [重み・詳細と UV1 格子を 64 m 四方ずつ入れ替えます](../design/terrain.md#ground-streaming)。
