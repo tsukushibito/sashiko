@@ -258,6 +258,7 @@
   "meadow_surface.vert": "crates/sashiko-renderer-pbr/standard-shaders",
   "crown_surface.frag": "crates/sashiko-renderer-pbr/standard-shaders",
   "meadow_surface.frag": "crates/sashiko-renderer-pbr/standard-shaders",
+  "meadow_motion.frag": "crates/sashiko-renderer-pbr/standard-shaders",
   "meadow_light.frag": "crates/sashiko-renderer-pbr/standard-shaders",
   "meadow_reset.comp": "crates/sashiko-renderer-pbr/standard-shaders",
   "meadow_budget.comp": "crates/sashiko-renderer-pbr/standard-shaders",

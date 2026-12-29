@@ -28,7 +28,7 @@ void meadow_surface(inout Surface s, uint flags, float2 uv) {
         s.overhead=.1*(1.-uv.x);
         return;
     }
-    if (material.flags.w != 1u || (flags & (1u<<30u)) == 0u) return;
+    if (material.flags.w != LEAF_BLADE || (flags & (1u<<30u)) == 0u) return;
     bool plume = (flags & (1u<<31u)) != 0u;
     s.grass_kind = plume ? GRASS_PLUME : GRASS_LEAF;
     float2 shade = float2((flags >> 24u) & 7u, (flags >> 27u) & 7u) / 7.;

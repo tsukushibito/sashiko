@@ -5,6 +5,15 @@
 #endif
 #include "sampling.hlsli"
 
+// MaterialData.flags.w. Keep the complete high-precision and inspection
+// family in lockstep with LeafMode in the typed material encoder.
+static const uint LEAF_CLUSTER = 0u;
+static const uint LEAF_BLADE = 1u;
+static const uint LEAF_BASE_COLOR = 2u;
+static const uint LEAF_NORMAL = 3u;
+static const uint LEAF_ROUGHNESS = 4u;
+static const uint LEAF_TRANSMISSION = 5u;
+static const uint LEAF_OCCLUSION = 6u;
 static const uint NEEDLE_CARD = 7u;
 static const uint BRANCH_CARD = 8u;
 static const uint CROWN_VIEW = 9u;
@@ -158,7 +167,7 @@ MaterialSample sample_material(
 #ifdef SASHIKO_CROWN_SURFACE
 #define SASHIKO_LEAF_MODE (material.flags.w == CROWN_VIEW ? CROWN_VIEW : BRANCH_CARD)
 #elif defined(SASHIKO_LEAF_SURFACE)
-#define SASHIKO_LEAF_MODE (material.flags.w & 1u)
+#define SASHIKO_LEAF_MODE (material.flags.w & LEAF_BLADE)
 #else
 #define SASHIKO_LEAF_MODE material.flags.w
 #endif
@@ -193,7 +202,7 @@ MaterialSample sample_material(
         result.surface.transmission = saturate(detail.w);
         // The editor also uses these bindings for opaque trial soil.
         // Generated blades carry an explicit organ tag in meadow_surface.
-        if (SASHIKO_LEAF_MODE == 1u && detail.w > 0.) result.surface.grass_kind = GRASS_LEAF;
+        if (SASHIKO_LEAF_MODE == LEAF_BLADE && detail.w > 0.) result.surface.grass_kind = GRASS_LEAF;
         if (SASHIKO_LEAF_MODE == NEEDLE_CARD) {
             float4 axes = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad);
             result.surface.needle = float4(axes.xyz*2.-1.,axes.w);
@@ -208,7 +217,7 @@ MaterialSample sample_material(
             float spray = lerp(lerp(.88, .60, film), lerp(.73, .34, film), leafiness);
             result.surface.roughness = stand ? lerp(.84, .60, film) : spray;
             mapped.xy *= 1.0 - (stand ? .07 : .17) * film;
-        } else if (SASHIKO_LEAF_MODE != 0u) {
+        } else if (SASHIKO_LEAF_MODE != LEAF_CLUSTER) {
             float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
             float wet = saturate(material.metallic_roughness_occlusion_cutoff.x * orm.b);
             result.surface.roughness = lerp(orm.g, max(0.14, orm.g * 0.34), wet);
@@ -228,7 +237,7 @@ MaterialSample sample_material(
     result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
     float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides.
-    bool crown = SASHIKO_LEAF_MODE == 0u || result.surface.woodland != 0u;
+    bool crown = SASHIKO_LEAF_MODE == LEAF_CLUSTER || result.surface.woodland != 0u;
     result.surface.normal = (front_facing || (result.surface.leaf_cluster && crown)) ? n : -n;
     if (leaf && SASHIKO_LEAF_MODE == NEEDLE_CARD) {
         // The card TBN is the bake frame, independent of its crease.
@@ -238,12 +247,12 @@ MaterialSample sample_material(
         result.surface.needle.xyz = frame.t*d.x + frame.b*d.y + frame.n*d.z;
         float3 envelope = float3(0.,.80,0.) - frame.b*.52 + frame.n*.17;
         result.surface.normal = unit_or(envelope + frame.t*mapped.x + frame.b*mapped.y, n);
-    } else if (leaf && SASHIKO_LEAF_MODE >= 2u && SASHIKO_LEAF_MODE <= 6u) {
+    } else if (leaf && SASHIKO_LEAF_MODE >= LEAF_BASE_COLOR && SASHIKO_LEAF_MODE <= LEAF_OCCLUSION) {
         float3 debug_color = result.surface.base_color;
-        if (SASHIKO_LEAF_MODE == 3u) debug_color = result.surface.normal * 0.5 + 0.5;
-        if (SASHIKO_LEAF_MODE == 4u) debug_color = result.surface.roughness.xxx;
-        if (SASHIKO_LEAF_MODE == 5u) debug_color = result.surface.transmission.xxx;
-        if (SASHIKO_LEAF_MODE == 6u) debug_color = result.surface.occlusion.xxx;
+        if (SASHIKO_LEAF_MODE == LEAF_NORMAL) debug_color = result.surface.normal * 0.5 + 0.5;
+        if (SASHIKO_LEAF_MODE == LEAF_ROUGHNESS) debug_color = result.surface.roughness.xxx;
+        if (SASHIKO_LEAF_MODE == LEAF_TRANSMISSION) debug_color = result.surface.transmission.xxx;
+        if (SASHIKO_LEAF_MODE == LEAF_OCCLUSION) debug_color = result.surface.occlusion.xxx;
         result.surface.emissive = debug_color;
         result.surface.base_color = 0.;
         result.surface.transmission = 0.;
