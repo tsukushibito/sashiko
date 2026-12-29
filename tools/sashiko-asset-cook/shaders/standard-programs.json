@@ -2111,10 +2111,28 @@
       ],
       "group": "standard"
     },
+    "crown_surface.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "native_only": true,
+      "defines": [
+        "SASHIKO_CROWN_SURFACE=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true
+    },
     "meadow_surface.vert": {
       "source": "forward/meadow_surface.vert.hlsl",
       "native_only": true,
       "defines": [],
+      "group": "standard"
+    },
+    "crown_surface.frag": {
+      "source": "forward/meadow_surface.frag.hlsl",
+      "native_only": true,
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "SASHIKO_CROWN_SURFACE=1"
+      ],
       "group": "standard"
     },
     "meadow_surface.frag": {

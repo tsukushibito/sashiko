@@ -153,6 +153,12 @@ struct DepthPrograms {
     model: Option<ManagedRasterProgram>,
 }
 
+pub(super) struct ReceiverDepth {
+    pub(super) image: ImageHandle,
+    transforms: Option<InstanceBuffer>,
+    early: Option<meadow::Surfaces>,
+}
+
 impl PreparedScene {
     pub(super) fn enable_visibility(&mut self) -> Result<(), GraphError> {
         self.visibility = Some(super::visibility::Prepared::new(
@@ -198,6 +204,86 @@ impl PreparedScene {
         Ok(prepared)
     }
 
+    // Shade foliage once into its material planes when possible. Posed
+    // and rigid PBR receivers use their camera geometry. Unlit geometry
+    // still follows the separate depth completion path.
+    pub(super) fn prime_receivers(
+        &mut self,
+        graph: &mut Graph,
+        frame: &PbrDrawInput<'_>,
+    ) -> Result<ReceiverDepth, GraphError> {
+        let programs = self.prepass.as_ref().expect("single-sample camera prepass");
+        let camera = graph.buffer("receiver camera", camera_desc())?;
+        // Lighting projection is not available until the page table is built.
+        graph.upload_buffer("receiver camera", camera, 0, frame.view.uniform_bytes())?;
+        let transforms = match &mut self.instances {
+            Some(instances) if !frame.transforms.is_empty() => {
+                Some(instances.append(graph, frame.transforms)?)
+            }
+            _ => None,
+        };
+        let [w, h] = self.config.extent;
+        let image = graph.image("depth", ImageDesc::depth32(w, h))?;
+        let target = graph.image_view(image, 0, 0)?;
+        let early = frame.meadow.filter(|layer| {
+            self.grass.is_some()
+                && self.visibility.is_none()
+                && layer.shared_fill
+                && frame.lights.as_slice().is_empty()
+                && !frame.forward_draws.is_some_and(|draws| draws.has_unlit)
+                && transforms.is_some_and(|t| {
+                    t.page_bytes == crate::pbr::instances::InstanceTier::Full.bytes() as u64
+                })
+        });
+        let batch = programs.record(
+            graph,
+            &mut self.shadow,
+            camera,
+            frame.materials,
+            Geometry {
+                draws: frame.opaque,
+                actors: frame.character_draws(),
+                transforms,
+                args: &[],
+                recovered: &[],
+            },
+            DepthExtras {
+                skip: early.and_then(|layer| frame.materials[layer.materials[0]].meadow_fill()),
+                meadow: None,
+                unlit: None,
+            },
+        )?;
+        crate::passes::pbr::add_depth_pass(
+            graph,
+            "shared receiver depth",
+            target,
+            LoadOp::Clear(1.),
+            |pass| batch.draw(pass),
+        )?;
+        let early = if let (Some(deferred), Some(layer)) = (&mut self.grass, early) {
+            Some(deferred.surfaces(
+                graph,
+                image,
+                camera,
+                frame.materials,
+                layer,
+                meadow::Crowns {
+                    batch: &mut self.opaque,
+                    programs: &self.programs,
+                    transforms,
+                    draws: frame.opaque,
+                },
+            )?)
+        } else {
+            None
+        };
+        Ok(ReceiverDepth {
+            image,
+            transforms,
+            early,
+        })
+    }
+
     pub(super) fn add_scene_using(
         &mut self,
         graph: &mut Graph,
@@ -241,8 +327,9 @@ impl PreparedScene {
             };
             graph.upload_buffer("pbr camera upload", camera, 0, bytes)?;
         }
-        let transforms = match &mut self.instances {
-            Some(instances) if transform_end != 0 => {
+        let transforms = match (&frame.receivers, &mut self.instances) {
+            (Some(receivers), _) => receivers.transforms,
+            (_, Some(instances)) if transform_end != 0 => {
                 Some(instances.append(graph, &frame.transforms[..transform_end])?)
             }
             _ => None,
@@ -286,6 +373,7 @@ impl PreparedScene {
                 frame.materials,
                 early,
                 DepthExtras {
+                    skip: None,
                     unlit,
                     meadow: frame.meadow,
                 },
@@ -323,14 +411,27 @@ impl PreparedScene {
             }
             (Some(depth), visible, None)
         } else {
+            let primed = frame.receivers.as_ref().map(|r| r.image);
+            let cover = frame
+                .meadow
+                .filter(|_| !frame.receivers.as_ref().is_some_and(|r| r.early.is_some()));
+            let remaining = if primed.is_some() {
+                Geometry {
+                    draws: &[],
+                    actors: &[],
+                    ..direct
+                }
+            } else {
+                direct
+            };
             let prepass = self
                 .prepass
                 .as_ref()
                 .filter(|_| {
-                    !direct.draws.is_empty()
-                        || !direct.actors.is_empty()
+                    !remaining.draws.is_empty()
+                        || !remaining.actors.is_empty()
                         || unlit.is_some()
-                        || frame.meadow.is_some()
+                        || cover.is_some()
                 })
                 .map(|programs| {
                     programs.record(
@@ -338,35 +439,42 @@ impl PreparedScene {
                         &mut self.shadow,
                         camera,
                         frame.materials,
-                        direct,
+                        remaining,
                         DepthExtras {
+                            skip: None,
                             unlit,
-                            meadow: frame.meadow,
+                            meadow: cover,
                         },
                     )
                 })
                 .transpose()?;
-            (None, direct, prepass)
+            (primed, direct, prepass)
         };
         let lighting = lighting_bindings(frame.view.environment(), shadow_views);
         // Leave the grass in the forward batch for visibility or recovered
         // draws, local lights, per-material fill and diagnostic colours.
-        let grass = if let (Some(deferred), Some(layer)) = (&mut self.grass, frame.meadow)
+        let grass = if let (Some(deferred), Some(surfaces)) =
+            (&self.grass, frame.receivers.as_ref().and_then(|r| r.early))
+        {
+            Some(deferred.lighting(surfaces, camera, &lighting))
+        } else if let (Some(deferred), Some(layer)) = (&mut self.grass, frame.meadow)
             && layer.shared_fill
             && self.visibility.is_none()
             && frame.lights.as_slice().is_empty()
             && let Some(batch) = prepass.take()
         {
             let [w, h] = self.config.extent;
-            let depth = graph.image("depth", ImageDesc::depth32(w, h))?;
+            let (depth, load) = match primed_depth {
+                Some(depth) => (depth, LoadOp::Load),
+                None => (
+                    graph.image("depth", ImageDesc::depth32(w, h))?,
+                    LoadOp::Clear(1.),
+                ),
+            };
             let view = graph.image_view(depth, 0, 0)?;
-            crate::passes::pbr::add_depth_pass(
-                graph,
-                "scene_depth",
-                view,
-                LoadOp::Clear(1.),
-                |pass| batch.draw(pass),
-            )?;
+            crate::passes::pbr::add_depth_pass(graph, "scene_depth", view, load, |pass| {
+                batch.draw(pass)
+            })?;
             primed_depth = Some(depth);
             let trees = meadow::Crowns {
                 batch: &mut self.opaque,
@@ -380,15 +488,9 @@ impl PreparedScene {
                     &[]
                 },
             };
-            Some(deferred.record(
-                graph,
-                depth,
-                camera,
-                &lighting,
-                frame.materials,
-                layer,
-                trees,
-            )?)
+            let surfaces =
+                deferred.surfaces(graph, depth, camera, frame.materials, layer, trees)?;
+            Some(deferred.lighting(surfaces, camera, &lighting))
         } else {
             None
         };
@@ -702,6 +804,7 @@ impl<'a> CharacterBatch<'a> {
 // previously occluded direct geometry alone.
 #[derive(Default)]
 struct DepthExtras<'a> {
+    skip: Option<[f32; 3]>,
     unlit: Option<&'a super::ForwardDraws>,
     meadow: Option<crate::meadow::Resolved<'a>>,
 }
@@ -716,7 +819,11 @@ impl DepthPrograms {
         geometry: Geometry<'_>,
         extras: DepthExtras<'a>,
     ) -> Result<DepthBatch<'a>, GraphError> {
-        let DepthExtras { unlit, meadow } = extras;
+        let DepthExtras {
+            unlit,
+            meadow,
+            skip,
+        } = extras;
         commands.reset_bindings(materials.len());
         commands.record(
             graph,
@@ -725,12 +832,17 @@ impl DepthPrograms {
             materials,
             // Skin and eyes use the ordinary model projection, face parity
             // and LOD coverage. Their optical controls only affect color.
-            geometry.draws.iter().copied().chain(
-                geometry
-                    .actors
-                    .iter()
-                    .map(|d| Draw::model(d.geometry, d.transform)),
-            ),
+            geometry
+                .draws
+                .iter()
+                .filter(|d| !meadow::include(skip, d, materials))
+                .copied()
+                .chain(
+                    geometry
+                        .actors
+                        .iter()
+                        .map(|d| Draw::model(d.geometry, d.transform)),
+                ),
             self.model.as_ref().zip(geometry.transforms),
         )?;
         if !geometry.args.is_empty() {

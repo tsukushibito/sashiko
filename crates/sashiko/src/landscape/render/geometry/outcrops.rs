@@ -133,6 +133,11 @@ impl Camera {
         }
         Some(depth - radius)
     }
+    /// Shrink the same five side/near planes and far plane by the sphere
+    /// radius. Even the outermost point must lie inside the padded view.
+    pub(super) fn contains_sphere(&self, center: Vec3, radius: f32) -> bool {
+        self.depth(center, -radius).is_some()
+    }
     // VSM requests come from visible depths within SHADOW_DISTANCE of
     // the eye. Sweep the caster toward those receivers along the sunlight.
     // First intersect the range sphere, then clip that interval against

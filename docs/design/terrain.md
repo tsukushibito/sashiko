@@ -877,11 +877,21 @@ XZ 座標を格子からビット単位で復元でき、最後の高さが正�
    [共通の材質処理](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_water.hlsli)で両描画経路に適用し、影の参照には三角形の法線を残す。
    [検証結果](../verification/vegetation.md#blade-width)には距離による葉幅、見かけの面積と負荷を記録する。
    深度と本描画は同じ間接引数と被覆を使う。
-5. 反射用の出力を持つ 1 サンプルの PBR で、深度の確定後に
+5. 反射用の出力を持つ 1 サンプルの PBR で、
    [草の材質](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_surface.frag.hlsl)と
    [可視画素の照明](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_light.frag.hlsl)を分ける。
    [材質用の頂点処理](../../crates/sashiko-renderer-pbr/shaders/forward/meadow_surface.vert.hlsl)は格子の座標だけを読み、
    深度描画と同じ関数で葉を復元する。葉の形状から求める微分とテクスチャの参照は材質側に残す。
+   [VSM の深度を共有](implementation-policy.md#標準-pbr-で太陽光に使う仮想シャドウマップ)し、
+   局所光や照明なしの物体がなく、全インスタンス情報を使える場合は、
+   地形や通常の物体を描いた深度に対し、葉のアルファと LOD 被覆を通った画素だけが深度と材質の両方を書き込む。
+   補助光が一致する混交林の樹冠もここに加える。照明を計算する段階では確定した影地図を参照する。
+   草と樹冠の材質は登録時に分類し、固定テクスチャを使うものに限る。
+   樹冠用の `crown_surface.vert` と `crown_surface.frag` は草の曲げと器官の復元を省き、
+   枝葉と樹冠のアトラスに絞って参照する。隣の木が天空光と直射光を遮る量、材質の AO、
+   透過率は別々に保持する。アカマツの針葉カードと診断材質はこの分類に含めない。
+   照明なしの物体があればその深度も描いてから葉の材質を記録する。局所光を加えた場面は
+   葉をフォワード描画するため、[雨天の渓流の計測](../verification/vegetation.md#rain-stream-budget)とは負荷が異なる。
    影の参照位置は FP32 のまま保ち、
    幾何法線と材質法線はそれぞれ八面体符号化する。材質の遮蔽 8、群落の遮蔽 6、器官の分類 2、
    透過 16 ビットを 1 語に収める。

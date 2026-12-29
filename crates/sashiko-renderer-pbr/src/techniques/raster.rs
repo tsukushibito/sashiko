@@ -93,7 +93,11 @@ pub(super) fn add_forward_passes(
                 graph,
                 "scene_depth",
                 depth_view,
-                LoadOp::Clear(1.),
+                if primed_depth.is_some() {
+                    LoadOp::Load
+                } else {
+                    LoadOp::Clear(1.)
+                },
                 draw,
             )?;
             LoadOp::Load

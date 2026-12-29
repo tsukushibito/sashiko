@@ -36,7 +36,11 @@ static SURFACE: RasterProgramDescriptor = RasterProgramDescriptor {
         inline_constants: None,
         nonfiltering: &[],
     ),
-    depth: loaded(CompareOp::LessEqual),
+    depth: DepthState::Required {
+        compare: CompareOp::LessEqual,
+        write: true,
+        require_load: true,
+    },
     ..full::FORWARD
 };
 pub(crate) fn crowns(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, GraphError> {
@@ -44,7 +48,7 @@ pub(crate) fn crowns(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, G
         parameters: full::FORWARD.parameters,
         vertex_attributes: full::FORWARD.vertex_attributes,
         shaders: super::raster_assets!(
-            raster: ("pbr_transformed.vert", "meadow_surface.frag"),
+            raster: ("crown_surface.vert", "crown_surface.frag"),
             inline_constants: Some(D3D12InlineConstantBinding { register: 7, space: 0 }),
             nonfiltering: &[],
         ),
@@ -60,7 +64,8 @@ pub(crate) fn surface(assets: &PbrShaderAssets) -> Result<ManagedRasterProgram, 
     // SAFETY: Only position is fetched, at the usual stride. The pinned
     // vertex module clamps instance IDs to a full transform page. The
     // fragment uses the camera and typed material prefix and emits
-    // three unsigned pairs and one floating-point target. Depth is read-only.
+    // three unsigned pairs and one floating-point target. Surviving
+    // fragments write depth after both material and LOD coverage.
     assets.resolve(unsafe { ManagedRasterProgram::from_trusted_descriptor(&SURFACE) })
 }
 

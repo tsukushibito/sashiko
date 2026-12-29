@@ -295,11 +295,7 @@ impl LeafCluster {
                 orm,
                 ..Default::default()
             },
-            // Modes 2 through 6 replace emission with a diagnostic channel.
-            (!(2..=6).contains(&mode)).then_some(LeafFill {
-                nits: self.fill_nits,
-                woodland: matches!(mode, 8 | 9),
-            }),
+            LeafFill::for_mode(mode, self.fill_nits),
         )
     }
 }
@@ -321,10 +317,21 @@ pub struct PbrMaterial {
     source: PbrSource,
     mode: MaterialMode,
 }
-#[derive(Clone, Copy, Debug)]
-struct LeafFill {
-    nits: [f32; 3],
-    woodland: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LeafFill {
+    Meadow([f32; 3]),
+    Crown([f32; 3]),
+}
+impl LeafFill {
+    // Match both specializations of meadow_surface.frag. Inspection
+    // channels and directional needle lobes need forward shading.
+    fn for_mode(mode: u32, nits: [f32; 3]) -> Option<Self> {
+        match mode {
+            0 | 1 => Some(Self::Meadow(nits)),
+            8 | 9 => Some(Self::Crown(nits)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -523,15 +530,8 @@ impl MaterialInstance {
         }
     }
 
-    /// Present only when the shader derives emission from a typed leaf's
-    /// fill, albedo and occlusion. Survives argument promotion to the GPU.
-    pub(crate) fn leaf_fill(&self) -> Option<[f32; 3]> {
-        if let Self::Pbr(p) = self
-            && let PbrSource::Special(s) = &p.source
-        {
-            return s.leaf_fill.map(|fill| fill.nits);
-        }
-        None
+    pub(crate) fn is_leaf_cluster(&self) -> bool {
+        matches!(self, Self::Pbr(p) if p.mode==MaterialMode::LeafCluster)
     }
     pub fn alpha_mode(&self) -> AlphaMode {
         match self {
@@ -756,4 +756,29 @@ fn check_color(color: [f32; 4]) -> Result<(), GraphError> {
 }
 fn invalid_handle() -> GraphError {
     GraphError::invalid_input("material handle was removed or belongs to another registry")
+}
+
+#[cfg(test)]
+mod leaf_tests {
+    use super::LeafFill;
+
+    #[test]
+    fn compact_leaf_programs_only_accept_the_atlases_they_decode() {
+        let light = [0.02, 0.07, 0.04];
+        for mode in [0, 1] {
+            assert_eq!(
+                LeafFill::for_mode(mode, light),
+                Some(LeafFill::Meadow(light))
+            );
+        }
+        for mode in [8, 9] {
+            assert_eq!(
+                LeafFill::for_mode(mode, light),
+                Some(LeafFill::Crown(light))
+            );
+        }
+        for mode in (2..=7).chain([10]) {
+            assert_eq!(LeafFill::for_mode(mode, light), None);
+        }
+    }
 }

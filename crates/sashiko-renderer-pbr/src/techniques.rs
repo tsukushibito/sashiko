@@ -88,6 +88,8 @@ pub enum SunShadows<'a> {
 }
 
 pub struct PbrDrawInput<'a> {
+    // Only produced by the mixed pipeline for a single-sample camera.
+    receivers: Option<scene::ReceiverDepth>,
     pub(crate) occlusion: Option<crate::pipeline::occlusion::Frame<'a>>,
     pub(crate) water: Option<crate::passes::water::WaterFrame<'a>>,
     pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
@@ -201,6 +203,7 @@ impl<'a> PbrDrawInput<'a> {
             casters,
             rect_target: None,
             transforms: &[],
+            receivers: None,
             occlusion: None,
             forward_draws: None,
             water: None,

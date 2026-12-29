@@ -66,7 +66,7 @@ def samples(path, warmup, through=None):
 def pass_group(name):
     if name == "scene_opaque":
         return name
-    if name in ("scene_depth", "virtual shadow receivers"):
+    if name in ("scene_depth", "virtual shadow receivers", "shared receiver depth"):
         return "depth"
     if "DDGI" in name:
         return "ddgi"

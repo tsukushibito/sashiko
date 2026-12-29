@@ -474,7 +474,7 @@ impl StandardPipeline {
         let results = &self.classification.results[..self.connected.len()];
         let virtual_frame = match (&mut view.virtual_history, prepared.virtual_input) {
             (Some(history), Some((_, _, bounds, settings))) => {
-                Some(history.begin(graph, input, results, bounds, settings)?)
+                Some(history.begin(graph, input, results, &self.connected, bounds, settings)?)
             }
             _ => None,
         };
@@ -691,11 +691,11 @@ impl ViewPipeline for StandardPipeline {
         if let Some(history) = &mut view.occlusion {
             history.invalidate()?;
         }
-        if let Some(history) = &view.virtual_history {
+        if let Some(history) = &mut view.virtual_history {
             // World-grid tiles are independent of the previous camera. The
             // next frame rebuilds the receiver mask, checks the sun and depth
             // range, and retains only matching world pages and caster data.
-            history.maps.require_idle()?;
+            history.camera_cut()?;
         }
         if let Some(history) = &mut view.history {
             history.maps.invalidate()?;

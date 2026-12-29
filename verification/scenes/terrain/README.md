@@ -575,6 +575,20 @@ python -B "$project/check_water.py" --stream-optics "$valley/StreamViews"
 `'--present-mode','immediate'` に置き換えます。測定中は画面を最前面に保ちます。
 `ms.combined_gpu` は描画グラフ、地表ページ、区画転送、提示の GPU 時間をフレームごとに足した値です。
 平均 fps は 1,000 を `ms.interval.mean` で割ります。
+
+[雨の渓流から木橋までの描画時間](../../../docs/verification/vegetation.md#rain-stream-budget)は、
+谷の `$opts` の雨量だけを 24 mm/h に替え、2 周の準備後に 1 周分を測ります。
+Vulkan では `--vulkan` を追加します。定点の `stream` と `bridge` は総数を 1,200、
+準備とメモリ計測の開始を 600 にします。撮影は別の起動で行い、時間の集計には含めません。
+
+```powershell
+$wet = $opts.Clone()
+$wet[[array]::IndexOf($wet, '--rain-mm-h') + 1] = '24'
+& $lab @wet --satoyama stream-run --frames 1800 --profile-warmup 1200 --memory-start 1200 --foreground --frame-profile "$valley/rain.ndjson" --cpu-times "$valley/rain-cpu.json" --mute
+python -B "$project/ground_pages.py" "$valley/rain.ndjson" --warmup 1200 --through 1800
+& $lab @wet --satoyama stream-run --shots "$valley/RainFrames" --all-frames --mute
+```
+
 GPU の詳細計測を外して提示間隔を調べる場合は次のようにします。最後の 600 区間だけが比較対象です。
 
 ```powershell
@@ -1468,7 +1482,7 @@ python -B "$project/report.py" @profiles
 ```
 
 [report.py](report.py) は同じ計測条件の 241 枚を対象にする。
-CPU は水系更新、飛沫・雨粒、濡れと水面マップの更新を、GPU は影・深度・不透明描画を
+CPU は水系更新、飛沫・雨粒、濡れと水面マップの更新を、GPU は影・深度・葉の材質・不透明描画を
 フレームごとに足してから p95 を取る。
 `water_layer` は名前が `water ` で始まる GPU パスの合計。影や地表描画の増分はシーン全体の GPU 時間でも比較する。グラフの構築・コンパイル、描画の準備・記録・投入・回収は
 それぞれの p95 を別に示す。`terrain-ground` と `terrain-ground-gi` は地形の格子だけを

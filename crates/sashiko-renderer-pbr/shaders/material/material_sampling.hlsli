@@ -148,12 +148,25 @@ MaterialSample sample_material(
 #else
     UvGradient grad = {texcoord, dx, dy};
 #endif
+#ifdef SASHIKO_LEAF_SURFACE
+    const bool leaf = true;
+#else
     bool leaf = material.flags.x == 1u;
+#endif
+    // LeafFill::for_mode selects the legal atlas family before recording.
+    // Leave unrelated forward and visibility programs unchanged.
+#ifdef SASHIKO_CROWN_SURFACE
+#define SASHIKO_LEAF_MODE (material.flags.w == CROWN_VIEW ? CROWN_VIEW : BRANCH_CARD)
+#elif defined(SASHIKO_LEAF_SURFACE)
+#define SASHIKO_LEAF_MODE (material.flags.w & 1u)
+#else
+#define SASHIKO_LEAF_MODE material.flags.w
+#endif
     float4 base = 1.0;
     [branch] if (leaf) {
         base = material.base_factor * material_texel(base_image, material_sampler, material.flags.z >> 8u, grad);
 #ifndef SASHIKO_COMPUTE_MATERIAL
-        if (!material_covered(base.a, material.metallic_roughness_occlusion_cutoff.w, material.flags.w, grad)) discard;
+        if (!material_covered(base.a, material.metallic_roughness_occlusion_cutoff.w, SASHIKO_LEAF_MODE, grad)) discard;
 #endif
     }
 #ifdef SHADOW_RECEIVER
@@ -180,14 +193,14 @@ MaterialSample sample_material(
         result.surface.transmission = saturate(detail.w);
         // The editor also uses these bindings for opaque trial soil.
         // Generated blades carry an explicit organ tag in meadow_surface.
-        if (material.flags.w == 1u && detail.w > 0.) result.surface.grass_kind = GRASS_LEAF;
-        if (material.flags.w == NEEDLE_CARD) {
+        if (SASHIKO_LEAF_MODE == 1u && detail.w > 0.) result.surface.grass_kind = GRASS_LEAF;
+        if (SASHIKO_LEAF_MODE == NEEDLE_CARD) {
             float4 axes = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad);
             result.surface.needle = float4(axes.xyz*2.-1.,axes.w);
             result.surface.roughness = .68;
-        } else if (material.flags.w == BRANCH_CARD || material.flags.w == CROWN_VIEW) {
+        } else if (SASHIKO_LEAF_MODE == BRANCH_CARD || SASHIKO_LEAF_MODE == CROWN_VIEW) {
             float film = material.metallic_roughness_occlusion_cutoff.x;
-            bool stand = material.flags.w == CROWN_VIEW;
+            bool stand = SASHIKO_LEAF_MODE == CROWN_VIEW;
             result.surface.woodland = stand ? 2u : 1u;
             // Lignified stems transmit almost no light. Their rougher
             // rind retains more relief under a water film than a leaf.
@@ -195,7 +208,7 @@ MaterialSample sample_material(
             float spray = lerp(lerp(.88, .60, film), lerp(.73, .34, film), leafiness);
             result.surface.roughness = stand ? lerp(.84, .60, film) : spray;
             mapped.xy *= 1.0 - (stand ? .07 : .17) * film;
-        } else if (material.flags.w != 0u) {
+        } else if (SASHIKO_LEAF_MODE != 0u) {
             float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
             float wet = saturate(material.metallic_roughness_occlusion_cutoff.x * orm.b);
             result.surface.roughness = lerp(orm.g, max(0.14, orm.g * 0.34), wet);
@@ -215,9 +228,9 @@ MaterialSample sample_material(
     result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
     float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides.
-    bool crown = material.flags.w == 0u || result.surface.woodland != 0u;
+    bool crown = SASHIKO_LEAF_MODE == 0u || result.surface.woodland != 0u;
     result.surface.normal = (front_facing || (result.surface.leaf_cluster && crown)) ? n : -n;
-    if (leaf && material.flags.w == NEEDLE_CARD) {
+    if (leaf && SASHIKO_LEAF_MODE == NEEDLE_CARD) {
         // The card TBN is the bake frame, independent of its crease.
         // Use the branch envelope for low frequencies, never specularly
         // light the whole sheet. The actual plane still biases shadows.
@@ -225,18 +238,19 @@ MaterialSample sample_material(
         result.surface.needle.xyz = frame.t*d.x + frame.b*d.y + frame.n*d.z;
         float3 envelope = float3(0.,.80,0.) - frame.b*.52 + frame.n*.17;
         result.surface.normal = unit_or(envelope + frame.t*mapped.x + frame.b*mapped.y, n);
-    } else if (leaf && material.flags.w >= 2u && material.flags.w <= 6u) {
+    } else if (leaf && SASHIKO_LEAF_MODE >= 2u && SASHIKO_LEAF_MODE <= 6u) {
         float3 debug_color = result.surface.base_color;
-        if (material.flags.w == 3u) debug_color = result.surface.normal * 0.5 + 0.5;
-        if (material.flags.w == 4u) debug_color = result.surface.roughness.xxx;
-        if (material.flags.w == 5u) debug_color = result.surface.transmission.xxx;
-        if (material.flags.w == 6u) debug_color = result.surface.occlusion.xxx;
+        if (SASHIKO_LEAF_MODE == 3u) debug_color = result.surface.normal * 0.5 + 0.5;
+        if (SASHIKO_LEAF_MODE == 4u) debug_color = result.surface.roughness.xxx;
+        if (SASHIKO_LEAF_MODE == 5u) debug_color = result.surface.transmission.xxx;
+        if (SASHIKO_LEAF_MODE == 6u) debug_color = result.surface.occlusion.xxx;
         result.surface.emissive = debug_color;
         result.surface.base_color = 0.;
         result.surface.transmission = 0.;
     }
     return result;
 #endif
+#undef SASHIKO_LEAF_MODE
 }
 
 #endif

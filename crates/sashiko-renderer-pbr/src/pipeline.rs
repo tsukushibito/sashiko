@@ -280,7 +280,7 @@ impl StandardPipeline {
             .map(|programs| {
                 crate::passes::virtual_shadow::SceneShadows::prepare(
                     &mut preparation,
-                    config.extent,
+                    &config,
                     extra,
                     limits,
                     batch_instances,

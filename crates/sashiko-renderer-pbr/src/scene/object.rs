@@ -28,6 +28,14 @@ pub struct SurfaceInstance {
     pub character: crate::material::CharacterControls,
     pub lightmap: Option<StaticPlacement>,
     pub indirect_shadow_source: IndirectShadowSource,
+    /// Stable draw sharing this rigid instance's mesh and transform.
+    /// Use for camera-clipped ranges of one object when the cut changes
+    /// each frame. Every draw still needs its own unique motion id. The
+    /// anchor must also point to itself. Posed meshes keep exact ranges.
+    pub motion_anchor: Option<crate::instance::MotionId>,
+    /// Permit alternate virtual shadow tiles to reflect the previous
+    /// step of a wind or coverage animation for one presented frame.
+    pub interleave_shadow: bool,
 }
 
 pub type RenderObject = crate::instance::Instance<SurfaceInstance>;

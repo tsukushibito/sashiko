@@ -257,6 +257,30 @@ struct Sample {
 }
 
 impl Sample {
+    fn capture(
+        o: &crate::scene::RenderObject,
+        id: MotionId,
+        revision: Option<u64>,
+    ) -> (MotionId, Self) {
+        // Every visible range gets its own velocity draw, but the ranges
+        // of one rigid object can all refer to a stable previous model.
+        let anchor = o.surface.motion_anchor.filter(|_| o.pose.is_none());
+        (
+            anchor.unwrap_or(id),
+            Self {
+                mesh: o.mesh,
+                revision,
+                range: if anchor.is_some() {
+                    None
+                } else {
+                    o.index_range
+                },
+                pose: o.pose,
+                model: o.transform,
+            },
+        )
+    }
+
     fn matches(self, last: &Self) -> bool {
         self.mesh == last.mesh
             && self.revision.is_some()
@@ -484,13 +508,8 @@ impl GeometryHistory {
                     "object motion requires PBR vertices",
                 ));
             }
-            let sample = Sample {
-                mesh: o.mesh,
-                revision: scene.streams.meshes().resident_revision(o.mesh),
-                range: o.index_range,
-                pose: o.pose,
-                model: o.transform,
-            };
+            let (previous_id, sample) =
+                Sample::capture(o, id, scene.streams.meshes().resident_revision(o.mesh));
             if self.current.insert(id, sample).is_some() {
                 return Err(GraphError::invalid_input("duplicate motion id"));
             }
@@ -505,7 +524,7 @@ impl GeometryHistory {
             };
             let prior = self
                 .previous
-                .get(&id)
+                .get(&previous_id)
                 .filter(|old| last.is_some() && previous.is_some() && sample.matches(old));
             let mut words = [0; 28];
             words[..12].copy_from_slice(o.transform.model_key().as_flattened());
@@ -634,6 +653,48 @@ fn append_draw(draws: &mut Vec<RasterDraw>, draw: RasterDraw) {
 mod tests {
     use super::*;
     use crate::core::graph::GraphPool;
+
+    #[test]
+    fn rigid_clipping_can_share_a_prior_model_but_never_a_stale_revision() {
+        use crate::{
+            material::{Materials, graph::Material},
+            mesh::{MeshCapacity, MeshData, Meshes},
+            scene::RenderObject,
+        };
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 0,
+        })
+        .unwrap();
+        let v = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2]).unwrap();
+        let mesh = meshes
+            .create(MeshData::surface(&[v; 6], &[0, 1, 2, 3, 4, 5]).unwrap())
+            .unwrap();
+        let mat = Materials::default()
+            .create_pbr(Material::dielectric(), &[])
+            .unwrap();
+        let root = MotionId {
+            instance: 11,
+            generation: 4,
+        };
+        let split = MotionId {
+            instance: 12,
+            ..root
+        };
+        let mut a = RenderObject::new(mesh, mat).with_index_range(0..3).unwrap();
+        let mut b = a.with_index_range(3..6).unwrap();
+        let (_, exact) = Sample::capture(&a, root, Some(7));
+        assert!(!Sample::capture(&b, root, Some(7)).1.matches(&exact));
+        a.surface.motion_anchor = Some(root);
+        b.surface.motion_anchor = Some(root);
+        let (_, prior) = Sample::capture(&a, root, Some(7));
+        let (id, range) = Sample::capture(&b, split, Some(7));
+        assert_eq!(id, root);
+        assert!(range.matches(&prior));
+        for revision in [Some(8), None] {
+            assert!(!Sample::capture(&b, split, revision).1.matches(&prior));
+        }
+    }
 
     #[test]
     fn batches_only_adjacent_matching_pose_streams_and_index_ranges() {

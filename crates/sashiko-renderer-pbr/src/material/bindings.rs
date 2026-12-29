@@ -51,11 +51,17 @@ impl GraphMaterial {
             inputs: Inputs::Special(textures, fill),
         }
     }
-    /// The common terrain fill is known before argument buffers are promoted.
-    /// Compiled materials and inspection channels never participate.
-    pub(crate) fn leaf_fill(&self, woodland_only: bool) -> Option<[f32; 3]> {
+    /// Preserve eligibility across argument promotion. Both the indirect
+    /// grass and the instanced tree programs must see their own atlas type.
+    pub(crate) fn meadow_fill(&self) -> Option<[f32; 3]> {
         match &self.inputs {
-            Inputs::Special(_, Some(fill)) if !woodland_only || fill.woodland => Some(fill.nits),
+            Inputs::Special(_, Some(super::LeafFill::Meadow(nits))) => Some(*nits),
+            _ => None,
+        }
+    }
+    pub(crate) fn crown_fill(&self) -> Option<[f32; 3]> {
+        match &self.inputs {
+            Inputs::Special(_, Some(super::LeafFill::Crown(nits))) => Some(*nits),
             _ => None,
         }
     }

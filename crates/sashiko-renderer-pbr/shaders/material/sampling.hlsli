@@ -16,11 +16,16 @@ UvGradient transform_uv(UvGradient g, float3 u, float3 v) {
 
 float4 material_texel(Texture2D<float4> tex, SamplerState state, uint flags,
                       UvGradient g) {
+#ifdef SASHIKO_LEAF_SURFACE
+    // Typed LeafCluster surfaces bind fixed textures only.
+    return tex.SampleGrad(state, g.uv, g.dx, g.dy);
+#else
     uint tag = flags & 31u;
     if (tag == 0u) return tex.SampleGrad(state, g.uv, g.dx, g.dy);
     uint2 dims;
     tex.GetDimensions(dims.x, dims.y);
     return tex.SampleLevel(state, vt_position(tex, dims, tag, 0u, g.uv, g.dx, g.dy) / float2(dims), 0.0);
+#endif
 }
 
 #ifndef BISTRO_MATERIAL_SHADOW

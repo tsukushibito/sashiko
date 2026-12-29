@@ -1,7 +1,8 @@
-// The camera prepass already includes the same masked foliage. Early tests
-// reject hidden fragments before sampling leaf detail. We still apply the
-// mask and LOD coverage here for coplanar triangles with equal depth.
+// Camera depth may contain only the opaque background. Write leaf depth
+// and the material planes together after alpha and LOD coverage. Forced
+// early depth writes would close holes in partially covered branches.
 #include "lod.hlsli"
+#define SASHIKO_LEAF_SURFACE
 #include "material_sampling.hlsli"
 #include "octahedral.hlsli"
 #include "meadow_water.hlsli"
@@ -14,10 +15,11 @@ struct Input {
     BISTRO_LOCATION(2) float4 tangent : TEXCOORD2;
     BISTRO_LOCATION(3) float2 uv : TEXCOORD3;
     BISTRO_LOCATION(4) nointerpolation uint flags : TEXCOORD4;
-    // Unbaked pbr_transformed crowns supply zero in the chart slots.
+#ifndef SASHIKO_CROWN_SURFACE
     // A grass instance supplies its projected bend and two motion bytes.
     BISTRO_LOCATION(5) float2 bend_uv : TEXCOORD5;
     BISTRO_LOCATION(6) nointerpolation uint bend_bits : TEXCOORD6;
+#endif
     float4 pixel : SV_Position;
     bool front : SV_IsFrontFace;
 };
@@ -33,7 +35,6 @@ uint pack_pair(uint2 pair) {
     return pair.x | (pair.y << 16);
 }
 
-[earlydepthstencil]
 Sample main(Input i) {
     // Derivatives belong to this triangle, even at a subpixel silhouette.
     float3 plane = unit_or(cross(ddx(i.position), ddy(i.position)), float3(0, 0, 0));
@@ -41,6 +42,7 @@ Sample main(Input i) {
     Surface s = sample_material(i.normal, i.tangent, i.uv, front).surface;
     float cavity = s.occlusion;
     apply_lod_coverage(i.flags & 1023u, i.pixel.xy);
+    // Crown instances also carry sky and sun losses from nearby trees.
     meadow_surface(s, i.flags, i.uv);
     leaf_receiver(s, plane, camera.light_color.w > 0.0
         ? -camera.camera_forward_blend.xyz : camera.eye.xyz - i.position);
@@ -65,6 +67,7 @@ Sample main(Input i) {
     // beside transmission at the source maps' precision, leaving the
     // original FP32 receiver position and both normals untouched.
     float tail = s.roughness;
+#ifndef SASHIKO_CROWN_SURFACE
     if (s.woodland == 0u && i.bend_bits != 0u) {
         float2 shift = i.bend_uv;
         int2 q = int2(round(sign(shift) * min(63., sqrt(abs(shift)) * 512.)));
@@ -77,6 +80,7 @@ Sample main(Input i) {
                  | (uint(round(saturate(s.roughness) * 255.)) << 8u);
         }
     }
+#endif
     uint response = uint(round(saturate(s.occlusion) * 255.))
                   | (uint(round(s.overhead * 63.)) << 8u)
                   | (kind << 14u)

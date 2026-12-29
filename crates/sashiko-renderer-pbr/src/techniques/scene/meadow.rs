@@ -42,10 +42,10 @@ impl Lighting<'_> {
 // Only direct, unbaked instances are eligible. Needles require a different
 // directional response. Per-pixel illuminants other than the common fill
 // cannot be recovered from these four attachments.
-fn include(fill: Option<[f32; 3]>, draw: &Draw, materials: &[GraphMaterial]) -> bool {
+pub(super) fn include(fill: Option<[f32; 3]>, draw: &Draw, materials: &[GraphMaterial]) -> bool {
     fill.is_some()
         && matches!(draw, Draw::Instanced { .. })
-        && materials[draw.material()].leaf_fill(true) == fill
+        && materials[draw.material()].crown_fill() == fill
 }
 
 pub(super) struct Crowns<'a> {
@@ -128,17 +128,15 @@ impl Deferred {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn record<'a>(
-        &'a mut self,
+    pub(super) fn surfaces(
+        &mut self,
         g: &mut Graph,
         depth: ImageHandle,
         camera: BufferHandle,
-        light: &[Binding; 11],
         materials: &[GraphMaterial],
         layer: Resolved<'_>,
         trees: Crowns<'_>,
-    ) -> Result<Lighting<'a>, GraphError> {
+    ) -> Result<Surfaces, GraphError> {
         let view = g.image_view(depth, 0, 0)?;
         let desc = g.image_desc(depth)?;
         let mut colors = [Attachment {
@@ -146,7 +144,7 @@ impl Deferred {
             load: LoadOp::Clear([0.; 4]),
             store: StoreOp::Store,
         }; PLANES.len()];
-        let mut bindings = [image_binding_placeholder(); meadow::LIGHT_BINDINGS];
+        let mut bindings = [image_binding_placeholder(); 6];
         bindings[0] = buffer_binding(0, camera, 0, VIEW_BYTES as u64);
         for (index, (label, image)) in PLANES
             .into_iter()
@@ -166,7 +164,6 @@ impl Deferred {
         }
         // Only the common fill colour is used from this material.
         bindings[1] = materials[layer.materials[0]].uniform().binding(g)?;
-        bindings[6..].copy_from_slice(light);
         self.draws.clear();
         let mut slots = [image_binding_placeholder(); 11];
         slots[0] = bindings[0];
@@ -194,7 +191,7 @@ impl Deferred {
             && table.page_bytes == crate::pbr::instances::InstanceTier::Full.bytes() as u64
             && !trees.draws.is_empty()
         {
-            crown_fill = materials[layer.materials[0]].leaf_fill(false);
+            crown_fill = materials[layer.materials[0]].meadow_fill();
             trees.batch.reset_bindings(materials.len());
             trees.batch.record(
                 g,
@@ -240,12 +237,36 @@ impl Deferred {
                 Ok(())
             },
         )?;
-        Ok(Lighting {
+        Ok(Surfaces {
+            bindings,
+            crown_fill,
+        })
+    }
+    pub(super) fn lighting(
+        &self,
+        surfaces: Surfaces,
+        camera: BufferHandle,
+        light: &[Binding; 11],
+    ) -> Lighting<'_> {
+        let Surfaces {
+            bindings: base,
+            crown_fill,
+        } = surfaces;
+        let mut bindings = [base[0]; meadow::LIGHT_BINDINGS];
+        bindings[..6].copy_from_slice(&base);
+        bindings[0] = buffer_binding(0, camera, 0, VIEW_BYTES as u64);
+        bindings[6..].copy_from_slice(light);
+        Lighting {
             program: &self.light,
             crown_fill,
             bindings,
-        })
+        }
     }
+}
+#[derive(Clone, Copy)]
+pub(super) struct Surfaces {
+    bindings: [Binding; 6],
+    crown_fill: Option<[f32; 3]>,
 }
 impl Lighting<'_> {
     pub(super) fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
@@ -302,7 +323,14 @@ mod tests {
             );
             assert_eq!(write.parameter_size(), 0);
             assert_eq!(write.color_outputs(), images.map(|image| image.format));
-            assert_eq!(write.depth(), depth(CompareOp::LessEqual));
+            assert_eq!(
+                write.depth(),
+                DepthState::Required {
+                    compare: CompareOp::LessEqual,
+                    write: true,
+                    require_load: true,
+                }
+            );
             // Core only embeds the fullscreen vertex for enabled backends.
             // Still check the cooked lighting fragment for both formats.
             if !enabled {

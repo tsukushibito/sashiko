@@ -1,10 +1,13 @@
-//! Split the first two levels by position once, on upload. Only the
+//! Split the four near foliage levels by position once, on upload. Only the
 //! index buffer is reordered. All materials, vertices, shoot membership
 //! and winding are preserved. The model remains a single GPU mesh.
 use super::*;
 pub(super) mod needles;
 
 pub(super) const LIMIT: usize = 24;
+// Look for offscreen branches among nearby two-part meshes. Beyond this
+// rank a whole draw keeps CPU work bounded even on a dense hillside.
+pub(super) const CLIP_LIMIT: usize = 128;
 pub(super) const RUNS: usize = 12;
 pub(super) const EXTRA: usize = 2 * (RUNS - 1);
 
@@ -46,6 +49,15 @@ pub(super) struct Ranges {
     count: usize,
 }
 impl Ranges {
+    pub(super) fn full(indices: u32) -> Self {
+        let mut all = Self::default();
+        all.add(0, indices);
+        all
+    }
+
+    pub(super) fn extra_draws(&self) -> usize {
+        self.count.saturating_sub(1)
+    }
     fn add(&mut self, begin: u32, end: u32) {
         if self.count == 0 {
             self.entries[0] = [begin, end];
@@ -116,6 +128,23 @@ impl Pages {
             ends[i] += 3;
         }
         mesh.indices = sorted;
+        Self::spans(mesh, ends)
+    }
+
+    // Keep connected strips and the original stem prefix intact. Break
+    // the existing branch order into runs, rather than sorting its cells.
+    pub(super) fn bark(mesh: &Mesh) -> Self {
+        let len = mesh.indices.len() as u32;
+        const STRIP: u32 = 48 * 3;
+        Self::spans(
+            mesh,
+            (0..len)
+                .step_by(STRIP as usize)
+                .map(|i| i.saturating_add(STRIP).min(len)),
+        )
+    }
+
+    fn spans(mesh: &Mesh, ends: impl IntoIterator<Item = u32>) -> Self {
         let mut first = 0;
         let mut pages = Vec::new();
         for end in ends {
@@ -170,9 +199,90 @@ impl Pages {
     }
 }
 
+// The light-space culler consumes whole meshlets. Foliage in Morton
+// order can still put a single distant branch inside a broad light box.
+// Split along the longest remaining axis at full-meshlet boundaries.
+// Even disconnected triangles then fit the 64-vertex addressing limit.
+const FACES_PER_GROUP: usize = 64 / 3;
+
+pub(super) fn branch_groups(mesh: &Mesh) -> Vec<u32> {
+    let mut points: Vec<_> = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, tri)| {
+            let [a, b, c] = tri.map(|j| mesh.vertices[j as usize].position.to_array());
+            (std::array::from_fn(|k| a[k] + b[k] + c[k]), i)
+        })
+        .collect();
+    let mut labels = vec![0; points.len()];
+    partition(&mut points, &mut labels, &mut 0);
+    labels
+}
+
+fn partition(points: &mut [([f32; 3], usize)], labels: &mut [u32], next: &mut u32) {
+    if points.len() <= FACES_PER_GROUP {
+        for &(_, i) in points.iter() {
+            labels[i] = *next;
+        }
+        *next += 1;
+        return;
+    }
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for (p, _) in points.iter() {
+        for k in 0..3 {
+            low[k] = low[k].min(p[k]);
+            high[k] = high[k].max(p[k]);
+        }
+    }
+    let axis = (0..3)
+        .max_by(|&a, &b| (high[a] - low[a]).total_cmp(&(high[b] - low[b])))
+        .unwrap();
+    let mid = (points.len().div_ceil(FACES_PER_GROUP) / 2) * FACES_PER_GROUP;
+    points.select_nth_unstable_by(mid, |a, b| {
+        a.0[axis].total_cmp(&b.0[axis]).then(a.1.cmp(&b.1))
+    });
+    let (left, right) = points.split_at_mut(mid);
+    partition(left, labels, next);
+    partition(right, labels, next);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn branch_groups_bound_disconnected_faces_without_mixing_distant_clumps() {
+        // Alternate clumps. Tied centroids retain input order.
+        let mut points: Vec<_> = (0..FACES_PER_GROUP * 2)
+            .map(|i| ([0., (i % 2) as f32 * 20., 0.], i))
+            .collect();
+        let mut labels = vec![u32::MAX; points.len()];
+        let mut count = 0;
+        partition(&mut points, &mut labels, &mut count);
+        assert_eq!(count, 2);
+        assert_eq!(labels, [0, 1].repeat(FACES_PER_GROUP));
+        for n in [
+            1,
+            FACES_PER_GROUP - 1,
+            FACES_PER_GROUP,
+            FACES_PER_GROUP + 1,
+            7 * FACES_PER_GROUP + 5,
+        ] {
+            let mut points: Vec<_> = (0..n).map(|i| ([1.; 3], i)).rev().collect();
+            let mut labels = vec![u32::MAX; n];
+            partition(&mut points, &mut labels, &mut 0);
+            assert!(
+                labels
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &label)| label as usize == i / FACES_PER_GROUP)
+            );
+        }
+    }
+
     #[test]
     fn clipping_never_leaves_a_hole_when_runs_overflow() {
         let mut groups = Ranges::default();

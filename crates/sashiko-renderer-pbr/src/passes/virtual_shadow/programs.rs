@@ -27,6 +27,7 @@ pub(super) struct CasterPrograms {
 
 #[derive(Clone, Debug)]
 pub struct VirtualShadowPrograms {
+    pub(super) compact_fallback: bool,
     pub(super) requests: ManagedProgram,
     pub(super) retain: ManagedProgram,
     pub(super) page_state: ManagedProgram,
@@ -62,6 +63,17 @@ fn import_kernel<E: From<ShaderImportError>>(
 }
 
 impl VirtualShadowPrograms {
+    /// Request the receiver's full-resolution page and level seven as a
+    /// safety net, skipping redundant intermediate ancestors. Useful when
+    /// a moving canopy would invalidate the same region at many scales.
+    /// The default requests the complete chain for gradual degradation
+    /// when the physical atlas is oversubscribed.
+    #[must_use]
+    pub fn with_compact_fallback(mut self, compact: bool) -> Self {
+        self.compact_fallback = compact;
+        self
+    }
+
     /// Select only opacity and sidedness for depth, whole and meshlet draws.
     pub fn with_materials(mut self, assets: &PbrShaderAssets) -> Result<Self, GraphError> {
         self.receivers = CoveragePrograms::prepare(
@@ -245,6 +257,7 @@ impl VirtualShadowPrograms {
             ManagedRasterProgram::from_trusted_template(atlas::clear_tile_layout(), shaders)?
         };
         Ok(Self {
+            compact_fallback: false,
             requests,
             retain,
             page_state,
@@ -267,6 +280,7 @@ impl VirtualShadowPrograms {
         // SAFETY: these static templates contain no executable shader code.
         unsafe {
             Self {
+                compact_fallback: false,
                 requests: ManagedProgram::from_trusted_descriptor(requests_layout()),
                 retain: ManagedProgram::from_trusted_descriptor(retain_layout()),
                 page_state: ManagedProgram::from_trusted_descriptor(page_state_layout()),

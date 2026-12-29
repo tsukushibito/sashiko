@@ -305,7 +305,8 @@ struct Prepared {
     crowns: Vec<ridge::Crown>,
     _images: Vec<ManagedImage>,
     models: Vec<Vec<Piece>>,
-    foliage: Vec<[pages::Pages; 2]>,
+    foliage: Vec<[pages::Pages; 4]>,
+    bark: Vec<[pages::Pages; 4]>,
     sprigs: Vec<Option<needles::Sprigs>>,
     extra: usize,
     sites: Vec<Site>,
@@ -327,7 +328,7 @@ enum Surface {
     BranchShadow,
 }
 fn surface(mesh: &Mesh, kind: Surface) -> Result<MeshData> {
-    use sashiko_renderer_pbr::mesh::ShadowPartition::Spatial;
+    use sashiko_renderer_pbr::mesh::ShadowPartition::Labels;
     let vertices = mesh
         .vertices
         .iter()
@@ -338,9 +339,11 @@ fn surface(mesh: &Mesh, kind: Surface) -> Result<MeshData> {
             let chart: Vec<_> = mesh.vertices.iter().map(|v| v.uv).collect();
             MeshData::surface_uv1(&vertices, &chart, &mesh.indices)?
         }
-        Surface::BranchShadow => {
-            MeshData::surface_with_shadow_meshlets(&vertices, &mesh.indices, Spatial)?
-        }
+        Surface::BranchShadow => MeshData::surface_with_shadow_meshlets(
+            &vertices,
+            &mesh.indices,
+            Labels(&pages::branch_groups(mesh)),
+        )?,
     })
 }
 
@@ -433,6 +436,7 @@ impl Woodland {
         }
         let mut groups = Vec::with_capacity(models.len());
         let mut foliage = Vec::with_capacity(models.len());
+        let mut bark = Vec::with_capacity(models.len());
         let mut crowns = Vec::with_capacity(models.len());
         let mut buckets = models.len() * RUNS;
         let mut sprigs = Vec::with_capacity(models.len());
@@ -441,10 +445,10 @@ impl Woodland {
             bank: key,
             tree: mut m,
             needles: library,
-            volumes,
+            mut volumes,
         } in models
         {
-            let [leaf, medium, _] = &mut m.parts[1].levels;
+            let [leaf, medium, reduced] = &mut m.parts[1].levels;
             let close = if let Some(library) = library {
                 let (pages, shoots) = needles::Sprigs::new(
                     library,
@@ -461,7 +465,19 @@ impl Woodland {
                 sprigs.push(None);
                 pages::Pages::build(Arc::make_mut(leaf), &m.canopy)
             };
-            foliage.push([close, pages::Pages::build(Arc::make_mut(medium), &m.canopy)]);
+            foliage.push([
+                close,
+                pages::Pages::build(Arc::make_mut(medium), &m.canopy),
+                pages::Pages::build(Arc::make_mut(reduced), &m.canopy),
+                pages::Pages::build(&mut volumes.leaves, &m.canopy),
+            ]);
+            let wood = &m.parts[0].levels;
+            bark.push([
+                pages::Pages::bark(&wood[0]),
+                pages::Pages::bark(&wood[1]),
+                pages::Pages::bark(&wood[2]),
+                pages::Pages::bark(&volumes.wood),
+            ]);
             let mut group = Vec::new();
             for lod in 0..3 {
                 for (i, part) in m.parts.iter().enumerate() {
@@ -548,6 +564,7 @@ impl Woodland {
             visible: Vec::with_capacity(base + limit),
             models: groups,
             foliage,
+            bark,
         };
         Ok(Self {
             prepared: Some(prepared),
@@ -677,6 +694,7 @@ impl Woodland {
                 tips.offer(rank, range / near);
             }
         }
+        let mut budget_runs = p.sites.len().min(pages::LIMIT) * pages::EXTRA;
         for (rank, &(d2, i, visible, casts)) in p.order.iter().enumerate() {
             let site = &mut p.sites[i];
             let detailed = rank < DETAILED;
@@ -755,7 +773,9 @@ impl Woodland {
                             (i, &group[i])
                         }
                     };
-                    p.batches.push(keys(key), part.draw(0, t, true));
+                    let mut shade = part.draw(0, t, true);
+                    shade.surface.interleave_shadow = weight < 255 || moving;
+                    p.batches.push(keys(key), shade);
                     counts.shadow_triangles += part.triangles;
                 }
                 counts.casters += 1;
@@ -763,6 +783,11 @@ impl Woodland {
             if !visible {
                 continue;
             }
+            // A whole tree inside the view needs no per-branch tests.
+            // Reuse local planes for both materials and both sides of a fade.
+            let clips = (rank < pages::CLIP_LIMIT
+                && !camera.contains_sphere(site.center + Vec3::Y * site.lift, site.radius))
+            .then(|| pages::Frustum::new(lens, extent, pose));
             let [sky, direct] = site.horizon.cover(&beam, depth);
             // Graph bark stages consume the entire LOD word. Keep the
             // neighbouring-canopy payload on the typed leaf passes only.
@@ -826,18 +851,39 @@ impl Woodland {
                         }
                         // Distinct ranges may share the same transform. Keep
                         // motion tied to their bud, even as neighbours enter.
-                        let slot = (((i * MESHES + j) as u64) << 25) + index as u64;
+                        let slot = MOTION_BASE + (((i * MESHES + j) as u64) << 25);
+                        let mut draw = draw;
+                        if level < 4 && (level >= 2 || j == start) {
+                            draw.surface.motion_anchor = Some(MotionId {
+                                instance: slot,
+                                generation: 0,
+                            });
+                        }
                         draw.with_motion(MotionId {
-                            instance: MOTION_BASE + slot,
+                            instance: slot + index as u64,
                             generation: 0,
                         })
                     };
                     let draw = part.draw(wet, surface, false);
-                    if level < 2 && j == start + 1 && rank < pages::LIMIT {
-                        let clips = pages::Frustum::new(lens, extent, pose);
-                        let pages = &p.foliage[site.key][level];
-                        let ranges = pages.ranges(&clips);
-                        if level == 0
+                    let leaf = j == start + 1;
+                    // Preserve the near leaf ranges used for shoot selection
+                    // even when other parts have spent the split budget.
+                    let near_leaf = leaf && level < 2 && rank < pages::LIMIT;
+                    let split = clips.as_ref().filter(|_| budget_runs >= pages::RUNS - 1);
+                    if level < 4 && (near_leaf || split.is_some()) {
+                        let pages = if leaf {
+                            &p.foliage[site.key][level]
+                        } else {
+                            &p.bark[site.key][level]
+                        };
+                        let ranges = split.map_or_else(
+                            || pages::Ranges::full((part.triangles * 3) as u32),
+                            |frustum| pages.ranges(frustum),
+                        );
+                        budget_runs -= ranges.extra_draws();
+                        if leaf
+                            && level == 0
+                            && rank < pages::LIMIT
                             && layer.coverage() == 255
                             && counts.shoots < needles::BUDGET
                             && let Some(sprigs) = &p.sprigs[site.key]

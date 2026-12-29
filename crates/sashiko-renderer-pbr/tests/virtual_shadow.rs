@@ -132,7 +132,7 @@ fn check_requests(mut config: RuntimeConfig) {
         .unwrap();
     let mut runtime = Runtime::new(config, limits, prep.working_set()).unwrap();
     let mut pool = GraphPool::new(limits.graph, 1).unwrap();
-    for (z, distance, bias, first_level) in [
+    let cases = [
         (0.5, 60., 0, 0),
         (0.5, 60., 2, 1),
         // With the eye at -0.01, (0.63 + 0.01) * 2 is the first
@@ -142,7 +142,12 @@ fn check_requests(mut config: RuntimeConfig) {
         (0.63, 60., 7, 7),
         (1., 60., 0, LEVELS),
         (0.5, 0.1, 0, LEVELS),
-    ] {
+    ];
+    for (compact, (z, distance, bias, first_level)) in [false, true]
+        .into_iter()
+        .flat_map(|compact| cases.map(|case| (compact, case)))
+    {
+        let programs = programs.clone().with_compact_fallback(compact);
         let mut graph = pool.begin().unwrap();
         let depth = graph.image("depth", depth).unwrap();
         let view = graph.image_view(depth, 0, 0).unwrap();
@@ -191,6 +196,9 @@ fn check_requests(mut config: RuntimeConfig) {
         if first_level < LEVELS {
             let mut slot = 1;
             for level in std::iter::once(LEVELS - 1).chain(first_level..LEVELS - 1) {
+                if compact && level != first_level && level != LEVELS - 1 {
+                    continue;
+                }
                 for y in [63, 64] {
                     for x in [63, 64] {
                         expected[(level * PAGES_PER_AXIS + y) * PAGES_PER_AXIS + x] = slot;
@@ -205,7 +213,7 @@ fn check_requests(mut config: RuntimeConfig) {
                 .iter()
                 .map(|b| u32::from_le_bytes(*b))
                 .eq(expected),
-            "unexpected virtual pages for depth {z}, distance {distance}"
+            "unexpected virtual pages for depth {z}, distance {distance}, compact {compact}"
         );
     }
     // A dense plane straddles many workgroups, while the small sparse one

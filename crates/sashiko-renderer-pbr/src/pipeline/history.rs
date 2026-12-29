@@ -190,7 +190,7 @@ impl RectangleHistory {
             )
         });
         self.maps.require_idle()?;
-        self.casters.observe(graph, input, results)?;
+        self.casters.observe(graph, input, results, |_, b| b)?;
         self.maps.begin(graph, input.lights, |face, previous| {
             let previous = previous.unwrap_or(0);
             if self
@@ -218,13 +218,43 @@ impl RectangleHistory {
     }
 }
 
-pub(super) struct CasterChanges {
-    accepted: Vec<(Caster, Option<Bounds>)>,
-    pending: Vec<(Caster, Option<Bounds>)>,
-    changed: Vec<Option<Bounds>>,
-    unmatched: HashMap<Caster, (usize, Option<Bounds>)>,
+/// Rectangle shadows always invalidate both complete world bounds. The
+/// virtual atlas can additionally pair small, explicit foliage animations.
+pub(super) trait Footprint: Copy {
+    fn can_interleave(self) -> bool {
+        false
+    }
+    fn immediate(self) -> Self {
+        self
+    }
 }
-impl CasterChanges {
+impl Footprint for Bounds {}
+
+// The animation key ignores only the two wind shear terms and the
+// complementary fade threshold. A material or mesh revision, a translation,
+// a new pose or a replaced texture must invalidate the complete footprint.
+fn match_key<B: Footprint>((mut state, bounds): (Caster, Option<B>)) -> (Caster, bool) {
+    let (model, controls) = &mut state.transform;
+    let animate = !state.external
+        && state.pose.is_none()
+        && bounds.is_some_and(B::can_interleave)
+        && (0.0..1.0).contains(&f32::from_bits(controls[1]));
+    if animate {
+        model[0][1] = 0;
+        model[2][1] = 0;
+        controls[1] = 0;
+    }
+    (state, animate)
+}
+
+pub(super) struct CasterChanges<B = Bounds> {
+    accepted: Vec<(Caster, Option<B>)>,
+    pending: Vec<(Caster, Option<B>)>,
+    changed: Vec<Option<B>>,
+    // Count and original slot. No extra index for animated casters.
+    unmatched: HashMap<(Caster, bool), (usize, usize)>,
+}
+impl<B: Footprint> CasterChanges<B> {
     pub(super) fn new(casters: usize) -> Self {
         Self {
             accepted: Vec::with_capacity(casters),
@@ -238,9 +268,10 @@ impl CasterChanges {
         graph: &mut Graph,
         input: SceneInput<'_>,
         results: &[Visibility],
+        bound: impl Fn(usize, Option<Bounds>) -> Option<B>,
     ) -> Result<(), GraphError> {
         self.pending.clear();
-        for (object, result) in input.objects.iter().zip(results) {
+        for (i, (object, result)) in input.objects.iter().zip(results).enumerate() {
             if !result.caster {
                 continue;
             }
@@ -251,8 +282,10 @@ impl CasterChanges {
                     Some(self.pending.len() + 1),
                 ));
             }
-            self.pending
-                .push((observe_caster(graph, input, object)?, result.bounds));
+            self.pending.push((
+                observe_caster(graph, input, object)?,
+                bound(i, result.bounds),
+            ));
         }
         self.find_changes();
         Ok(())
@@ -267,28 +300,48 @@ impl CasterChanges {
         let same = |a: &Caster, b: &Caster| !a.external && a == b;
         for (i, &(old, bounds)) in self.accepted.iter().enumerate() {
             if old.external {
-                self.changed.push(bounds);
+                self.changed.push(bounds.map(B::immediate));
             } else if !self.pending.get(i).is_some_and(|(new, _)| same(&old, new)) {
-                self.unmatched.entry(old).or_insert((0, bounds)).0 += 1;
+                let key = match_key((old, bounds));
+                let (count, first) = self.unmatched.entry(key).or_insert((0, i));
+                if key.1 && *count > 0 {
+                    // Ambiguous wind pairs cannot share an old bound. Flush
+                    // every duplicate now and leave the key unmatchable.
+                    if *count == 1 {
+                        self.changed.push(self.accepted[*first].1.map(B::immediate));
+                    }
+                    self.changed.push(bounds.map(B::immediate));
+                }
+                *count += 1;
             }
         }
         for (i, &(new, bounds)) in self.pending.iter().enumerate() {
             if self.accepted.get(i).is_some_and(|(old, _)| same(old, &new)) {
                 continue;
             }
-            if let Some((count, _)) = self.unmatched.get_mut(&new)
+            let key = match_key((new, bounds));
+            if let Some((count, index)) = self.unmatched.get_mut(&key)
                 && *count > 0
+                && (!key.1 || *count == 1)
             {
                 *count -= 1;
+                let (old, prior) = self.accepted[*index];
+                if old != new {
+                    // Both light-space extents follow the same tile phase.
+                    self.changed.extend([prior, bounds]);
+                }
             } else {
-                self.changed.push(bounds);
+                self.changed.push(bounds.map(B::immediate));
             }
         }
-        for &(count, bounds) in self.unmatched.values() {
-            self.changed.extend(std::iter::repeat_n(bounds, count));
+        for (&(_, animated), &(count, index)) in &self.unmatched {
+            if count != 0 && (!animated || count == 1) {
+                let old = self.accepted[index].1.map(B::immediate);
+                self.changed.extend(std::iter::repeat_n(old, count));
+            }
         }
     }
-    pub(super) fn changed(&self) -> &[Option<Bounds>] {
+    pub(super) fn changed(&self) -> &[Option<B>] {
         &self.changed
     }
     pub(super) fn accept(&mut self) {
@@ -355,6 +408,76 @@ mod tests {
         let republished = observe(&materials, &object)?;
         assert!(republished != original);
         assert!(republished == observe(&materials, &far)?);
+        Ok(())
+    }
+
+    #[test]
+    fn only_matching_animated_footprints_can_wait_a_frame() -> PipelineResult<()> {
+        use crate::passes::virtual_shadow::CasterFootprint;
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 0,
+        })?;
+        let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
+        let mesh = meshes.create(MeshData::surface(&[vertex; 3], &[0, 1, 2])?)?;
+        let mut materials = Materials::default();
+        let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
+        let mut pool = GraphPool::new(Default::default(), 1)?;
+        let mut graph = pool.begin()?;
+        let object = RenderObject::new(mesh, mat);
+        let input = SceneInput::new(&meshes, &materials, &[]);
+        let caster = observe_caster(&mut graph, input, &object)?;
+        let moving = object
+            .transform
+            .shear_xz(0., [0.01, -0.01])?
+            .with_virtual_shadow_coverage(185, false);
+        let bent = observe_caster(&mut graph, input, &object.with_transform(moving))?;
+        let shifted = observe_caster(
+            &mut graph,
+            input,
+            &object.with_transform(moving.with_translation([0., 0., 0.5])?),
+        )?;
+        let footprint = CasterFootprint {
+            axes: [[0., 1.]; 2],
+            interleaved: true,
+        };
+        let old = (caster, Some(footprint));
+        let wind = (bent, Some(footprint));
+        let mut changes = CasterChanges::new(4);
+        changes.pending.push(old);
+        changes.find_changes();
+        assert!(!changes.changed()[0].unwrap().interleaved);
+        changes.accept();
+        changes.pending.clear();
+        changes.pending.push(wind);
+        changes.find_changes();
+        assert_eq!(changes.changed().len(), 2);
+        assert!(changes.changed().iter().all(|b| b.unwrap().interleaved));
+        // Abandon that observation. A new placement, a different revision,
+        // contact and disappearance each require an immediate update.
+        for update in [
+            Some((shifted, Some(footprint))),
+            Some((
+                Caster {
+                    material_revision: (7, 9),
+                    ..bent
+                },
+                Some(footprint),
+            )),
+            Some((bent, Some(footprint.immediate()))),
+            None,
+        ] {
+            changes.pending.clear();
+            changes.pending.extend(update);
+            changes.find_changes();
+            assert_eq!(changes.changed().len(), 1 + usize::from(update.is_some()));
+            assert!(changes.changed().iter().all(|b| !b.unwrap().interleaved));
+        }
+        changes.accepted.push(wind);
+        changes.pending.clear();
+        changes.find_changes();
+        assert_eq!(changes.changed().len(), 2);
+        assert!(changes.changed().iter().all(|b| !b.unwrap().interleaved));
         Ok(())
     }
 

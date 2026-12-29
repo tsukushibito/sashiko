@@ -433,7 +433,7 @@ fn bind(
 
 // Compose the model and light transforms before taking extrema. Enclosing a
 // rotated box in a world AABB first can include many unrelated fine pages.
-fn project_caster<const N: usize>(
+pub(crate) fn project_caster<const N: usize>(
     axes: [[f64; 3]; N],
     transform: Transform,
     bounds: crate::pbr::Bounds,
@@ -489,7 +489,7 @@ pub(super) fn rectangles(
     projected_rectangles(requests, projected)
 }
 
-fn projected_rectangles(
+pub(super) fn projected_rectangles(
     requests: &PageRequests,
     projected: Option<[[f64; 2]; 2]>,
 ) -> [Option<[u32; 4]>; LEVELS] {

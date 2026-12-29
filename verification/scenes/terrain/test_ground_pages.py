@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from ground_pages import compare, summarize
+from report import ground_times
 from sector_report import snapshot, vt_counters
 
 
@@ -19,6 +20,25 @@ def frame(index, opaque=4, vfx=(), interval=6):
 
 
 class ReportTests(unittest.TestCase):
+    def test_shared_receivers_are_charged_once_with_optional_cover(self):
+        shadow = [("mark virtual shadow receivers", 3), ("update virtual shadow atlas", 4),
+                  ("pack virtual shadow table", 2)]
+        surface = [("scene_opaque", 10)]
+        shared = [("shared receiver depth", 7), *shadow]
+        self.assertEqual(ground_times(shared + surface)["scene_depth"], 7)
+        extra = ground_times(shared + [("scene_depth", 5)] + surface)
+        self.assertEqual((extra["scene_depth"], extra["shadow"]), (12, 9))
+        for passes in (shared[:1] + [("meadow surfaces", 6)] + shadow,
+                       shared + [("meadow surfaces", 6)]):
+            stages = ground_times(passes + surface)
+            self.assertEqual((stages["scene_depth"], stages["foliage"], stages["shadow"]), (7, 6, 9))
+        separate = [("virtual shadow receivers", 7), *shadow]
+        old = ground_times(separate + [("scene_depth", 5)] + surface)
+        self.assertEqual((old["scene_depth"], old["shadow"]), (5, 16))
+        for missing in (separate, shared[:2] + shared[3:], shadow, separate + shared):
+            with self.assertRaises(ValueError):
+                ground_times(missing + surface)
+
     def test_physical_evictions_are_separate_from_input_replacement(self):
         values = vt_counters("stream: StreamStats { evicted: 20, failed: 0 }, "
                              "inputs: GroundSourceStats { evicted: 1, failed: 2 }, submissions: 24 ")

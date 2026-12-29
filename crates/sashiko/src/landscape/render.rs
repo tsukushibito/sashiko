@@ -649,12 +649,11 @@ impl TerrainRenderer {
                 cull: true,
                 sort: false,
             };
-            config.virtual_shadows = Some(VirtualShadowPrograms::import(
-                fmt,
-                false,
-                Some(groups),
-                read,
-            )?);
+            let compact = woodland_source.is_some() && ground.scene.meadow.is_some();
+            config.virtual_shadows = Some(
+                VirtualShadowPrograms::import(fmt, false, Some(groups), read)?
+                    .with_compact_fallback(compact),
+            );
         }
         let mut wc = WindowRendererConfig::new(2usize.try_into()?);
         wc.capture = capture;

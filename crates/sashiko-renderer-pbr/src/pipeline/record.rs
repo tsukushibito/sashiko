@@ -278,11 +278,11 @@ impl StandardPipeline {
             let mut fills = [None; 16];
             for ((slot, fill), handle) in ids.iter_mut().zip(&mut fills).zip(draw.materials) {
                 let instance = materials.get(handle)?;
-                *fill = instance.leaf_fill();
                 *slot = self
                     .resolve(graph, defaults, handle, instance)?
                     .pbr
                     .ok_or_else(|| GraphError::invalid_input("meadow requires PBR"))?;
+                *fill = self.materials[*slot].meadow_fill();
             }
             Some(crate::meadow::Resolved {
                 draw,
@@ -302,6 +302,9 @@ impl StandardPipeline {
             defaults,
         )?;
         frame.meadow = meadow;
+        frame.lights = lights;
+        frame.forward_draws = Some(&self.forward);
+        frame.transforms = &self.transforms;
         frame.world = scene.and_then(|s| s.world);
         frame.post = scene.and_then(|s| s.post);
         frame.fog = scene.and_then(|s| s.fog);
@@ -314,6 +317,10 @@ impl StandardPipeline {
             let (input, sun, bounds, settings) = view
                 .virtual_input
                 .ok_or_else(|| GraphError::invalid_input("missing virtual shadow view inputs"))?;
+            let primed = state
+                .shared_depth
+                .then(|| self.recipe.prime_receivers(graph, &mut frame))
+                .transpose()?;
             frame.sun_shadows = SunShadows::Virtual(
                 state.append(
                     graph,
@@ -324,6 +331,7 @@ impl StandardPipeline {
                     virtual_cache,
                     self.sort_shadows
                         .then(|| self.shadow_order.iter().map(|k| k.slot)),
+                    primed,
                     frame.water.map(|water| water.depth),
                     |graph, depth, requests| {
                         if let Some(fog) = frame.fog {
@@ -346,15 +354,12 @@ impl StandardPipeline {
             }));
         }
         frame.rect_target = rect_target;
-        frame.forward_draws = Some(&self.forward);
-        frame.transforms = &self.transforms;
         frame.occlusion = self
             .occlusion
             .as_deref_mut()
             .zip(occlusion)
             .map(|(work, targets)| occlusion::Frame { work, targets });
         frame.camera_target = camera;
-        frame.lights = lights;
         append(&mut self.recipe, graph, frame)
     }
     fn transform_index(&mut self, transform: Transform) -> Result<u32, GraphError> {
@@ -511,11 +516,16 @@ impl StandardPipeline {
                     self.rect_casters.push(command);
                 }
                 let slot = if let Some(state) = &mut self.virtual_shadows {
+                    // A shared prepass already recorded every camera receiver.
+                    // Only casters require an atlas slot and light-space sort.
+                    if state.shared_depth && !draw.casts_shadow {
+                        return Ok(());
+                    }
                     let slot = state.surface(
                         mesh,
                         draw.transform.unwrap_or(Transform::IDENTITY),
                         (material, self.materials[material]),
-                        visible && receivers::in_range(view, bounds),
+                        visible && !state.shared_depth && receivers::in_range(view, bounds),
                         draw.casts_shadow,
                         meshlets,
                     )?;

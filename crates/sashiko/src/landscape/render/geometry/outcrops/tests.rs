@@ -156,6 +156,24 @@ fn horizon_and_instance_agree_on_wicking_and_gravel_age() {
 }
 
 #[test]
+fn only_wholly_visible_trees_can_skip_branch_clipping() {
+    let lens = Lens::look([0.; 3], [0., 0., -1.]);
+    let view = Camera::new(lens, [1920, 1080], None, None);
+    let depth = 10.;
+    let center = -Vec3::Z * depth;
+    assert!(view.contains_sphere(center, 1.));
+    for i in 0..2 {
+        for sign in [-1., 1.] {
+            let edge = center + view.axes[i] * (sign * view.slopes[i] * depth);
+            assert!(view.depth(edge, 1.).is_some());
+            assert!(!view.contains_sphere(edge, 1.));
+        }
+    }
+    assert!(!view.contains_sphere(-Vec3::Z, 1.));
+    assert!(!view.contains_sphere(-Vec3::Z * view.far, 1.));
+}
+
+#[test]
 fn swept_caster_keeps_occluders_behind_the_eye_and_rejects_unrelated_rocks() {
     let lens = Lens::look([0.; 3], [0., 0., -1.]);
     for sun in [

@@ -1,17 +1,38 @@
-use super::{Bounds, SceneInput, classification::Visibility, history::CasterChanges};
+use super::{
+    Bounds, SceneInput,
+    classification::Visibility,
+    history::{CasterChanges, Footprint},
+};
 use crate::core::{
     graph::{BufferDesc, BufferHandle, Graph, GraphError, ImportBuffer},
     runtime::{FrameSubmission, Runtime},
 };
 use crate::{
-    passes::virtual_shadow::{ATLAS_DESC, CacheTargets, SLOT_BYTES},
+    passes::virtual_shadow::{
+        ATLAS_DESC, CacheTargets, CasterFootprint, SLOT_BYTES, project_caster,
+    },
     pbr::{MapFrame, MapHistory, MapUpdates, ShadowHistoryError, ShadowKey, ShadowSettings},
 };
+
+impl Footprint for CasterFootprint {
+    fn can_interleave(self) -> bool {
+        self.interleaved
+    }
+    fn immediate(mut self) -> Self {
+        self.interleaved = false;
+        self
+    }
+}
 
 pub(super) struct History {
     pub maps: MapHistory<1>,
     owners: Option<ImportBuffer>,
-    casters: CasterChanges,
+    casters: CasterChanges<CasterFootprint>,
+    // Old and new bounds of the last accepted animation step. Reproject
+    // them against this view's snapped origins even if the wind has stopped.
+    previous: Vec<CasterFootprint>,
+    phase: bool,
+    cut: bool,
 }
 pub(super) struct Frame<'a> {
     map: MapFrame<1>,
@@ -36,18 +57,44 @@ impl History {
             maps: MapHistory::default(),
             owners: None,
             casters: CasterChanges::new(max),
+            previous: Vec::with_capacity(max * 2),
+            phase: false,
+            cut: true,
         }
+    }
+    pub fn camera_cut(&mut self) -> Result<(), GraphError> {
+        self.maps.require_idle()?;
+        self.cut = true;
+        Ok(())
     }
     pub fn begin(
         &mut self,
         graph: &mut Graph,
         input: SceneInput<'_>,
         results: &[Visibility],
+        draws: &[super::Draw],
         bounds: Bounds,
         settings: ShadowSettings,
     ) -> Result<Frame<'_>, GraphError> {
         self.maps.require_idle()?;
-        self.casters.observe(graph, input, results)?;
+        let [x, y, _] = input.sun.light_basis()?;
+        self.casters.observe(graph, input, results, |i, bounds| {
+            bounds.map(|_| {
+                let object = &input.objects[i];
+                let interleaved = !self.cut
+                    && object.surface.interleave_shadow
+                    && !object.camera_visible
+                    && object.pose.is_none()
+                    && input
+                        .materials
+                        .get(object.material)
+                        .is_ok_and(|m| m.is_leaf_cluster());
+                CasterFootprint {
+                    axes: project_caster([x, y], object.transform, draws[i].mesh.bounds),
+                    interleaved,
+                }
+            })
+        })?;
         let mut projection = [[0.; 4]; 4];
         // These exact inputs determine the light axes and D32 normalisation.
         // Camera movement only changes virtual addresses within each world grid.
@@ -78,6 +125,8 @@ impl History {
             owners,
             reuse,
             changed: self.casters.changed(),
+            previous: &self.previous,
+            phase: self.phase,
         };
         map.mark_written(0);
         Ok(Frame { map, targets })
@@ -94,6 +143,17 @@ impl History {
         self.maps.accept(receipt, &mut updates.map)?;
         self.owners = Some(owners);
         self.casters.accept();
+        self.previous.clear();
+        self.previous.extend(
+            self.casters
+                .changed()
+                .iter()
+                .flatten()
+                .filter(|b| b.interleaved)
+                .copied(),
+        );
+        self.phase = !self.phase;
+        self.cut = false;
         Ok(())
     }
     pub fn clear(&mut self, runtime: &mut Runtime) -> Result<(), ShadowHistoryError> {

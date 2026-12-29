@@ -3,7 +3,7 @@ use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use sashiko_renderer_pbr::{
     PipelineResult,
     material::{Materials, graph},
-    mesh::{MeshCapacity, MeshData, Meshes, ShadowPartition},
+    mesh::{ComputeSkinProgram, JointWeights, MeshCapacity, MeshData, Meshes, ShadowPartition},
     passes::virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
     pbr,
     pipeline::{CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig},
@@ -14,6 +14,18 @@ use sashiko_renderer_pbr::{
 use std::{path::Path, time::Duration};
 
 fn check(api: RuntimeConfig) -> PipelineResult<()> {
+    let dedicated = render(api, false, false)?;
+    for compact in [false, true] {
+        let shared = render(api, true, compact)?;
+        assert!(
+            shared == dedicated,
+            "receiver depth or fallback changed visibility"
+        );
+    }
+    Ok(())
+}
+
+fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec<u8>> {
     let view = CameraView {
         id: ViewId(0),
         extent: [64, 32],
@@ -34,7 +46,27 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         retired_mesh_versions: 0,
     })?;
     let face = [0, 1, 2, 0, 2, 3];
-    let receiver = meshes.create(MeshData::surface(&quad(-1., 1., -1., 1., 0.8), &face)?)?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
+    let format = api.shader_format();
+    // In the compact run the bind pose is completely outside the view.
+    // Camera depth, VSM requests and colour must use the same posed stream
+    // and produce the same result as the two rigid reference runs.
+    let receiver = if compact {
+        let bytes = std::fs::read(
+            root.join(format.asset_directory())
+                .join(format!("skin.comp.{}", format.extension())),
+        )?;
+        let program = ComputeSkinProgram::import(format, &bytes)?;
+        let weights = [JointWeights {
+            joints: [0; 4],
+            weights: [1., 0., 0., 0.],
+        }; 4];
+        MeshData::skinned_surface(&quad(3., 5., -1., 1., 0.8), &face, 1, &weights)?
+            .with_compute_skin(&program)?
+    } else {
+        MeshData::surface(&quad(-1., 1., -1., 1., 0.8), &face)?
+    };
+    let receiver = meshes.create(receiver)?;
     // 32 thin strips in reverse depth order and a separate last group
     // covering the opposite half. Different page sets catch a mismatch
     // between draw order, instance counts and SV_VertexID.
@@ -67,6 +99,14 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let matte = materials.create_pbr(params, &[])?;
     let mut objects = [receiver, whole, grouped, grouped].map(|id| RenderObject::new(id, matte));
     objects[0].casts_shadow = false;
+    if compact {
+        let pose = meshes.create_pose(receiver)?;
+        meshes.set_joint_transforms(
+            pose,
+            &[pbr::Transform::IDENTITY.with_translation([-4., 0., 0.])?],
+        )?;
+        objects[0].pose = Some(pose);
+    }
     for caster in &mut objects[1..] {
         caster.camera_visible = false;
     }
@@ -74,8 +114,6 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     // fills the gap in the middle, exposing any missing fallback draw.
     objects[3].transform =
         pbr::Transform::new([[0.25, 0., 0., 0.15], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
-    let format = api.shader_format();
     let mut config = StandardConfig::new(view.extent)
         .with_shader_assets(super::procedural::load(format, &root)?);
     config.shadows = Some(pbr::ShadowSettings {
@@ -83,21 +121,25 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         ..Default::default()
     });
     config.shadow_front_to_back = true;
-    config.virtual_shadows = Some(VirtualShadowPrograms::import(
-        format,
-        false,
-        Some(MeshletOptions {
-            max_groups: 2,
-            cull: true,
-            sort: true,
-        }),
-        |name| -> PipelineResult<_> {
-            Ok(std::fs::read(
-                root.join(format.asset_directory())
-                    .join(format!("{name}.{}", format.extension())),
-            )?)
-        },
-    )?);
+    config.depth_prepass = shared;
+    config.virtual_shadows = Some(
+        VirtualShadowPrograms::import(
+            format,
+            false,
+            Some(MeshletOptions {
+                max_groups: 2,
+                cull: true,
+                sort: true,
+            }),
+            |name| -> PipelineResult<_> {
+                Ok(std::fs::read(
+                    root.join(format.asset_directory())
+                        .join(format!("{name}.{}", format.extension())),
+                )?)
+            },
+        )?
+        .with_compact_fallback(compact),
+    );
     let setup = RendererSetup::new(CameraGroup::standard(
         view,
         GeometryPrograms::Standard,
@@ -159,7 +201,8 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let mut runtime = renderer.into_runtime()?;
     meshes.release_gpu(&mut runtime)?;
     materials.clear(&mut runtime)?;
-    super::runtime::check_validation(runtime)
+    super::runtime::check_validation(runtime)?;
+    Ok(split)
 }
 
 #[cfg(feature = "vulkan")]

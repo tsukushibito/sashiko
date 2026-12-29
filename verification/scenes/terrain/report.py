@@ -30,15 +30,25 @@ def ground_times(passes):
     particles. Only charge the one between receiver depth and table packing.
     """
     labels = [key for key, _ in passes]
-    start = labels.index("virtual shadow receivers")
+    shared = "shared receiver depth"
+    coupled = shared in labels
+    start = labels.index(shared if coupled else "virtual shadow receivers")
     stop = labels.index("pack virtual shadow table", start) + 1
-    shadow = passes[start:stop]
+    # Early foliage writes camera depth before VSM requests. Charge its
+    # material pass once even when it runs after the shadow sequence.
+    foliage = "meadow surfaces"
     marks = "mark virtual shadow receivers"
     atlas = "update virtual shadow atlas"
     if not {marks, atlas}.issubset(labels[start:stop]):
         raise ValueError("incomplete virtual shadow timing")
-    result = {"shadow": sum(ns for _, ns in shadow)}
-    for key in ("scene_depth", "scene_opaque", marks, atlas):
+    result = {"shadow": sum(ns for key, ns in passes[start:stop] if key not in (shared, foliage)),
+              "foliage": sum(ns for key, ns in passes if key == foliage)}
+    if coupled and "virtual shadow receivers" in labels:
+        raise ValueError("ambiguous receiver depth timing")
+    if not coupled and "scene_depth" not in labels:
+        raise ValueError("missing pass scene_depth")
+    result["scene_depth"] = sum(ns for name, ns in passes if name in (shared, "scene_depth"))
+    for key in ("scene_opaque", marks, atlas):
         if key not in labels:
             raise ValueError(f"missing pass {key}")
         result[key] = sum(ns for name, ns in passes if key == name)
@@ -77,7 +87,7 @@ def measure(root, job):
                 times = ground_times(passes)
             except ValueError as e:
                 raise ValueError(f"{root}: incomplete GPU trace at {index}") from e
-            raster.append(times["shadow"] + times["scene_depth"] + times["scene_opaque"])
+            raster.append(times["shadow"] + times["scene_depth"] + times["foliage"] + times["scene_opaque"])
             for key, ns in times.items():
                 stages_gpu.setdefault(key, []).append(ns)
     data = read(root / "summary.json")

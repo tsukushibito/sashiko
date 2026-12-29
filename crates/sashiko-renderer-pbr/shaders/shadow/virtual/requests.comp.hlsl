@@ -12,11 +12,11 @@ void mark_receiver(float3 position, inout uint4 previous) {
     float distance = length(position - eye_distance.xyz);
     if (!(distance <= eye_distance.w)) return;
     float2 light_uv = float2(dot(light_x.xyz, position), dot(light_y.xyz, position));
-    // Test each clip level directly, including every fallback ancestor.
-    // A fixed loop keeps page origins and scales constant per iteration.
-    float scaled_distance = distance * light_x.w;
-    [unroll] for (uint level = 0; level < 8; ++level) {
-        if (level < 7u && scaled_distance >= VSM_LEVEL_END(level)) continue;
+    // The highest level is the last fallback in both modes. A compact
+    // request covers the full primary PCF footprint and skips intermediate levels.
+    uint primary = virtual_receiver_level(distance * light_x.w);
+    bool compact = light_y.w != 0.0;
+    [loop] for (uint level = primary; level < 8u; level += compact ? max(1u, 7u - level) : 1u) {
         float2 texel = virtual_page_texel(light_uv, level, page_origin[level].xy);
         if (!all(texel >= 0.0) || !all(texel < 16384.0)) continue;
         // The normal bias may move the centre onto a different page.

@@ -27,10 +27,12 @@ struct PbrVertex {
     BISTRO_LOCATION(3) float2 texcoord : TEXCOORD3;
 #endif
     BISTRO_LOCATION(4) nointerpolation uint mirrored : TEXCOORD4;
+#ifndef SASHIKO_CROWN_SURFACE
 #ifndef SASHIKO_RECEIVER
     BISTRO_LOCATION(5) float2 lightmap_uv : TEXCOORD5;
 #endif
     BISTRO_LOCATION(6) nointerpolation uint lightmap_slot : TEXCOORD6;
+#endif
 #ifdef SASHIKO_UV1
     BISTRO_LOCATION(7) float2 uv1 : TEXCOORD7;
 #endif
@@ -38,7 +40,7 @@ struct PbrVertex {
 };
 
 PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
-#if !defined(RENDERER_MODEL_LIGHTMAP) && !defined(SASHIKO_RECEIVER) && !defined(SASHIKO_NO_TANGENT) && !defined(SASHIKO_NO_UV0)
+#if !defined(SASHIKO_CROWN_SURFACE) && !defined(RENDERER_MODEL_LIGHTMAP) && !defined(SASHIKO_RECEIVER) && !defined(SASHIKO_NO_TANGENT) && !defined(SASHIKO_NO_UV0)
     if(parameters.first_transform==0xffffffffu) {
         BladeVertex v=blade_vertex(transform_address(0u,instance_id),vertex.position,camera);
         PbrVertex o=(PbrVertex)0;
@@ -77,12 +79,12 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
 #endif
     // Bit 0 is still mirror parity. The two LODs share one threshold.
     output.mirrored |= uint(normal.y.w) << 1;
-#ifdef RENDERER_LIGHTMAP
+#if defined(RENDERER_LIGHTMAP)
 #ifndef SASHIKO_RECEIVER
     output.lightmap_uv = vertex.surface_uv.xy;
 #endif
     output.lightmap_slot = parameters.slot + (uint)vertex.surface_uv.z;
-#else
+#elif !defined(SASHIKO_CROWN_SURFACE)
     output.lightmap_uv = 0.0;
 #ifdef SASHIKO_QUALITY
     // The sign is still mirror parity. Untagged transforms have magnitude one.

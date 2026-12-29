@@ -4,6 +4,14 @@ mod atlas;
 pub use atlas::ATLAS_DESC;
 mod caster;
 pub use caster::CasterBatch;
+pub(crate) use caster::project_caster;
+
+/// Conservative projection of the local mesh box in the sun's world grid.
+#[derive(Clone, Copy)]
+pub(crate) struct CasterFootprint {
+    pub axes: [[f64; 2]; 2],
+    pub interleaved: bool,
+}
 mod camera_depth;
 pub use camera_depth::ReceiverDraw;
 
@@ -430,7 +438,7 @@ impl VirtualShadowPrograms {
             y[0] as f32,
             y[1] as f32,
             y[2] as f32,
-            0.,
+            u8::from(self.compact_fallback) as f32,
         ];
         for (slot, value) in camera[64..].as_chunks_mut::<4>().0.iter_mut().zip(axes) {
             slot.copy_from_slice(&value.to_le_bytes());
