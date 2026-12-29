@@ -177,6 +177,30 @@ const PACK: usize = 4;
 // Preserve the close banks through L1. The remaining 70 pages hold
 // 32 K single L2 strips, 56 K L3 blades and 96 K L4 blades per stand.
 const END: [usize; 10] = [12, 20, 22, 30, 33, 34, 58, 90, 104, 128];
+// The last two bins pack distant blades (z < 0), and conifer shoots
+// follow the three grass banks (z >= 16). Neither stores bend history.
+const BANK_PAGES: usize = END[END.len() - 1];
+const BENDING_PAGES: usize = END[END.len() - 3];
+pub(crate) const MOTION_PAGES: usize = GRASS / BANK_PAGES * BENDING_PAGES;
+
+pub(crate) fn bends(page: usize) -> bool {
+    page < GRASS && page % BANK_PAGES < BENDING_PAGES
+}
+
+const SHOOT_SLOT: usize = 15;
+pub(crate) fn material_count(pages: usize) -> usize {
+    SHOOT_SLOT + usize::from(pages > GRASS)
+}
+pub(crate) fn bending_slot(slot: usize) -> bool {
+    slot < SHOOT_SLOT && slot % 5 < 3
+}
+fn material_slot(page: usize) -> usize {
+    if page >= GRASS {
+        return SHOOT_SLOT;
+    }
+    page / BANK_PAGES * 5
+        + [END[5], END[6], END[7], END[8]].partition_point(|end| *end <= page % BANK_PAGES)
+}
 const GRIDS: [(usize, usize); 10] = [
     (8, 2),
     (26, 2),
@@ -342,21 +366,24 @@ pub struct Draw<'a> {
     pub(crate) table: BufferHandle,
     pub(crate) args: &'a [IndexedIndirectArgs],
     pub(crate) materials: [MaterialHandle; 16],
-    // Only the split lighting pass writes this output. Its graph-local
-    // image never escapes recording, even across view or display retries.
-    pub(crate) surface: Option<&'a std::sync::OnceLock<ImageHandle>>,
+    pub(crate) motion: bool,
 }
 /// The fullscreen pass reads fill from the first material. Keep the
 /// forward pass for diagnostics, graphs, and stands with different fills.
-pub(crate) fn shared_fill(fills: &[Option<[f32; 3]>; 16]) -> bool {
-    fills[0].is_some() && fills.iter().all(|f| *f == fills[0])
+/// Only count the final shoot material when a shoot bank is submitted.
+pub(crate) fn shared_fill(fills: &[Option<[f32; 3]>; 16], pages: usize) -> Option<[f32; 3]> {
+    let fill = fills[0]?;
+    fills[1..material_count(pages)]
+        .iter()
+        .all(|f| *f == Some(fill))
+        .then_some(fill)
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Resolved<'a> {
     pub(crate) draw: Draw<'a>,
     pub(crate) materials: [usize; 16],
-    pub(crate) shared_fill: bool,
+    pub(crate) shared_fill: Option<[f32; 3]>,
 }
 impl Resolved<'_> {
     pub(crate) fn table(self) -> crate::pbr::instances::InstanceBuffer {
@@ -372,15 +399,7 @@ impl Resolved<'_> {
             .iter()
             .copied()
             .enumerate()
-            .map(move |(page, args)| {
-                let slot = page / 128 * 5
-                    + [END[5], END[6], END[7], END[8]].partition_point(|end| *end <= page % 128);
-                (
-                    page as u32,
-                    self.materials[if page >= GRASS { 15 } else { slot }],
-                    args,
-                )
-            })
+            .map(move |(page, args)| (page as u32, self.materials[material_slot(page)], args))
     }
 }
 fn upload(g: &mut Graph, data: &[u8]) -> Result<BufferHandle, GraphError> {
@@ -504,6 +523,9 @@ impl Workspace {
             args: Vec::with_capacity(PAGES),
         })
     }
+    /// Use `LeafCluster` materials for dedicated receiver maps and for
+    /// animated blades with temporal motion. These masks consume the typed
+    /// leaf atlas. The final material is used only when shoots are present.
     pub fn record<'a>(
         &'a mut self,
         frame: &mut crate::Frame<'_>,
@@ -588,14 +610,14 @@ impl Workspace {
         let ib = upload(g, &self.indices)?;
         self.batch.clear();
         for page in 0..if crowns.count > 0 { PAGES } else { GRASS } {
-            let bin = END.partition_point(|end| *end <= page % 128);
+            let bin = END.partition_point(|end| *end <= page % BANK_PAGES);
             self.batch.push(
                 vb,
                 ib,
                 if page >= GRASS {
                     self.sprig[(page - GRASS) / BANK]
                 } else {
-                    self.ranges[page / 128][bin]
+                    self.ranges[page / BANK_PAGES][bin]
                 },
                 1024,
             )?;
@@ -607,7 +629,7 @@ impl Workspace {
             table,
             args: &self.args,
             materials,
-            surface: None,
+            motion: reuse,
         })
     }
 }
@@ -636,12 +658,27 @@ mod tests {
     #[test]
     fn lighting_requires_one_typed_leaf_fill_across_all_banks() {
         let mut fills = [Some([0.03, 0.05, 0.06]); 16];
-        assert!(shared_fill(&fills));
+        assert_eq!(shared_fill(&fills, PAGES), fills[0]);
+        fills[15] = None;
+        assert_eq!(shared_fill(&fills, GRASS), fills[0]);
+        assert_eq!(shared_fill(&fills, PAGES), None);
+        fills[15] = fills[0];
         fills[14] = Some([0.03, 0.05, 0.07]);
-        assert!(!shared_fill(&fills));
+        assert_eq!(shared_fill(&fills, GRASS), None);
         fills[14] = None;
-        assert!(!shared_fill(&fills));
-        assert!(!shared_fill(&[None; 16]));
+        assert_eq!(shared_fill(&fills, PAGES), None);
+        assert_eq!(shared_fill(&[None; 16], PAGES), None);
+    }
+
+    #[test]
+    fn motion_only_visits_grids_with_per_blade_history() {
+        assert_eq!((0..PAGES).filter(|&page| bends(page)).count(), MOTION_PAGES);
+        for page in 0..PAGES {
+            let bin = END.partition_point(|end| *end <= page % BANK_PAGES);
+            assert_eq!(bends(page), page < GRASS && bin < 8);
+            assert_eq!(bends(page), bending_slot(material_slot(page)));
+            assert!(material_slot(page) < material_count(if page < GRASS { GRASS } else { PAGES }));
+        }
     }
 
     #[test]

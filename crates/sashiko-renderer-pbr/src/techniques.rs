@@ -16,6 +16,7 @@ mod scene;
 mod visibility;
 
 pub(crate) use forward_draws::{CharacterDraw, ForwardCommand, ForwardDraws};
+pub(crate) use scene::reserve_receivers;
 
 use crate::core::graph::{BufferHandle, GraphError, ImageHandle, SampleCount};
 use crate::{
@@ -233,6 +234,10 @@ pub struct SceneImages {
     pub hdr: ImageHandle,
     /// Single-sample D32 at 1×. The 4× path resolves only color.
     pub depth: Option<ImageHandle>,
+    /// Graph-local bend velocities for the visible blades, encoded in alpha.
+    /// The split path reuses its material image. Forward shading supplies
+    /// a coverage-tested image only when motion is consumed.
+    pub meadow_motion: Option<ImageHandle>,
     pub shadows: Option<[ImageHandle; CASCADE_COUNT]>,
     pub camera: BufferHandle,
 }

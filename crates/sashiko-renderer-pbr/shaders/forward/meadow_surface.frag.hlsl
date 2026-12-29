@@ -3,11 +3,16 @@
 // early depth writes would close holes in partially covered branches.
 #include "lod.hlsli"
 #define SASHIKO_LEAF_SURFACE
+#ifdef SASHIKO_MEADOW_MOTION
+#define BISTRO_MATERIAL_SHADOW
+#endif
 #include "material_sampling.hlsli"
+#ifndef SASHIKO_MEADOW_MOTION
 #include "octahedral.hlsli"
 #include "meadow_water.hlsli"
 
 ConstantBuffer<CameraData> camera : register(b0, space0);
+#endif
 
 struct Input {
     BISTRO_LOCATION(0) float3 position : TEXCOORD0;
@@ -24,6 +29,29 @@ struct Input {
     bool front : SV_IsFrontFace;
 };
 
+#ifndef SASHIKO_CROWN_SURFACE
+// Temporal motion reads the same signed binary16 value from both paths.
+// Negative values are disjoint from cleared pixels and material roughness.
+float bend_motion(Input i) {
+    if (i.bend_bits == 0u) return 0.;
+    int2 q = int2(round(sign(i.bend_uv) * min(63., sqrt(abs(i.bend_uv)) * 512.)));
+    if (all(q == 0)) return 0.;
+    uint2 code = uint2(q + 63);
+    return -f16tof32(0x1000u + code.x + (code.y << 7u));
+}
+#endif
+
+#ifdef SASHIKO_MEADOW_MOTION
+// Only the forward path lacks a material plane containing bend. The
+// read-only Equal test keeps the final closest blade and rejects Unlit
+// occluders. Repeat both masks for coincident geometry.
+[earlydepthstencil]
+float4 main(Input i) : SV_Target0 {
+    sample_shadow_material(i.uv, i.front != ((i.flags & 1u) != 0u));
+    apply_lod_coverage(i.flags & 1023u, i.pixel.xy);
+    return float4(0., 0., 0., bend_motion(i));
+}
+#else
 struct Sample {
     uint2 xy : SV_Target0;
     uint2 z_plane : SV_Target1;
@@ -68,17 +96,11 @@ Sample main(Input i) {
     // original FP32 receiver position and both normals untouched.
     float tail = s.roughness;
 #ifndef SASHIKO_CROWN_SURFACE
-    if (s.woodland == 0u && i.bend_bits != 0u) {
-        float2 shift = i.bend_uv;
-        int2 q = int2(round(sign(shift) * min(63., sqrt(abs(shift)) * 512.)));
-        if (any(q != 0)) {
-            uint2 code = uint2(q + 63);
-            // The sum is an ordinary, finite half. Negative values are
-            // disjoint from both cleared pixels and material roughness.
-            tail = -f16tof32(0x1000u + code.x + (code.y << 7u));
-            high = uint(round(saturate(s.transmission) * 255.))
-                 | (uint(round(saturate(s.roughness) * 255.)) << 8u);
-        }
+    float motion = bend_motion(i);
+    if (motion < 0.) {
+        tail = motion;
+        high = uint(round(saturate(s.transmission) * 255.))
+             | (uint(round(saturate(s.roughness) * 255.)) << 8u);
     }
 #endif
     uint response = uint(round(saturate(s.occlusion) * 255.))
@@ -92,3 +114,4 @@ Sample main(Input i) {
     o.detail = uint2(pack_pair(uint2(round(normal * 65535.0))), response);
     return o;
 }
+#endif

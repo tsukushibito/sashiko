@@ -28,6 +28,8 @@ pub struct PbrShaderAssets {
     pub(crate) fog: bool,
     pub(crate) world: bool,
     pub(crate) meadow: bool,
+    pub(crate) meadow_motion: bool,
+    pub(crate) dedicated_meadow_receivers: bool,
     pub(crate) two_pass_occlusion: bool,
 }
 

@@ -28,6 +28,20 @@ pub(crate) struct ReceiverInput<'a> {
     pub transforms: &'a [Transform],
 }
 
+impl<'a> From<&PbrDrawInput<'a>> for ReceiverInput<'a> {
+    fn from(frame: &PbrDrawInput<'a>) -> Self {
+        Self {
+            view: frame.view,
+            materials: frame.materials,
+            opaque: frame.opaque,
+            meadow: frame.meadow,
+            lights: frame.lights,
+            forward_draws: frame.forward_draws,
+            transforms: frame.transforms,
+        }
+    }
+}
+
 impl<'a> ReceiverInput<'a> {
     pub(crate) fn character_draws(&self) -> &[super::CharacterDraw] {
         self.forward_draws
@@ -79,20 +93,11 @@ impl CameraReceivers {
         batch: bool,
         programs: &VirtualShadowPrograms,
     ) -> Result<Self, GraphError> {
-        if Self::can_share(config) {
-            // The recipe covers the camera image, draws, transforms and bindings.
-            use crate::core::graph::BufferDesc;
-            let bytes = crate::pbr::VIEW_BYTES;
-            prep.reserve_buffer(BufferDesc { size: bytes as u64 }, 1)?;
-            prep.add_graph_requirements(crate::core::capacity::GraphRequirements {
-                resources: 1,
-                passes: 2,
-                attachments: 1,
-                accesses: 2,
-                upload_bytes: bytes,
-                name_bytes: 2 * "receiver camera".len() + "shared receiver depth".len(),
-                ..Default::default()
-            })?;
+        let shared = Self::can_share(config);
+        // These camera uploads and pass boundaries are extent-independent.
+        // The recipe reserves its colour prepass and motion for each size.
+        super::reserve_receivers(prep, config, shared)?;
+        if shared {
             return Ok(Self::Shared);
         }
         let sizes = std::iter::once(config.extent).chain(extra.iter().copied());
@@ -126,6 +131,7 @@ impl CameraReceivers {
             Self::Dedicated(batch) => {
                 let matrix = camera_matrix(graph, camera)?;
                 let depth = batch.draw(graph, programs, matrix, extent, frame.materials)?;
+                recipe.append_meadow_receivers(graph, frame, depth)?;
                 Ok((depth, None))
             }
         }

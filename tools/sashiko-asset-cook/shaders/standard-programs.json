@@ -2143,6 +2143,15 @@
       ],
       "group": "standard"
     },
+    "meadow_motion.frag": {
+      "source": "forward/meadow_surface.frag.hlsl",
+      "native_only": true,
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "SASHIKO_MEADOW_MOTION=1"
+      ],
+      "group": "standard"
+    },
     "meadow_light.frag": {
       "source": "forward/meadow_light.frag.hlsl",
       "native_only": true,

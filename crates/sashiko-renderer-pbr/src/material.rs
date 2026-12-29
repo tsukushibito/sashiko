@@ -213,7 +213,7 @@ impl LeafCluster {
     }
 
     pub fn material(self) -> Result<PbrMaterial, GraphError> {
-        self.bind_leaf(None, 0., 0)
+        self.bind_leaf(None, 0., LeafMode::Cluster)
     }
     /// Cutout carrying a signed mean needle direction (RGB) and the
     /// projected needle fraction (A). Detail packs cross-section XY,
@@ -227,7 +227,7 @@ impl LeafCluster {
                 "expected linear RGBA needle axes",
             ));
         }
-        self.bind_leaf(Some(axes), 0., 7)
+        self.bind_leaf(Some(axes), 0., LeafMode::NeedleCard)
     }
     /// Broadleaf or cedar sprays. The lower half contains compound
     /// shoots with straight, area-filtered alpha. Both halves use the
@@ -236,7 +236,7 @@ impl LeafCluster {
         if !(0.0..=1.0).contains(&film) {
             return Err(GraphError::invalid_input("invalid spray wetness"));
         }
-        self.bind_leaf(None, film, 8)
+        self.bind_leaf(None, film, LeafMode::BranchCard)
     }
     /// A depth-fitted, area-filtered view of the complete crown. Its
     /// coverage has the same meaning on every tile and at every mip.
@@ -244,7 +244,7 @@ impl LeafCluster {
         if !(0.0..=1.0).contains(&film) {
             return Err(GraphError::invalid_input("invalid crown wetness"));
         }
-        self.bind_leaf(None, film, 9)
+        self.bind_leaf(None, film, LeafMode::CrownView)
     }
     /// A real, thin blade. The two faces follow the geometric orientation.
     /// ORM contains occlusion, roughness and a wetting mask in blue.
@@ -254,16 +254,16 @@ impl LeafCluster {
         wetness: f32,
         diagnostic: u32,
     ) -> Result<PbrMaterial, GraphError> {
-        if !(0.0..=1.).contains(&wetness) || diagnostic > 5 {
+        if !(0.0..=1.).contains(&wetness) {
             return Err(GraphError::invalid_input("invalid blade parameters"));
         }
-        self.bind_leaf(Some(orm), wetness, diagnostic + 1)
+        self.bind_leaf(Some(orm), wetness, LeafMode::blade(diagnostic)?)
     }
     fn bind_leaf(
         self,
         orm: Option<MaterialTexture>,
         wetness: f32,
-        mode: u32,
+        mode: LeafMode,
     ) -> Result<PbrMaterial, GraphError> {
         if !self.detail.is_leaf_detail()
             || !self.cutoff.is_finite()
@@ -275,19 +275,8 @@ impl LeafCluster {
                 "invalid leaf atlas, cutoff, tint or fill",
             ));
         }
-        let mut bytes = [0; SPECIAL_ARGUMENT_BYTES];
-        let words = self
-            .tint
-            .into_iter()
-            .chain(self.fill_nits)
-            .chain([1., wetness, 0.84, 1., self.cutoff])
-            .map(f32::to_bits)
-            .chain([1, 1, 1, mode]);
-        for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
-            *out = word.to_le_bytes();
-        }
         PbrMaterial::special(
-            bytes,
+            mode.arguments(self.tint, self.fill_nits, wetness, self.cutoff),
             MaterialMode::LeafCluster,
             SpecialTextures {
                 base_color: Some(self.color),
@@ -295,7 +284,7 @@ impl LeafCluster {
                 orm,
                 ..Default::default()
             },
-            LeafFill::for_mode(mode, self.fill_nits),
+            mode.fill(self.fill_nits),
         )
     }
 }
@@ -322,14 +311,68 @@ enum LeafFill {
     Meadow([f32; 3]),
     Crown([f32; 3]),
 }
-impl LeafFill {
+/// MaterialData.flags.w in material_sampling.hlsli. The encoder and the
+/// compact foliage routing use the same mode even after upload promotion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+enum LeafMode {
+    Cluster = 0,
+    Blade = 1,
+    BaseColor = 2,
+    Normal = 3,
+    Roughness = 4,
+    Transmission = 5,
+    Occlusion = 6,
+    NeedleCard = 7,
+    BranchCard = 8,
+    CrownView = 9,
+}
+
+impl LeafMode {
+    fn blade(diagnostic: u32) -> Result<Self, GraphError> {
+        match diagnostic {
+            0 => Ok(Self::Blade),
+            1 => Ok(Self::BaseColor),
+            2 => Ok(Self::Normal),
+            3 => Ok(Self::Roughness),
+            4 => Ok(Self::Transmission),
+            5 => Ok(Self::Occlusion),
+            _ => Err(GraphError::invalid_input("invalid blade diagnostic")),
+        }
+    }
+
+    fn arguments(
+        self,
+        tint: [f32; 4],
+        fill: [f32; 3],
+        wetness: f32,
+        cutoff: f32,
+    ) -> [u8; SPECIAL_ARGUMENT_BYTES] {
+        let mut bytes = [0; SPECIAL_ARGUMENT_BYTES];
+        let words = tint
+            .into_iter()
+            .chain(fill)
+            .chain([1., wetness, 0.84, 1., cutoff])
+            .map(f32::to_bits)
+            .chain([1, 1, 1, self as u32]);
+        for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *out = word.to_le_bytes();
+        }
+        bytes
+    }
+
     // Match both specializations of meadow_surface.frag. Inspection
     // channels and directional needle lobes need forward shading.
-    fn for_mode(mode: u32, nits: [f32; 3]) -> Option<Self> {
-        match mode {
-            0 | 1 => Some(Self::Meadow(nits)),
-            8 | 9 => Some(Self::Crown(nits)),
-            _ => None,
+    fn fill(self, nits: [f32; 3]) -> Option<LeafFill> {
+        match self {
+            Self::Cluster | Self::Blade => Some(LeafFill::Meadow(nits)),
+            Self::BranchCard | Self::CrownView => Some(LeafFill::Crown(nits)),
+            Self::BaseColor
+            | Self::Normal
+            | Self::Roughness
+            | Self::Transmission
+            | Self::Occlusion
+            | Self::NeedleCard => None,
         }
     }
 }
@@ -760,25 +803,45 @@ fn invalid_handle() -> GraphError {
 
 #[cfg(test)]
 mod leaf_tests {
-    use super::LeafFill;
+    use super::{LeafFill, LeafMode};
 
     #[test]
     fn compact_leaf_programs_only_accept_the_atlases_they_decode() {
         let light = [0.02, 0.07, 0.04];
-        for mode in [0, 1] {
-            assert_eq!(
-                LeafFill::for_mode(mode, light),
-                Some(LeafFill::Meadow(light))
-            );
+        for mode in [LeafMode::Cluster, LeafMode::Blade] {
+            assert_eq!(mode.fill(light), Some(LeafFill::Meadow(light)));
         }
-        for mode in [8, 9] {
-            assert_eq!(
-                LeafFill::for_mode(mode, light),
-                Some(LeafFill::Crown(light))
-            );
+        for mode in [LeafMode::BranchCard, LeafMode::CrownView] {
+            assert_eq!(mode.fill(light), Some(LeafFill::Crown(light)));
         }
-        for mode in (2..=7).chain([10]) {
-            assert_eq!(LeafFill::for_mode(mode, light), None);
+        for mode in 1..=5 {
+            assert_eq!(LeafMode::blade(mode).unwrap().fill(light), None);
+        }
+        assert_eq!(LeafMode::NeedleCard.fill(light), None);
+        assert!(LeafMode::blade(6).is_err());
+    }
+
+    #[test]
+    fn encoded_leaf_modes_match_shader_flags() {
+        let source = include_str!("../shaders/material/material_sampling.hlsli");
+        for (mode, symbol) in [
+            (LeafMode::Cluster, "LEAF_CLUSTER"),
+            (LeafMode::blade(0).unwrap(), "LEAF_BLADE"),
+            (LeafMode::blade(1).unwrap(), "LEAF_BASE_COLOR"),
+            (LeafMode::blade(2).unwrap(), "LEAF_NORMAL"),
+            (LeafMode::blade(3).unwrap(), "LEAF_ROUGHNESS"),
+            (LeafMode::blade(4).unwrap(), "LEAF_TRANSMISSION"),
+            (LeafMode::blade(5).unwrap(), "LEAF_OCCLUSION"),
+            (LeafMode::NeedleCard, "NEEDLE_CARD"),
+            (LeafMode::BranchCard, "BRANCH_CARD"),
+            (LeafMode::CrownView, "CROWN_VIEW"),
+        ] {
+            let bytes = mode.arguments([1.; 4], [0.; 3], 0., 0.5);
+            let encoded = u32::from_le_bytes(bytes[60..64].try_into().unwrap());
+            assert!(
+                source.contains(&format!("static const uint {symbol} = {encoded}u;")),
+                "{symbol}"
+            );
         }
     }
 }

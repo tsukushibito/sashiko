@@ -240,7 +240,7 @@ impl StandardPipeline {
             ));
         }
         shader_assets.two_pass_occlusion = config.two_pass_occlusion;
-        let config = PbrConfig {
+        let mut config = PbrConfig {
             shader_assets,
             extent: config.extent,
             clear_color: config.clear_color,
@@ -251,6 +251,9 @@ impl StandardPipeline {
             camera_storage: CameraStorage::Transient,
             output: None,
         };
+        config.shader_assets.dedicated_meadow_receivers = shadow_programs.is_some()
+            && config.shader_assets.meadow
+            && !CameraReceivers::can_share(&config);
         // This mixed pipeline always supplies SunShadows::Virtual when it
         // owns a VSM atlas. Its receivers and casters have separate budgets.
         // Leave the direct recipe's sun lighting enabled, but don't reserve

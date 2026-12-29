@@ -278,8 +278,27 @@ impl StandardPipeline {
         let meadow = if let Some(draw) = scene.and_then(|s| s.meadow) {
             let mut ids = [0; 16];
             let mut fills = [None; 16];
-            for ((slot, fill), handle) in ids.iter_mut().zip(&mut fills).zip(draw.materials) {
+            let used = crate::meadow::material_count(draw.args.len());
+            for (index, ((slot, fill), handle)) in ids
+                .iter_mut()
+                .zip(&mut fills)
+                .zip(draw.materials)
+                .take(used)
+                .enumerate()
+            {
                 let instance = materials.get(handle)?;
+                // The optional masked strip passes cannot reproduce arbitrary
+                // material graph projections. Check each used slot once here,
+                // before the renderer expands it into up to 480 page bindings.
+                let assets = &self.config.shader_assets;
+                if (assets.dedicated_meadow_receivers
+                    || (assets.meadow_motion && crate::meadow::bending_slot(index)))
+                    && !instance.is_leaf_cluster()
+                {
+                    return Err(GraphError::invalid_input(
+                        "meadow receiver depth and motion require a typed leaf atlas",
+                    ));
+                }
                 *slot = self
                     .resolve(graph, defaults, handle, instance)?
                     .pbr
@@ -289,7 +308,7 @@ impl StandardPipeline {
             Some(crate::meadow::Resolved {
                 draw,
                 materials: ids,
-                shared_fill: crate::meadow::shared_fill(&fills),
+                shared_fill: crate::meadow::shared_fill(&fills, draw.args.len()),
             })
         } else {
             None

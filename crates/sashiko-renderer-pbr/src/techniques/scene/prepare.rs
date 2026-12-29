@@ -152,6 +152,33 @@ impl PreparedLights {
     }
 }
 
+/// Reserve the receiver-camera upload and the additional boundary where
+/// a prepass is split. The regular prepass owns the actual D32 and its
+/// commands. A separate receiver map only needs our procedural strips.
+pub(crate) fn reserve_receivers(
+    prep: &mut Preparation,
+    config: &PbrConfig,
+    shared: bool,
+) -> Result<(), GraphError> {
+    if !shared && !config.shader_assets.dedicated_meadow_receivers {
+        return Ok(());
+    }
+    prep.reserve_buffer(camera_desc(), 1)?;
+    prep.add_graph_requirements(GraphRequirements {
+        resources: 1,
+        passes: 1,
+        accesses: 1,
+        upload_bytes: VIEW_BYTES,
+        name_bytes: 2 * RECEIVER_CAMERA.len(),
+        ..Default::default()
+    })?;
+    if shared {
+        prep.reserve_raster_pass(RECEIVER_DEPTH, SampleCount::X1, |pass| pass.attachment())
+    } else {
+        meadow::Coverage::reserve_receivers(prep, config)
+    }
+}
+
 fn prepare_depth(
     preparation: &mut Preparation,
     config: &PbrConfig,
@@ -338,7 +365,6 @@ impl PreparedScene {
             &mut preparation,
         )?;
         let prepass = prepare_depth(&mut preparation, &config, limits, tier)?;
-        let grass = meadow::Deferred::prepare(&mut preparation, &config, limits)?;
         let depth_draws = if prepass.is_some() {
             limits.max_draws
         } else {
@@ -460,6 +486,24 @@ impl PreparedScene {
         let largest_programs = local_lights
             .as_ref()
             .map_or(&programs, |lights| &lights.programs);
+        // A single view either exports bend from its visible leaf surface
+        // or draws the masked forward supplement. Never reserve both images.
+        let mut split = Preparation::new(limits.frames_in_flight);
+        let mut forward = Preparation::new(limits.frames_in_flight);
+        let grass = meadow::Deferred::prepare(&mut split, &config, limits)?;
+        let cover = meadow::Coverage::prepare(&mut forward, &config)?;
+        if config.shader_assets.meadow
+            && let Some(model) = &largest_programs.model
+        {
+            // The ordinary material/page cache cannot supply these ranges.
+            // Even a plot with one material binds a distinct transform page
+            // per command. Draw and access budgets already use camera_sets.
+            forward.add_graph_requirements(GraphRequirements {
+                bindings: checked(crate::meadow::PAGES.checked_mul(model.opaque.bindings().len()))?,
+                ..Default::default()
+            })?;
+        }
+        preparation.add_alternatives(&[&split, &forward])?;
         if let Some(program) = &largest_programs.character {
             // Camera draws replace ordinary PBR draws. Only the extra inline
             // words and the direct bindings are unique to this batch.
@@ -610,6 +654,7 @@ impl PreparedScene {
             programs,
             visibility: None,
             grass,
+            cover,
             shadow_workspace,
             local_lights,
             instances,
@@ -665,9 +710,8 @@ fn pipeline(
 mod tests {
     use super::*;
 
-    #[test]
-    fn camera_bindings_follow_material_cache_lifetimes() {
-        let mut config = PbrConfig {
+    fn camera_config() -> PbrConfig {
+        PbrConfig {
             shader_assets: Default::default(),
             extent: [1920, 1080],
             clear_color: [0., 0., 0., 1.],
@@ -676,7 +720,53 @@ mod tests {
             samples: SampleCount::X1,
             depth_prepass: true,
             camera_storage: CameraStorage::Transient,
-        };
+        }
+    }
+
+    #[test]
+    fn meadow_receivers_and_motion_have_separate_budgets() {
+        let mut config = camera_config();
+        let empty = || Preparation::new(std::num::NonZeroUsize::MIN);
+        let mut shared = empty();
+        reserve_receivers(&mut shared, &config, true).unwrap();
+        let req = shared.graph_requirements();
+        assert_eq!(
+            (req.passes, req.attachments, req.draws, req.upload_bytes),
+            (2, 1, 0, VIEW_BYTES)
+        );
+        let mut dedicated = empty();
+        reserve_receivers(&mut dedicated, &config, false).unwrap();
+        assert_eq!(dedicated.graph_requirements().passes, 0);
+        config.shader_assets.meadow = true;
+        config.shader_assets.dedicated_meadow_receivers = true;
+        config.samples = SampleCount::X4;
+        reserve_receivers(&mut dedicated, &config, false).unwrap();
+        let req = dedicated.graph_requirements();
+        assert_eq!(
+            (req.passes, req.draws, req.raster_constant_words),
+            (2, crate::meadow::PAGES, crate::meadow::PAGES)
+        );
+        assert_eq!(
+            dedicated.working_set().raster[0].sample_count,
+            SampleCount::X1
+        );
+
+        let mut forward = empty();
+        meadow::Coverage::prepare(&mut forward, &config).unwrap();
+        assert_eq!(forward.graph_requirements().passes, 0);
+        config.samples = SampleCount::X1;
+        config.shader_assets.meadow_motion = true;
+        meadow::Coverage::prepare(&mut forward, &config).unwrap();
+        let req = forward.graph_requirements();
+        assert_eq!(
+            (req.passes, req.attachments, req.draws),
+            (1, 2, crate::meadow::MOTION_PAGES)
+        );
+    }
+
+    #[test]
+    fn camera_bindings_follow_material_cache_lifetimes() {
+        let mut config = camera_config();
         let mut limits = SceneLimits {
             frames_in_flight: std::num::NonZeroUsize::MIN,
             max_draws: 30_000,
