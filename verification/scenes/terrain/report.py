@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from terrain_passes import ATLAS, DEDICATED, MARK, PACK, SHARED, foliage_path, frame_passes, raster_time
+from terrain_passes import ATLAS, DEDICATED, MARK, PACK, SHARED, foliage_paths, frame_passes, raster_time
 
 PRESETS = {
     "terrain-water": ["--scene", "terrain-water"],
@@ -62,8 +62,7 @@ def measure(root, job):
             row = json.loads(line)
             if row["frame"] != index:
                 raise ValueError(f"{root}: frame sequence at {index}")
-            if path := foliage_path(row):
-                paths[path] += 1
+            paths.update(foliage_paths(row.get("counters", {})))
             spans = row["spans"]
             # The dry reset at tick 1 has no terrain_water step.
             if (index - 1) % 241 and "terrain_water" not in spans:

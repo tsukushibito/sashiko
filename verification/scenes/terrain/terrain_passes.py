@@ -8,25 +8,21 @@ DEDICATED = "virtual shadow receivers"
 MARK = "mark virtual shadow receivers"
 ATLAS = "update virtual shadow atlas"
 PACK = "pack virtual shadow table"
-FOLIAGE_PATHS = {
-    1: "early", 2: "split_late", 3: "forward_local", 4: "forward_fill",
-    5: "forward_other", 6: "visibility",
-}
+RECEIVER_TRANSFORMS = "virtual shadow receiver transforms"
+FOLIAGE_PREFIX = "foliage.path."
 
 
-def foliage_path(row):
-    # Older captures and frames with no meadow have no selection to report.
-    code = row.get("counters", {}).get("foliage.path")
-    if code:
-        return FOLIAGE_PATHS.get(code, f"unknown_{code}")
-    return None
+def foliage_paths(counters):
+    """Count selections across views. Older captures and bare frames have none."""
+    return {key.removeprefix(FOLIAGE_PREFIX): count for key, count in counters.items()
+            if key.startswith(FOLIAGE_PREFIX)}
 
 
 def pass_group(name, in_vsm=False):
     if name == "scene_opaque":
         return name
     if name in (SHARED, DEDICATED, "meadow receiver depth", "scene_depth", "scene_depth_recovered",
-                "receiver camera", "virtual shadow receiver transforms"):
+                "receiver camera", RECEIVER_TRANSFORMS):
         return "depth"
     if name == "meadow surfaces":
         return "foliage"
@@ -55,13 +51,23 @@ def frame_passes(intervals):
     """
     groups, passes = Counter(), Counter()
     in_vsm = False
+    projection = 0
     for name, ns in intervals:
+        passes[name] += ns
+        # Texture feedback also uploads a camera projection. Only receiver
+        # transform uploads can intervene before a dedicated depth draw.
+        if projection and name != RECEIVER_TRANSFORMS:
+            groups["depth" if name == DEDICATED else "other"] += projection
+            projection = 0
+        if name == "camera projection":
+            projection = ns
+            continue
         if name in (SHARED, DEDICATED):
             in_vsm = True
         groups[pass_group(name, in_vsm)] += ns
-        passes[name] += ns
         if name == PACK:
             in_vsm = False
+    groups["other"] += projection
     return groups, passes
 
 
