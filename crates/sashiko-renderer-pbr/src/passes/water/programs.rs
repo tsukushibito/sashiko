@@ -223,7 +223,7 @@ impl WaterPrograms {
             let v = read(names.0)?;
             let f = read(names.1)?;
             let shaders = crate::shader_assets::raster(format, names, &v, &f, None, &[])?;
-            // SAFETY: the reviewed terrain programs fetch two float4
+            // SAFETY: the reviewed terrain programs fetch three float4
             // attributes and clamp the basin index. Stamps fetch a float2
             // corner and a bounded per-instance disturbance record.
             Ok(unsafe {

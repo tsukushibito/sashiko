@@ -72,11 +72,36 @@ def stream_gallery(root):
     return dict(bed_echo=score, offset_px=[dx, dy], rms=rms.tolist())
 
 
+# The pair of boulders in the bottom half of the fixed F11 view.
+ROCK_BOX = (320, 560, 1450, 740)
+
+
+def rock_contact(rgb, frame):
+    # F11, foreground rock pair. The red wet band is on the solid, the
+    # narrow green contact on its water side and blue foam in the current.
+    # Reject empty diagnostics, full-screen tints and a detached green edge.
+    red, green, blue = rgb.transpose(2, 0, 1)
+    wash = red - np.maximum(green, blue) > 33
+    tilt = green - np.maximum(red, blue) > 25
+    foam = blue - np.maximum(red, green) > 38
+    near = np.zeros_like(wash)
+    padded = np.pad(wash, 6)
+    for i in range(13):
+        near |= padded[i:i + wash.shape[0], 6:-6] | padded[6:-6, i:i + wash.shape[1]]
+    counts = dict(wash=int(wash.sum()), tilt=int(tilt.sum()), foam=int(foam.sum()),
+                  adjoining=int((near & tilt).sum()))
+    require(100 < counts["wash"] < wash.size // 4 and 1000 < counts["foam"] < foam.size * 0.8,
+            f"frame {frame}: missing or excessive wash/foam: {counts}")
+    require(100 < counts["tilt"] < counts["wash"] and counts["adjoining"] >= 0.9 * counts["tilt"],
+            f"frame {frame}: missing or disconnected rock contact: {counts}")
+    return counts, wash
+
+
 def stream_optics(root):
     # Reuse the dry gallery and keep each diagnostic in its own subdirectory.
     # The water channel may change the image, never the camera, time or audio.
     result = stream_gallery(root)
-    channels = ("shaded", "depth", "reflection", "transmission", "refraction")
+    channels = ("shaded", "depth", "reflection", "transmission", "refraction", "contact")
     folders = [root if name == "shaded" else root / name for name in channels]
     baseline = None
     for name, folder in zip(channels, folders):
@@ -92,6 +117,9 @@ def stream_optics(root):
     for frame in range(60, 361, 60):
         views = [image(folder, frame) for folder in folders]
         require(all(v.shape == (1080, 1920, 3) for v in views), "expected 1080p water views")
+        if frame == 240:
+            x, y, right, bottom = ROCK_BOX
+            result["rock_contact_pixels"], _ = rock_contact(views[-1][y:bottom, x:right], frame)
         shaded, depth = views[:2]
         # Only use visibly resolved water. Unchanged sky can have the same
         # display hue as the depth legend, and contributes no evidence here.
@@ -100,7 +128,9 @@ def stream_optics(root):
         areas.append(int(water.sum()))
         require(areas[-1] > 5000, f"no water signal in view {frame}")
         pixels = [v[water] for v in views]
-        for i, name in enumerate(channels):
+        # Contact is intentionally blank over calm water. Check it above
+        # in the rapid instead of comparing it with reflection on dark pools.
+        for i, name in enumerate(channels[:-1]):
             for j in range(i):
                 require(np.abs(pixels[i] - pixels[j]).mean() > 8,
                         f"view {frame}: indistinguishable {name} and {channels[j]}")
@@ -133,11 +163,41 @@ def crest_motion(first, second):
     return (dy - 5) * 2, corr[dy, dx] - corr[5, 5]
 
 
-def rapids(root):
+def rapid_samples(root, channel):
     rows = stream_samples(root, 600)
+    require(all(r["water_view"] == channel for r in rows), f"{root}: expected {channel}")
     poses = np.array([[*r["eye"], r["yaw"], r["pitch"]] for r in rows])
     require(np.allclose(poses, [71.2, 0.22, -18.32, 0.81640, -0.08628], atol=0.001, rtol=0),
             f"{root}: unexpected or moving camera")
+
+
+def rapids_contact(root):
+    # A scrolling foam mask can pass the downstream test on a flat sheet.
+    # Track the lower edge of the red wash on both boulders instead.
+    rapid_samples(root, "Contact")
+    heights = []
+    adjacent = []
+    for n in range(1, 601):
+        with Image.open(root / f"{n:03}.png") as im:
+            require(im.mode == "RGB" and im.size == (1920, 1080), f"{root}: expected RGB 1080p")
+            counts, wash = rock_contact(np.asarray(im.crop(ROCK_BOX), dtype=np.int16), n)
+        adjacent.append(counts["adjoining"] / counts["tilt"])
+        x, y, _, bottom = ROCK_BOX
+        line = np.where(wash, np.arange(y, bottom)[:, None], -1).max(axis=0)
+        left, right = line[370-x:570-x], line[955-x:1295-x]
+        require(min(np.mean(left >= 0), np.mean(right >= 0)) > 0.9,
+                f"{root}: missing rock contact at frame {n}")
+        heights.append([np.median(left), np.median(right)])
+    excursion = np.ptp(heights, axis=0)
+    steps = np.abs(np.diff(heights, axis=0)).max(axis=0)
+    require(np.all(excursion >= 2) and np.all(steps <= 3),
+            f"stationary or discontinuous waterline: {excursion=}, {steps=}")
+    return dict(frames=len(heights), excursion_px=excursion.tolist(), max_step_px=steps.tolist(),
+                min_adjoining_fraction=min(adjacent))
+
+
+def rapids(root):
+    rapid_samples(root, "Shaded")
     # Sample frame pairs over more than three phases of advection.
     # This checks apparent screen motion, not a physical flow measurement.
     pairs = [crest_motion(surface_pattern(root / f"{n:03}.png"),
@@ -342,6 +402,7 @@ def main():
     parser.add_argument("--stream-gallery", type=Path)
     parser.add_argument("--stream-optics", type=Path)
     parser.add_argument("--rapids", type=Path)
+    parser.add_argument("--rapids-contact", type=Path)
     args = parser.parse_args()
     result = {}
     if args.moon:
@@ -358,9 +419,11 @@ def main():
         result["stream_optics"] = stream_optics(args.stream_optics)
     if args.rapids:
         result["rapids"] = rapids(args.rapids)
+    if args.rapids_contact:
+        result["rapids_contact"] = rapids_contact(args.rapids_contact)
     if not result:
         parser.error("specify --moon, --diagnostics, --sequence, --fallback, "
-                     "--stream-gallery, --stream-optics or --rapids")
+                     "--stream-gallery, --stream-optics, --rapids or --rapids-contact")
     print(json.dumps(result, indent=2))
 
 

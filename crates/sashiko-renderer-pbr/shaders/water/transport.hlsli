@@ -17,19 +17,6 @@ float3 land_uv(float3 p) {
     return float3((p.xz-terrain_uv.xy)*terrain_uv.zw,p.y);
 }
 
-// Free-surface samples a few centimetres upstream and downstream. The
-// depth window excludes silhouettes far in front (e.g. an overhanging tree).
-// A dry solid at the contact can deflect a moving current even in deep water.
-float obstruction(float3 p, float2 offset, uint2 size) {
-    float3 q=project_water(p+float3(offset.x,0.,offset.y));
-    if(q.z<0. || any(q.xy<=0.) || any(q.xy>=1.))return 0.;
-    int3 tap=int3(coords(q.xy,size),0);
-    float bed=bed_z.Load(tap);
-    if(water_z.Load(tap)<bed)return 0.;
-    float separation=q.z-view_depth(bed);
-    return smoothstep(-0.006,0.012,separation)*(1.-smoothstep(0.06,0.14,separation));
-}
-
 // When the refracted hit leaves the viewport, the displacement due to
 // the local slope is still known. Apply only this differential to the
 // original underwater pixel. Never pull a dry foreground silhouette in.
@@ -81,7 +68,7 @@ void fit_bed_ray(float3 p,float2 uv,float depth,float d,inout float3 ray,
 // Snell ray against opaque linear depth. A bracket along the ray avoids
 // sampling the sky or a dry bank in front of the refracted bed.
 float3 through_water(float3 p,float3 ray,float3 incident,float2 uv,float depth,float d,uint2 size,
-                     out float path,out float2 bed_xz) {
+                     float initial_gap,out float path,out float2 bed_xz) {
     float3 original=bed_color.Load(int3(coords(uv,size),0)).rgb;
     float estimate=depth/max(0.22,-ray.y);
     path=estimate;
@@ -89,6 +76,9 @@ float3 through_water(float3 p,float3 ray,float3 incident,float2 uv,float depth,f
     float2 hit=uv;
     if(depth<0.001 || d>42.)return original;
     float lo=0.,hi=0.,weight=0.;
+    float below=0.,above=initial_gap;
+    float refine=(1.-smoothstep(5.,8.,d))*smoothstep(0.018,0.048,depth);
+    float tolerance=max(lerp(0.001,0.00028,refine),d*0.00038);
     float3 q=project_water(p+ray*estimate);
     float3 refracted=ray;
     if(q.z>0. && d<16. && depth>0.006)
@@ -102,8 +92,14 @@ float3 through_water(float3 p,float3 ray,float3 incident,float2 uv,float depth,f
         if(z>=1.)break;
         float actual=view_depth(z);
         float gap=actual-q.z;
-        if(gap < 0.)hi=length_m;else lo=length_m;
-        if(abs(gap)<max(0.001,d*0.00038) || i==5u) {
+        if(gap < 0.) {
+            hi=length_m;
+            below=-gap;
+        } else {
+            lo=length_m;
+            above=gap;
+        }
+        if(abs(gap)<tolerance || i==5u) {
             float3 bottom=eye.xyz+fog_ray(q.xy)*actual;
             if(bottom.y>p.y+0.002 || water_z.Load(px)>=z)break;
             float2 margin=min(q.xy,1.-q.xy);
@@ -121,7 +117,13 @@ float3 through_water(float3 p,float3 ray,float3 incident,float2 uv,float depth,f
             hit=q.xy;
             break;
         }
-        length_m=hi>0.?0.5*(lo+hi):min(length_m*1.45+0.004,estimate*2.6+0.01);
+        // Near an exposed rock the bed estimate can be many times the
+        // actual path. Bisection alone leaves bands of repeated texels.
+        // First bracket the nearest crossing, then interpolate residuals
+        // inside the bracket using the same six opaque depth samples.
+        float t=0.5;
+        if(i>=3u)t=lerp(0.5,clamp(above/max(above+below,1.e-7),0.06,0.94),refine);
+        length_m=hi>0.?lerp(lo,hi,t):min(length_m*1.45+0.004,estimate*2.6+0.01);
         q=project_water(p+ray*length_m);
     }
     if(weight<0.999 && depth>0.012 && d<10.)

@@ -7,6 +7,7 @@ use crate::{
 };
 use geometry::{ROCK, SHRUB, SOIL};
 use sashiko_renderer_pbr::passes::water::{WaterImpulses, WaterLevels};
+use sashiko_renderer_pbr::vfx::rain::RainSpray;
 mod stream;
 
 const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
@@ -199,6 +200,8 @@ impl Storm {
         let mut gains = [0.; 4];
         let mut pan = 0.;
         if moving {
+            let seconds = (s.time.wind as f64 / crate::environment::SECOND as f64) as f32;
+            let phase = crate::landscape::StreamSurface::phase(seconds);
             let input = std::mem::take(&mut self.motion);
             if canopy.active() {
                 self.grass_tick += 1;
@@ -230,8 +233,8 @@ impl Storm {
                             if i.id == 0
                                 && i.speed > 3.
                                 && ground
-                                    .contact(p, self.water.ponds())
-                                    .is_some_and(|(_, depth)| depth < 0.0005)
+                                    .stream_contact(p, self.water.ponds(), phase)
+                                    .is_some_and(|hit| hit.depth < 0.0005)
                             {
                                 self.drops.foot_spray(leaf.tip, 0.2)?;
                             }
@@ -249,15 +252,6 @@ impl Storm {
             let center = |v: f32| (v * 64.).round() / 64.;
             self.rings
                 .follow(Vec2::new(center(eye.x()), center(eye.z())))?;
-            let current = |xz| {
-                let [x, z] = ground
-                    .detail
-                    .base()
-                    .query(xz)
-                    .filter(|q| q.river_depth > 0.)
-                    .map_or([0.; 2], |q| q.flow);
-                Vec2::new(x, z)
-            };
             let water = grass.water;
             let drip = self.release.take().filter(|_| canopy.active());
             self.drips += u64::from(drip.is_some());
@@ -265,7 +259,7 @@ impl Storm {
                 s,
                 radiance,
                 |a, b, released| {
-                    let floor = ground.impact(a, b, levels);
+                    let floor = ground.stream_impact(a, b, levels, phase);
                     let rock = ground
                         .rock_hit(a, b - a)
                         .or_else(|| ground.structure_hit(a, b - a))
@@ -300,11 +294,13 @@ impl Storm {
                     }
                     let point = hit?;
                     let xz = [point.x(), point.z()];
-                    let (_, depth) = ground.contact(xz, levels)?;
+                    let sample = ground.stream_contact(xz, levels, phase)?;
+                    let depth = sample.depth;
+                    let current = sample.current;
                     let q = ground.detail.base().query(xz)?;
                     let water = depth > 0.0005;
                     let surface = if water {
-                        if q.river_depth > 0. {
+                        if q.river_depth > 0. || current != Vec2::ZERO {
                             RainSurface::River
                         } else {
                             RainSurface::Pool
@@ -325,12 +321,8 @@ impl Storm {
                         depth_m: depth,
                         surface,
                         film,
-                        normal: if water { Vec3::Y } else { q.normal },
-                        current: if surface == RainSurface::River {
-                            Vec2::from(q.flow)
-                        } else {
-                            Vec2::ZERO
-                        },
+                        normal: if water { sample.normal } else { q.normal },
+                        current: if water { current } else { Vec2::ZERO },
                     })
                 },
                 |hit| {
@@ -367,6 +359,22 @@ impl Storm {
                 drip,
                 |p| !ground.sheltered(p),
             )?;
+            self.drops
+                .stream_spray(ground.stream.spray(eye, seconds).map(|s| {
+                    let spray = RainSpray {
+                        point: s.origin.to_array(),
+                        normal: Vec3::Y.to_array(),
+                        drift: [s.current.x() * 0.51, 0., s.current.y() * 0.51],
+                        age: s.age,
+                        speed: 0.34 + 0.97 * s.energy,
+                        diameter_m: (0.004 + 0.006 * s.energy) * s.fade,
+                        sediment: 0.,
+                        crown: 0.,
+                        jet: 0.,
+                        film: 0.,
+                    };
+                    (spray, s.seed)
+                }))?;
             if canopy.active() && self.grass_tick.is_multiple_of(7) && self.release.is_none() {
                 let n = self.grass_tick as f32;
                 let xz = [
@@ -382,19 +390,21 @@ impl Storm {
             if let Some((step, foot_y)) = self.next_step.take() {
                 let xz = step.position.to_array();
                 // Walking over the channel on a deck cannot disturb the river below.
-                if let Some((y, depth)) = ground.contact(xz, levels)
-                    && (foot_y <= y + 0.055
+                if let Some(sample) = ground.stream_contact(xz, levels, phase)
+                    && (foot_y <= sample.elevation + 0.055
                         || ground
                             .structure_hit(Vec3::new(xz[0], foot_y + 0.10, xz[1]), -Vec3::Y * 0.30)
                             .is_none())
                 {
-                    let energy = step.energy(depth);
+                    let energy = step.energy(sample.depth);
                     if energy > 0. {
-                        let origin = Vec3::new(xz[0], y, xz[1]);
-                        if self
-                            .rings
-                            .disturb(step.position, current(xz), 1. + 2.6 * energy, true)
-                        {
+                        let origin = Vec3::new(xz[0], sample.elevation, xz[1]);
+                        if self.rings.disturb(
+                            step.position,
+                            sample.current,
+                            1. + 2.6 * energy,
+                            true,
+                        ) {
                             self.foot_impacts += 1;
                         }
                         self.foot_sprays += self.drops.foot_spray(origin, energy)? as u32;

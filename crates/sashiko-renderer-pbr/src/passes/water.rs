@@ -38,7 +38,7 @@ pub(crate) use record::WaterFrame;
 
 const MOTION: &str = "water motion";
 const STAGES: &str = "water previous levels";
-const STAGE_BYTES: u64 = 5 * 16 + MAX_BASINS as u64 * 4;
+const STAGE_BYTES: u64 = 6 * 16 + MAX_BASINS as u64 * 4;
 const HEIGHT: &str = "water surface";
 const INFO: &str = "water current and thickness";
 const COAST: &str = "water shoreline";
@@ -74,14 +74,14 @@ const SKY_SIZE: [u32; 2] = [384, 192];
 const SOIL: &str = "water soil";
 const CHART: &str = "water substrate";
 const RELIEF: &str = "water micro relief";
-const ROWS: usize = 15;
+const ROWS: usize = 16;
 const PARAMS: u64 = 16 * ROWS as u64;
 const MAX_BASINS: usize = 16384;
 const LEVEL_BYTES: u64 = 16 * MAX_BASINS as u64;
 const HDR: ImageFormat = ImageFormat::Rgba16Float;
 const LINEAR: SamplerDescriptor = SamplerDescriptor::LinearClamp;
-const STRIDE: u32 = 32;
-const ATTRIBUTES: [VertexAttribute; 2] = [
+const STRIDE: u32 = 48;
+const ATTRIBUTES: [VertexAttribute; 3] = [
     VertexAttribute {
         stream: 0,
         location: 0,
@@ -92,6 +92,12 @@ const ATTRIBUTES: [VertexAttribute; 2] = [
         stream: 0,
         location: 1,
         offset: 16,
+        format: VertexFormat::Float32x4,
+    },
+    VertexAttribute {
+        stream: 0,
+        location: 2,
+        offset: 32,
         format: VertexFormat::Float32x4,
     },
 ];
@@ -146,13 +152,17 @@ impl WaterOptics {
 
 /// Per-corner data, fixed for a terrain generation. River elevations are
 /// absolute, pond elevations are fetched using a flat face index.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct WaterVertex {
     pub bed: [f32; 3],
     pub river_level: f32,
     pub current: [f32; 2],
     /// Unitless bow wave and wake strength in [0, 1], beside the flow vector.
     pub aeration: f32,
+    /// Metres of local displacement per component of WaterSurface::phase.
+    pub swell: [f32; 4],
+    /// Additional reach of spray above the mean contact in metres.
+    pub wash: f32,
 }
 /// Build a registered, indexed water mesh once per terrain revision.
 #[derive(Default)]
@@ -173,6 +183,14 @@ impl WaterMesh {
         {
             return Err(GraphError::invalid_input("water mesh capacity exceeded"));
         }
+        // The motion pass may reject a whole static river triangle. Use
+        // the same tag at all three corners, including the last moving
+        // face at a shoreline. Clipping a single corner tears the sheet.
+        let tag = if vertices.iter().any(|v| v.swell != [0.; 4]) {
+            -1.
+        } else {
+            -3.
+        };
         let records = vertices.map(|v| {
             let [x, y, z] = v.bed;
             [
@@ -183,7 +201,11 @@ impl WaterMesh {
                 v.current[0],
                 v.current[1],
                 v.aeration,
-                basin.map_or(-1., |i| i as f32),
+                basin.map_or(tag - v.wash, |i| i as f32),
+                v.swell[0],
+                v.swell[1],
+                v.swell[2],
+                v.swell[3],
             ]
         });
         if !records.as_flattened().iter().all(|n| n.is_finite()) {
@@ -191,6 +213,13 @@ impl WaterMesh {
         }
         if vertices.iter().any(|v| !(0. ..=1.).contains(&v.aeration)) {
             return Err(GraphError::invalid_input("invalid water aeration"));
+        }
+        if vertices.iter().any(|v| {
+            !(0. ..=1.).contains(&v.wash)
+                || v.swell.iter().any(|x| x.abs() > 1.)
+                || (basin.is_some() && (v.wash != 0. || v.swell != [0.; 4]))
+        }) {
+            return Err(GraphError::invalid_input("invalid river displacement"));
         }
         for record in records {
             // Adjacent bed faces tend to share an edge. Keep the search local
@@ -349,6 +378,8 @@ pub enum WaterView {
     Transmission,
     Refraction,
     Shore,
+    /// Red: rock wash, green: contact slope, blue: surface foam.
+    Contact,
 }
 
 /// Optional scanned detail. The chart shares the terrain footprint and holds
@@ -385,6 +416,8 @@ pub struct WaterSurface<'a> {
     pub ripples: &'a WaterImpulses,
     pub ripple_center: [f32; 2],
     pub seconds: f32,
+    /// Unit-range coefficients of the four prepared river displacement fields.
+    pub phase: [f32; 4],
     pub wind: [f32; 2],
     pub rain_mm_h: f32,
     pub turbidity: f32,
@@ -416,7 +449,8 @@ impl WaterSurface<'_> {
     ) -> Result<[[f32; 4]; ROWS], GraphError> {
         let o = self.optics;
         o.check()?;
-        if !self.size.iter().all(|&s| s > 0. && s.is_finite())
+        if self.phase.iter().any(|x| x.abs() > 1.)
+            || !self.size.iter().all(|&s| s > 0. && s.is_finite())
             || self.terrain.desc().format != HDR
             || self.soil.len() != soil_extent[0] as usize * soil_extent[1] as usize
             || self.tokens.iter().any(|&t| t > 0x00ff_ffff)
@@ -494,6 +528,7 @@ impl WaterSurface<'_> {
                 local[1],
                 local[2],
             ],
+            self.phase,
         ];
         if !params.as_flattened().iter().all(|x| x.is_finite()) {
             return Err(GraphError::invalid_input("non-finite water inputs"));

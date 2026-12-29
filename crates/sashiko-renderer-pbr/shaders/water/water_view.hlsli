@@ -15,4 +15,5 @@ cbuffer WaterView : register(WATER_VIEW) {
     float4 shore;       // capillary height on soil and gravel, ripple centre
     float4 substrate;   // detail scale, grain amplitude, chart enabled
     float4 optical_flags; // screen reflection, local XZ, inverse local scale
+    float4 river_phase; // time weights for vertical displacement
 };

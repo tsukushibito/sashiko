@@ -1,5 +1,5 @@
 use super::*;
-use sashiko::landscape::{Habitat, TerrainPhysics, TerrainSurface};
+use sashiko::landscape::{Habitat, StreamSurface, TerrainPhysics, TerrainSurface};
 use sashiko::terrain::{HydrologyMap, TerrainChangeSet, WaterSheet};
 use sashiko_renderer_pbr::passes::water::WaterMesh;
 use sashiko_world_review_core::edit_timing;
@@ -21,6 +21,7 @@ struct StagedBed {
     geo: Geometry,
     surface: textures::SurfaceMaps,
     channel: WaterMesh,
+    stream: Arc<StreamSurface>,
 }
 
 fn stage_bed(
@@ -46,7 +47,11 @@ fn stage_bed(
         let water = std::thread::Builder::new()
             .name("terrain-channel".into())
             .spawn_scoped(scope, || {
-                geometry::channel(detail, river, old.scene.stream, old.rocks.as_deref())
+                let stream = old
+                    .edited_stream(detail, river)
+                    .map_err(|e| e.to_string())?;
+                geometry::channel(detail, river, &stream)
+                    .map(|channel| (channel, stream))
                     .map_err(|e| e.to_string())
             })?;
         edit_timing::step("habitat");
@@ -95,6 +100,7 @@ fn stage_bed(
         Ok((physics, channel, habitat, prepared?))
     })?;
     edit_timing::step("drainage_join");
+    let (channel, stream) = channel;
     Ok(StagedBed {
         changes,
         physics,
@@ -102,6 +108,7 @@ fn stage_bed(
         geo,
         surface,
         channel,
+        stream,
     })
 }
 
@@ -162,6 +169,7 @@ impl Stage {
                 detail,
                 scene: doc.scene.clone(),
                 pools: prior.pools.clone(),
+                stream: prior.stream.clone(),
                 physics: prior.physics.clone(),
                 habitat: prior.habitat.clone(),
             };
@@ -192,6 +200,7 @@ impl Stage {
                     geo,
                     surface,
                     channel,
+                    stream,
                 } = result?;
                 let bed = cook.prepared()?;
                 let ground = lab::Ground {
@@ -201,6 +210,7 @@ impl Stage {
                     detail: bed.detail.clone(),
                     scene: doc.scene.clone(),
                     pools: bed.pools.clone().ok_or("missing drainage")?,
+                    stream,
                     habitat,
                     physics,
                 };
@@ -327,6 +337,8 @@ impl Stage {
         // A material-only edit shares both immutable inputs. For a new bed
         // prepare the two independent CPU meshes together, before GPU work.
         let rebuild_water = !std::sync::Arc::ptr_eq(&ground.pools, &prior.pools)
+            || ((ground.scene.stream.is_some() || prior.scene.stream.is_some())
+                && !Arc::ptr_eq(&ground.stream, &prior.stream))
             || !ground.detail.shares_geometry(&prior.detail);
         let bounds = self.rt.bounds;
         let mut new_water = lab::water(&cook, &ground)?;

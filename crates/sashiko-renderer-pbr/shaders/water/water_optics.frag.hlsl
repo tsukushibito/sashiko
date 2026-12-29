@@ -103,6 +103,13 @@ Output main(float4 position : SV_Position) {
     // Differentiate before adding the eye, to retain the submillimetre
     // differences used by the normal when the origin is kilometres away.
     float3 dx=ddx(relative),dy=ddy(relative);
+    // The depth-only sheet extends underneath visible boulders. Take
+    // derivatives before branching, through the contact on the same plane.
+    float2 free_xz=delta.xz*view_depth(surface);
+    float2 free_dx=ddx(free_xz),free_dy=ddy(free_xz);
+    float gap_z=view_depth(z)-view_depth(surface);
+    float gap=gap_z*length(delta);
+    float3 intersection=float3(gap,ddx(gap),ddy(gap));
     float footprint=min(1.,max(length(dx),length(dy)));
     float3 geometric=cross(dx,dy);
     float texel_size=sqrt(length(geometric));
@@ -127,9 +134,24 @@ Output main(float4 position : SV_Position) {
         return o;
     }
     if(!water){
-        if(z>=1.)return o;
+        if(z>=1.){
+            if(debug==9)o.hdr.rgb=0.;
+            return o;
+        }
         if(distance_m<12. || debug!=0){
             Margin bank=capillary(p,distance_m);
+            float2 wash=0.;
+            if(distance_m<7.7 && layer.w<0. && layer.z>0.02) {
+                wash=rock_film(p,distance_m);
+                bank.dark=max(bank.dark,wash.x*lerp(0.36,0.15,saturate(weather.z/24.)));
+                bank.sheen=max(bank.sheen,wash.y*0.39);
+                bank.film=max(bank.film,wash.y);
+                bank.saturation=max(bank.saturation,wash.x);
+            }
+            if(debug==9){
+                o.hdr.rgb=float3(wash.x,0.,0.)*scale;
+                return o;
+            }
             // Thin-film reflectance only. No fake free surface on dry slopes.
             o.hdr.rgb*=1.-bank.dark*float3(0.66,0.705,0.742);
             if(bank.sheen>0.001){
@@ -157,20 +179,29 @@ Output main(float4 position : SV_Position) {
     // At oblique angles a pixel spans several waves in only one direction.
     // Retain the resolved transverse detail. Depth edges keep the full filter.
     float span=river ? min(footprint,max(footprint*0.19,1.14*texel_size)):footprint;
-    Ripples w=ripples(p,layer,distance_m,span,strain,size);
+    float3 contact=0.;
+    if(river && distance_m<8. && layer.z>0.019 && gap<0.14)
+        contact=solid_contact(intersection,free_dx,free_dy,layer.xy,distance_m,uv,size);
+    Ripples w=ripples(p,layer,distance_m,span,strain,contact.z);
+    float2 curl=contact.xy*(1.-saturate(w.froth));
     // A sloping rapid reflects across its free surface. Use derivatives
     // only inside a continuous face. Never take the bank as the wave slope.
-    if(river && abs(geometric.y)>0.90) {
-        float2 incline=geometric.xz/geometric.y;
-        float support=smoothstep(0.91,0.99,abs(geometric.y))*smoothstep(0.02,0.09,layer.z);
-        w.normal=normalize(w.normal+float3(incline.x,0.,incline.y)*support);
+    if(river) {
+        float2 incline=abs(geometric.y)>0.90 ? geometric.xz/geometric.y : float2(0.,0.);
+        incline*=smoothstep(0.90,0.97,abs(geometric.y))*smoothstep(0.02,0.09,layer.z);
+        incline=stream_slope(p.xz,incline,layer.z,distance_m);
+        w.normal=normalize(w.normal+float3(incline.x+curl.x,0.,incline.y+curl.y));
+    }
+    if(debug==9){
+        o.hdr.rgb=float3(0.,saturate(length(curl)/0.61),saturate(w.froth))*scale;
+        return o;
     }
     float3 n=w.normal;
     float3 bent;
     float f=dielectric(-v,n,absorption.w,bent);
     float path;
     float2 bed_xz;
-    float3 bottom=through_water(p,bent,-v,uv,layer.z,distance_m,size,path,bed_xz);
+    float3 bottom=through_water(p,bent,-v,uv,layer.z,distance_m,size,gap_z,path,bed_xz);
     float3 sigma_s=scattering.xyz+silt_s.xyz*mud;
     float3 sigma_t=extinction(absorption.xyz,scattering.xyz,silt_a.xyz,silt_s.xyz,mud);
     float3 trans=beer(sigma_t,path);

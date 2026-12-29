@@ -15,8 +15,10 @@ use crate::{
 pub use atlas::AtlasTerrain;
 mod climate;
 pub use climate::Climate;
+mod current;
 #[cfg(feature = "physics")]
 pub use collision::stream::{CollisionStats, CollisionStream};
+pub use current::{StreamContact, StreamSurface};
 use std::sync::Arc;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -171,6 +173,8 @@ impl TerrainSurface<'_> {
 }
 
 pub struct TerrainRuntime {
+    /// Local river geometry and its time-dependent contact surface.
+    pub stream: Arc<StreamSurface>,
     /// Published world. Outside the resident range the overview supplies the bed.
     pub atlas: Option<AtlasTerrain>,
     pub bedrock: Option<BedrockMap>,
@@ -196,6 +200,23 @@ impl TerrainRuntime {
     }
     pub fn water(&self, key: [u8; 32], seconds: u16) -> Result<TerrainWater> {
         Ok(TerrainWater::detailed(self.pools.clone(), key, 0, seconds)?)
+    }
+    /// Stage the stream for a bed-only edit, before drainage is ready.
+    /// The sheet must be the river produced from the edited detail.
+    pub fn edited_stream(
+        &self,
+        detail: &TerrainDetail,
+        river: &crate::terrain::WaterSheet,
+    ) -> Result<Arc<StreamSurface>> {
+        if detail.base().grid() != self.detail.base().grid() {
+            return Err("terrain edit changed stream grid".into());
+        }
+        Ok(Arc::new(StreamSurface::prepare(
+            detail,
+            river,
+            self.scene.stream,
+            self.rocks.as_deref(),
+        )))
     }
     /// Stage collision on an edited surface before pooling completes.
     /// The scene is unchanged and the delta is relative to this runtime.
@@ -360,7 +381,31 @@ impl TerrainRuntime {
         if !unchanged {
             Habitat::stamp(&mut habitat, rocks.as_deref(), &detail, pools.map());
         }
+        // with_materials shares geometry only after checking the bed,
+        // river depth and flow. Painting ground cover can dirty samples
+        // without changing any of the inputs to the stream.
+        let stream = match previous {
+            Some((old, _))
+                if old.scene.stream == scene.stream
+                    && Arc::ptr_eq(&old.pools, &pools)
+                    && old.detail.shares_geometry(&detail)
+                    && match (&old.rocks, &rocks) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        (None, None) => true,
+                        _ => false,
+                    } =>
+            {
+                old.stream.clone()
+            }
+            _ => Arc::new(StreamSurface::prepare(
+                &detail,
+                pools.river(),
+                scene.stream,
+                rocks.as_deref(),
+            )),
+        };
         Ok(Self {
+            stream,
             atlas: None,
             detail,
             bedrock,
@@ -473,12 +518,21 @@ impl TerrainRuntime {
     }
     /// Intersect the falling segment with the exposed bed or water. A
     /// slanting drop may cross multiple faces and a receding shoreline.
-    pub fn impact(&self, mut a: Vec3, mut b: Vec3, levels: &[Pond]) -> Option<Vec3> {
+    pub fn impact(&self, a: Vec3, b: Vec3, levels: &[Pond]) -> Option<Vec3> {
+        self.intersection(a, b, 0., |p| self.contact(p, levels).map(|q| q.0))
+    }
+    fn intersection(
+        &self,
+        mut a: Vec3,
+        mut b: Vec3,
+        rise: f32,
+        level: impl Fn([f32; 2]) -> Option<f32>,
+    ) -> Option<Vec3> {
         let cell = self.pools.map().index([b.x(), b.z()])?;
-        if self.atlas.is_none() && b.y() > self.pools.ceiling()[cell] + 0.0001 {
+        if self.atlas.is_none() && b.y() > self.pools.ceiling()[cell] + rise + 0.0001 {
             return None;
         }
-        let distance = |p: Vec3| self.contact([p.x(), p.z()], levels).map(|(y, _)| p.y() - y);
+        let distance = |p: Vec3| level([p.x(), p.z()]).map(|y| p.y() - y);
         let mut end = distance(b)?;
         if end > 0. {
             return None;

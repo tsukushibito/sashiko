@@ -29,6 +29,60 @@ float2 edge_normal(float2 xz,float depth) {
     float dz=shoreline.SampleLevel(linear_clamp,uv+e.yx,0.).y-shoreline.SampleLevel(linear_clamp,uv-e.yx,0.).y;
     return float2(dx,dz)*(0.19*exp(-depth*205.)*smoothstep(0.015,0.55,border_m));
 }
+
+// At an emergent solid, layer.z still measures the bed far below the
+// rock. Instead intersect the two *visible* depth planes locally. The
+// gradient of the signed ray gap, transformed to metres on the water
+// surface, points away from the solid, towards deeper water.
+float3 solid_contact(float3 gap,float2 dx,float2 dy,float2 flow,float d,float2 uv,uint2 size) {
+    float det=dx.x*dy.y-dx.y*dy.x;
+    if(abs(det)<1.e-12 || max(abs(gap.y),abs(gap.z))>0.10)return 0.;
+    float2 grad=float2(dy.y*gap.y-dx.y*gap.z,dx.x*gap.z-dy.x*gap.y)/det;
+    float slope=length(grad);
+    if(slope<0.03)return 0.;
+    float dist=gap.x/slope;
+    // Linearised capillary rise next to a wetting wall. Filter the slope
+    // over the footprint normal to the contact, conserving its integral.
+    const float capillary_m=0.00272;
+    float gradient=max(length(gap.yz),1.e-7);
+    float pixel=gradient/slope;
+    float scale=max(capillary_m,0.44*pixel);
+    float weight=(1.-smoothstep(0.018,0.049,pixel))*(1.-smoothstep(0.035,0.08,gap.x));
+    float2 outward=grad/slope;
+    float2 tilt=0.;
+    if(weight>0. && dist<6.*scale) {
+        // A submerged ridge can approach the surface without piercing it.
+        // Check just beyond the predicted crossing, on the solid side.
+        // Suppress unrelated foreground occluders as well as false rises.
+        float2 step_px=(gap.yz/gradient)*(min(24.,gap.x/gradient)+1.5);
+        int3 tap=int3(coords(uv-step_px/size,size),0);
+        float exposed=view_depth(water_z.Load(tap))-view_depth(bed_z.Load(tap));
+        weight*=smoothstep(0.,0.55*gradient,exposed)*(1.-smoothstep(0.075,0.21,exposed));
+        tilt=outward*(0.61*weight*capillary_m/scale*exp(-dist/scale));
+    }
+    // The same intersection gives the incident current at a near wall.
+    // Keep only a narrow break at the obstacle. Long wakes are attached
+    // to the solid in world space, also when it is off screen.
+    float contact=smoothstep(0.08,0.76,-dot(outward,flow))*(1.-smoothstep(0.005,0.062,dist));
+    return float3(tilt,contact*(1.-smoothstep(0.07,0.14,gap.x)))*(1.-smoothstep(5.,8.,d));
+}
+
+// Average the slope over several texels around a nearby crest. The
+// top-down, camera-relative patch is continuous under the rocks, unlike
+// neighbouring pixels on opposite sides of an opaque silhouette.
+float2 stream_slope(float2 p,float2 fallback,float depth,float d) {
+    float2 uv=(p-patch_time.xy)*patch_time.z+0.5;
+    float support=(1.-smoothstep(5.6,7.5,d))*smoothstep(0.035,0.085,depth);
+    if(support<=0.)return fallback;
+    const float2 du=float2(0.00390625,0.);
+    float2 a=shoreline.SampleLevel(linear_clamp,uv-du.xy,0.).xy;
+    float2 b=shoreline.SampleLevel(linear_clamp,uv+du.xy,0.).xy;
+    float2 c=shoreline.SampleLevel(linear_clamp,uv-du.yx,0.).xy;
+    float2 e=shoreline.SampleLevel(linear_clamp,uv+du.yx,0.).xy;
+    if(min(min(a.y,b.y),min(c.y,e.y))<0.999)return fallback;
+    float2 slope=float2(a.x-b.x,c.x-e.x)*(0.5*patch_time.z/du.x);
+    return lerp(fallback,clamp(slope,-0.48,0.48),support);
+}
 // Short waves from unresolved rain. One expanding packet per jittered
 // world-space cell. End before the support can cross the cell boundary.
 float2 capillaries(float2 p,float time,float rain,float footprint) {
@@ -79,6 +133,28 @@ float pockets(float2 p) {
     return lerp(k.x,k.y,t.x);
 }
 
+// Resolved gaps between bubbles in a raft. Jitter both axes and vary
+// the radius. A centre is displaced at most 0.44 cells, so the four
+// surrounding lattice points cover every possible disc at this pixel.
+float air_gaps(float2 p) {
+    float2 cell=floor(p);
+    float4 x=float4(0.,1.,0.,1.);
+    float4 y=float4(0.,0.,1.,1.);
+    float4 u=frac((cell.x+x)*0.1031);
+    float4 v=frac((cell.y+y)*0.0973);
+    float4 z=frac((cell.x+cell.y+x+y)*0.1137);
+    float4 h=u*(v+33.33)+v*(z+33.33)+z*(u+33.33);
+    u+=h;
+    v+=h;
+    z+=h;
+    float4 dx=frac(p.x)-x-0.88*(frac((u+v)*z)-0.5);
+    float4 dy=frac(p.y)-y-0.88*(frac((u+z)*v)-0.5);
+    float4 radius=0.14+0.27*frac((v+z)*u);
+    float4 q=(dx*dx+dy*dy)/(radius*radius);
+    float2 nearest=min(q.xy,q.zw);
+    return 1.-smoothstep(0.36,1.44,min(nearest.x,nearest.y));
+}
+
 // Project sunlight back from the refracted bed sample to the surface.
 // Two moving wave families fold the sun bundle into curved caustic lines.
 // Average unresolved lines to neutral instead of brightening the bed.
@@ -99,7 +175,7 @@ float bed_focus(float2 x,float2 velocity,float depth,float footprint) {
         (1.-smoothstep(0.012,0.065,footprint));
 }
 
-Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float strain,uint2 size) {
+Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float strain,float contact) {
     bool river=layer.w<0.;
     float time=patch_time.w;
     float speed=length(layer.xy);
@@ -107,11 +183,16 @@ Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float str
     float rain=1.-exp(-weather.z/46.);
     float2 v=layer.xy+weather.xy*(river?0.016:0.028);
     float2 x=p.xz;
-    float phase=frac(time*0.37);
+    // A long backtrace folds over itself in the fast shear layer at a
+    // boulder. Cross-fade shorter, staggered traces there. Keep each clock
+    // uniform over the surface so velocity gradients cannot reset it.
+    float period=river ? 0.414 : 2.7027027;
+    float phase=frac(time*(river ? 1./0.414 : 0.37));
     float phase2=frac(phase+0.5);
     float a=abs(2.*phase-1.);
-    float2 first=x-v*((phase-0.5)*2.7027027);
-    float2 second=x-v*((phase2-0.5)*2.7027027);
+    if(river)a=smoothstep(0.,1.,a);
+    float2 first=x-v*((phase-0.5)*period);
+    float2 second=x-v*((phase2-0.5)*period);
     // Bed-scale standing eddies break up the long phase fronts. Both
     // advected copies cross the same eddy as they travel downstream.
     if(river && distance_m<53.) {
@@ -126,19 +207,13 @@ Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float str
     float3 signal=lerp(g,h,a);
     float agitation=river ? 0.32+0.48*min(1.6,speed)+0.25*wind : 0.025+0.24*wind+0.24*rain;
     float shoal=(1.-smoothstep(0.02,0.155,layer.z))*smoothstep(0.001,0.025,layer.z);
-    float contact=0.;
-    if(river && speed>0.08 && distance_m<10.) {
-        float2 dx=(0.065/speed)*layer.xy;
-        contact=max(obstruction(p,dx,size),0.77*obstruction(p,-dx,size));
-        contact*=smoothstep(0.08,0.76,speed)*(1.-smoothstep(4.,10.,distance_m));
-    }
     float turbulence=river ? saturate((speed*0.54+strain*0.21)*shoal+0.75*contact) : 0.;
     // Supercritical shallows and the wakes of partially submerged rocks
     // disturb the current even when the blocking rock is off screen.
     float wake=river ? saturate(-layer.w-1.)*smoothstep(0.05,0.52,speed):0.;
     float froude=speed*rsqrt(9.81*max(0.055,layer.z));
     float rapid=river ? smoothstep(0.81,1.59,froude)*smoothstep(1.04,2.04,speed):0.;
-    float breaking=saturate(0.62*rapid+1.49*wake+0.25*contact);
+    float breaking=saturate(0.60*rapid+1.21*wake+0.14*contact);
     turbulence=saturate(turbulence+breaking);
     signal*=agitation+0.79*turbulence;
     float3 crest=0.;
@@ -203,19 +278,38 @@ Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float str
         float fine=lerp(pockets(u+u.yx*skew),pockets(v2+v2.yx*skew),a);
         bubbles=clamp((fine-0.5)*2.97,-1.,1.)*resolved;
     }
-    w.froth+=contact*0.32*smoothstep(0.37,0.95,bubbles+0.21*glint.x)*filter;
+    w.froth+=contact*0.24*smoothstep(0.37,0.95,bubbles+0.21*glint.x)*filter;
     if(breaking>0.006 && distance_m<44.) {
         float2 bend=0.29*crest.xy+0.073*glint*filter;
-        float islands=lerp(pockets(first*3.75+bend),pockets(second*3.75+bend),a);
-        float froth=lerp(pockets(first*17.3+1.74*bend),pockets(second*17.3+1.74*bend),a);
+        // Shear only local offsets. Never stretch absolute world
+        // coordinates by a direction that changes across the wake.
+        float2 axis=layer.xy/max(speed,0.12);
+        float2 shear=axis*dot(axis,bend)*(0.61*wake);
+        float islands=lerp(pockets(first*6.25+bend-shear),pockets(second*6.25+bend-shear),a);
+        float froth=lerp(pockets(first*23.3+1.74*bend-shear),pockets(second*23.3+1.74*bend-shear),a);
         float fizz=filter*(bubbles*0.155+glint.y*0.075+0.62*(froth-0.5));
-        float threshold=0.856-0.29*breaking-0.15*wake;
+        float threshold=0.87-0.31*breaking-0.075*wake;
         float white=smoothstep(threshold-0.083,threshold+0.17,islands+0.26*crest.z+fizz);
         float distant=1.-smoothstep(0.045,0.14,footprint);
         // The fast shoulder shears froth into thin strings of bubbles.
         // At distance retain the integrated coverage instead of the dots.
         float edge=wake*smoothstep(0.42,0.71,froth+0.25*crest.z+fizz);
-        w.froth+=breaking*lerp(0.19*breaking,0.008+0.61*white+0.57*edge,distant)
+        // Close up, the air fraction still varies inside the largest rafts.
+        // Limit travel of the millimetre detail and filter it before it
+        // becomes subpixel; distant coverage is independent of this octave.
+        float flecks=0.;
+        float detail=1.-smoothstep(0.001,0.0036,footprint);
+        if(detail>0. && distance_m<4.) {
+            // Cross-fade the small gaps just like their parent crests.
+            // Keep their backtrace short enough to resolve at 60 Hz.
+            float2 micro=x*238.+1.22*bend+0.11*glint;
+            float2 drift=v*3.5;
+            float t=frac(time*3.35);
+            float q=lerp(air_gaps(micro-drift*(t-0.5)),air_gaps(micro-drift*(frac(t+0.5)-0.5)),abs(2.*t-1.));
+            flecks=(0.21-q)*detail*(1.-smoothstep(2.,4.,distance_m));
+        }
+        float air=saturate(0.78+0.33*bubbles+0.89*flecks+0.1*glint.x);
+        w.froth+=breaking*lerp(0.14*breaking,0.008+(0.59*white+0.32*edge)*air,distant)
               *smoothstep(0.,0.034,layer.z)*(1.-smoothstep(26.,44.,distance_m));
     }
     w.froth+=saturate(rings.z)*(0.17+0.83*smoothstep(-0.28,0.81,bubbles))*filter;

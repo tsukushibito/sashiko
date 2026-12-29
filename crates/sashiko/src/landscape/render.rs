@@ -1240,6 +1240,8 @@ impl TerrainRenderer {
             && !self.indirect
             && let Some(mesh) = self.water_mesh
         {
+            let seconds =
+                (self.snapshot.time.wind as f64 / crate::environment::SECOND as f64) as f32;
             scene = scene.with_water(WaterSurface {
                 mesh,
                 levels: &self.weather.levels,
@@ -1251,8 +1253,8 @@ impl TerrainRenderer {
                 soil: &self.weather.soil,
                 ripples: &self.weather.waves,
                 ripple_center: self.weather.rings.center().to_array(),
-                seconds: (self.snapshot.time.wind as f64 / crate::environment::SECOND as f64)
-                    as f32,
+                seconds,
+                phase: super::StreamSurface::phase(seconds),
                 wind: w.wind.to_array(),
                 rain_mm_h: w.rain_mm_h,
                 turbidity: self.weather.water.turbidity(),

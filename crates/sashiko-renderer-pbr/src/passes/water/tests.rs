@@ -7,7 +7,7 @@ fn rejected_face_does_not_leave_an_incomplete_triangle() {
         bed: [0.; 3],
         river_level: 0.1,
         current: [0.; 2],
-        aeration: 0.,
+        ..Default::default()
     };
     let x = WaterVertex {
         bed: [1., 0., 0.],
@@ -29,6 +29,21 @@ fn rejected_face_does_not_leave_an_incomplete_triangle() {
         );
     }
     assert!(mesh.triangle([v, x, z], Some(MAX_BASINS as u32)).is_err());
+    let crest = WaterVertex {
+        swell: [0.012, 0.003, -0.001, 0.],
+        wash: 0.03,
+        ..z
+    };
+    assert!(mesh.triangle([v, x, crest], Some(0)).is_err());
+    for bad in [
+        WaterVertex {
+            swell: [f32::NAN; 4],
+            ..z
+        },
+        WaterVertex { wash: -2., ..z },
+    ] {
+        assert!(mesh.triangle([v, x, bad], None).is_err());
+    }
     assert!(mesh.vertices.is_empty() && mesh.indices.is_empty());
     let bounds = Bounds::new([0.; 3], [1.; 3]).unwrap();
     assert!(WaterMesh::default().finish(bounds).unwrap().is_none());
@@ -44,7 +59,7 @@ fn adjacent_faces_reuse_only_identical_corners_in_draw_order() {
         bed: [x, 0., z],
         river_level: 0.1,
         current: [0.; 2],
-        aeration: 0.,
+        ..Default::default()
     });
     mesh.triangle([a, b, c], None).unwrap();
     mesh.triangle([c, b, d], None).unwrap();
@@ -68,6 +83,22 @@ fn adjacent_faces_reuse_only_identical_corners_in_draw_order() {
         .unwrap();
     assert_eq!(&mesh.indices[15..], &[0, 1, 11]);
     assert_eq!(mesh.vertices.len(), 12);
+    for changed in [
+        WaterVertex {
+            swell: [0.003; 4],
+            ..c
+        },
+        WaterVertex { wash: 0.025, ..c },
+    ] {
+        mesh.triangle([a, b, changed], None).unwrap();
+    }
+    // A static vertex that also belongs to a moving face participates in
+    // that face's reprojection. Never clip just one edge in the shader.
+    assert_eq!(&mesh.indices[18..], &[12, 13, 14, 0, 1, 15]);
+    for (j, &idx) in mesh.indices[18..].iter().enumerate() {
+        let tag = f32::from_le_bytes(mesh.vertices[idx as usize][28..32].try_into().unwrap());
+        assert_eq!(tag < -2.5, j >= 3);
+    }
 }
 
 #[test]

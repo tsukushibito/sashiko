@@ -525,8 +525,11 @@ $opts = @('--scene','terrain-rain-gi','--assets',"$valley/assets",
 晴天の 6 視点では浅瀬の画面下端で同じ石が二重に見えていないかを検査します。
 また左右の音が途切れず、淵より瀬の方が大きく聞こえることを確認します。
 流れの向きは、F11 の岩の間の水面を固定視点で 10 秒撮影し、泡や光の模様が
-上流から手前へ進むかを調べます。最後の `stream-run` は水面の少し上を瀬から木橋まで移動する連続撮影です。
-全フレームを残す 2 本は 1 本あたり約 3 GB の空きが必要です。
+上流から手前へ進むかを調べます。同じ F11 の接触表示では、600 枚すべてで反射の傾きと
+濡れ跡が隣接するかを調べます。さらに左右の岩の水際を追跡し、それぞれの帯の下端の中央値が
+全体で 2 px 以上動き、隣り合うフレームで 3 px を超えて飛ばないことを確かめます。
+最後の `stream-run` は水面の少し上を瀬から木橋まで移動する連続撮影です。
+全フレームを残す 3 本は 1 本あたり約 3 GB の空きが目安です。
 
 ```powershell
 & $lab @opts --satoyama stream-gallery --shots "$valley/StreamViews" --mute
@@ -535,6 +538,8 @@ python -B "$project/check_water.py" --stream-gallery "$valley/StreamViews"
 python -B "$project/check_water.py" --stream-gallery "$valley/Afternoon"
 & $lab @opts --satoyama rapids --shots "$valley/Rapids" --all-frames --mute
 python -B "$project/check_water.py" --rapids "$valley/Rapids"
+& $lab @opts --satoyama rapids --water-view contact --shots "$valley/RapidsContact" --all-frames --mute
+python -B "$project/check_water.py" --rapids-contact "$valley/RapidsContact"
 & $lab @opts --satoyama stream-run --shots "$valley/DownToBridge" --all-frames --mute
 ```
 
@@ -545,12 +550,19 @@ python -B "$project/check_water.py" --rapids "$valley/Rapids"
 通常表示に戻すには `--water-view` を外して起動します。
 撮影時の `grass.ndjson` にも `water_view` の値が入ります。
 
+岩際は `--satoyama rapids --water-view contact` で確認できます。赤は波や飛沫が届く岩肌、
+緑は表面張力により水面の傾きを補った部分、青は泡です。緑はごく細いので、岩に近寄って確認します。
+F10 の浅瀬と F11 の瀬では岩の上流と下流で泡の出方が変わります。色は効いている範囲を示すもので、
+水位や輝度の測定には使いません。水面自体の反射は `--water-view reflection` で見比べてください。
+
 晴天の `StreamViews` の直下に、同じカメラで撮影した成分別の画像を保存できます。
-5 回の撮影で全 360 フレームのカメラ、太陽、草と水の状態、音が一致することを照合し、
-各地点で水面に絞って表示の切り替えを検査します。表示用の色から光量や深さを逆算する検査は含みません。
+6 回の撮影で全 360 フレームのカメラ、太陽、草と水の状態、音が一致することを照合し、
+各地点で水面に絞って表示の切り替えを検査します。F11 の手前の岩では、緑の接触線の 90% 以上が
+赤い濡れ跡から縦または横に 6 px 以内にあり、周囲に青い泡が出ることも確認します。
+表示用の色から光量や深さを逆算する検査は含みません。
 
 ```powershell
-foreach ($mode in 'depth','reflection','transmission','refraction') {
+foreach ($mode in 'depth','reflection','transmission','refraction','contact') {
     & $lab @opts --satoyama stream-gallery --water-view $mode --shots "$valley/StreamViews/$mode" --mute
 }
 python -B "$project/check_water.py" --stream-optics "$valley/StreamViews"

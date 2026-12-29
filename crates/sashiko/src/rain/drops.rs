@@ -18,6 +18,8 @@ const SPLASH_TICKS: usize = 10;
 const RIBBONS: usize = (BIRTHS + 1) * TICKS;
 const STEP_TICKS: usize = 19;
 const STEP_FANS: usize = 4;
+const STREAM_FANS: usize = 48;
+const STREAM_DROPS: usize = 7;
 const SPLASHES: usize = RIBBONS + (BIRTHS + 1) * (SPLASH_TICKS - 1);
 const VOLUME_LIMIT: u32 = 32768;
 
@@ -138,8 +140,14 @@ impl Rain {
     // and the independent foot fans still fit alongside every last segment.
     pub const CAPACITY: VfxCapacity = VfxCapacity {
         instances: STEP_FANS * STEP_TICKS,
-        batches: RIBBONS.div_ceil(4) + SPLASHES + STEP_TICKS * STEP_FANS + 3 * CLASSES,
-        particles: VOLUME_LIMIT + (RIBBONS + 22 * SPLASHES + 5 * STEP_TICKS * STEP_FANS) as u32,
+        batches: RIBBONS.div_ceil(4)
+            + SPLASHES
+            + STEP_TICKS * STEP_FANS
+            + 3 * CLASSES
+            + STREAM_FANS,
+        particles: VOLUME_LIMIT
+            + (RIBBONS + 22 * SPLASHES + 5 * STEP_TICKS * STEP_FANS + STREAM_FANS * STREAM_DROPS)
+                as u32,
     };
     pub const ATLAS: [u32; 2] = [32, 32];
 
@@ -267,6 +275,19 @@ impl Rain {
     }
     pub fn layer(&mut self) -> &mut VfxLayer {
         &mut self.layer
+    }
+
+    /// Only the airborne droplets. Static boulders do not generate
+    /// raindrop crowns or consume the rain, step or ripple slots.
+    #[cfg(all(windows, feature = "terrain-rendering"))]
+    pub(crate) fn stream_spray(
+        &mut self,
+        jets: impl Iterator<Item = (RainSpray, u32)>,
+    ) -> PipelineResult<()> {
+        for (spray, seed) in jets.take(STREAM_FANS) {
+            self.layer.rain.spray(spray, STREAM_DROPS as u32, seed)?;
+        }
+        Ok(())
     }
 
     /// Up to four five-droplet fans, once per fixed tick. Does not depend

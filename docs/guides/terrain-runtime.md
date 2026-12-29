@@ -8,6 +8,7 @@
 [谷の原本](../../verification/scenes/terrain/README.md#satoyama-valley)を使うと、同じ地点から木橋を渡り、
 対岸の林道や下流の集落まで歩けます。遠くの山並みは歩ける範囲の外側にあります。
 谷の配布版で渓流から歩くには `--start-camera 3`、木橋を望む岸からは `--start-camera 4`、
+[岩の水際](../design/water.md#岩際の反射)を浅瀬で見るには `--start-camera 10`、急流では `--start-camera 11`、
 橋の上からは `--start-camera 12` を付けます。番号は配布した `scene.cameras` の 0 始まりの添字です。
 視点の水平位置と向きを使い、足元を地面や橋に合わせます。省略すると従来どおり開始点から歩けます。
 

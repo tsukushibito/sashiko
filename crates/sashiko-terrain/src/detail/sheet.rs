@@ -15,6 +15,12 @@ impl WaterSheet {
         self.faces.iter().map(|f| f.1)
     }
 
+    /// Index in `triangles()` for a hit on this sheet's detailed bed.
+    /// Reuse only within this terrain generation, e.g. for a refined current.
+    pub fn triangle_index(&self, hit: DetailHit) -> Option<usize> {
+        self.faces.binary_search_by_key(&hit.key, |f| f.0).ok()
+    }
+
     /// Return only exposed water. Pass zero for a river and the simulated
     /// level for a basin. A dry lip and the ground beneath it cannot ripple.
     pub fn visible_height(&self, hit: DetailHit, level: f32) -> Option<f32> {
@@ -25,7 +31,7 @@ impl WaterSheet {
     /// Free surface continued under the adjoining bank, for calculating
     /// vertical capillary reach. Never use a buried value as a contact.
     pub fn height(&self, hit: DetailHit, level: f32) -> Option<f32> {
-        let i = self.faces.binary_search_by_key(&hit.key, |f| f.0).ok()?;
+        let i = self.triangle_index(hit)?;
         let [a, b, c] = self.faces[i].1.map(Vec3::y);
         let y = level + a + (b - a) * hit.bc[0] + (c - a) * hit.bc[1];
         Some(y)

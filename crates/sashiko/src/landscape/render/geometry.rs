@@ -8,7 +8,6 @@ mod bark;
 mod camera;
 pub(super) use camera::Camera;
 mod cover;
-mod current;
 mod sediment;
 pub(super) use sediment::bed;
 mod grove;
@@ -402,12 +401,7 @@ impl Geometry {
 
 pub fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
     finish_water(
-        channel(
-            &ground.detail,
-            ground.pools.river(),
-            ground.scene.stream,
-            ground.rocks.as_deref(),
-        )?,
+        channel(&ground.detail, ground.pools.river(), &ground.stream)?,
         ground,
         bounds,
     )
@@ -418,11 +412,9 @@ use sashiko_renderer_pbr::passes::water::{WaterMesh, WaterVertex};
 pub fn channel(
     detail: &TerrainDetail,
     sheet: &crate::terrain::WaterSheet,
-    stream: Option<crate::terrain::StreamReach>,
-    rocks: Option<&crate::terrain::RockField>,
+    stream: &crate::landscape::StreamSurface,
 ) -> Result<WaterMesh> {
     let mut mesh = WaterMesh::default();
-    let reach = stream.map(|area| current::Reach::new(area, rocks));
     // Several triangles in the refined cell share the same river corner.
     // Reuse the detailed ground and flow queries only for this generation.
     let mut recent = [None::<(Vec3, WaterVertex)>; 16];
@@ -432,20 +424,35 @@ pub fn channel(
             return *vertex;
         }
         let xz = [p.x(), p.z()];
-        let mut current = detail.base().flow_at(xz).expect("water inside terrain");
-        let aeration = reach.as_ref().map_or(0., |r| r.flow(p, &mut current));
+        let current = detail.base().flow_at(xz).expect("water inside terrain");
         let vertex = WaterVertex {
             bed: [p.x(), detail.height(xz).expect("channel bed"), p.z()],
             river_level: p.y(),
             current,
-            aeration,
+            ..Default::default()
         };
         recent[cursor] = Some((p, vertex));
         cursor = (cursor + 1) % recent.len();
         vertex
     };
-    for face in sheet.triangles() {
-        mesh.triangle(face.map(&mut river), None)?;
+    for (index, face) in sheet.triangles().enumerate() {
+        let mut children = stream.triangles(index).peekable();
+        if children.peek().is_none() {
+            mesh.triangle(face.map(&mut river), None)?;
+        }
+        for child in children {
+            mesh.triangle(
+                child.map(|v| WaterVertex {
+                    bed: [v.position.x(), v.bed, v.position.z()],
+                    river_level: v.position.y(),
+                    current: v.flow.to_array(),
+                    aeration: v.foam,
+                    swell: v.swell,
+                    wash: v.wash,
+                }),
+                None,
+            )?;
+        }
     }
     Ok(mesh)
 }
@@ -458,9 +465,7 @@ pub fn finish_water(
         // The prepared depression already carries its exact bed vertices.
         let points = face.bed.map(|p| WaterVertex {
             bed: p.to_array(),
-            river_level: 0.,
-            current: [0.; 2],
-            aeration: 0.,
+            ..Default::default()
         });
         mesh.triangle(points, Some(face.pool))?;
     }

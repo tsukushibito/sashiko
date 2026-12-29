@@ -426,6 +426,7 @@ enum WaterChannel {
     Transmission,
     Refraction,
     Shore,
+    Contact,
 }
 impl From<WaterChannel> for WaterView {
     fn from(c: WaterChannel) -> Self {
@@ -438,6 +439,7 @@ impl From<WaterChannel> for WaterView {
             WaterChannel::Transmission => Self::Transmission,
             WaterChannel::Refraction => Self::Refraction,
             WaterChannel::Shore => Self::Shore,
+            WaterChannel::Contact => Self::Contact,
         }
     }
 }
