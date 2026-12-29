@@ -79,6 +79,7 @@ fn weather(rain: f32, wind: f32) -> Weather {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     assets: &Path,
     root: &Path,
@@ -87,6 +88,7 @@ pub fn run(
     mut feet: Vec3,
     camera: Option<CameraSite>,
     args: &[String],
+    startup: Option<&sashiko::window::Startup>,
 ) -> Result<()> {
     let has = |key: &str| args.iter().any(|s| s == key);
     let frames = args
@@ -111,7 +113,8 @@ pub fn run(
         audio: frames.is_none() && !has("--mute"),
         ..Default::default()
     };
-    let mut host = WindowHost::open(
+    let mut host = WindowHost::attach(
+        startup,
         "Sashiko • Terrain Walk   |   WASD   Shift Run   Drag   R Rain   N Night",
         settings.extent,
         Input {
@@ -143,6 +146,7 @@ pub fn run(
             wind: frame * SECOND / 60,
         })
     };
+    host.loading_stage("水と植生を準備しています")?;
     let water = ground.water(asset.document.to_bytes(), 30)?;
     let store = sashiko::asset::ObjectStore::new(root);
     if has("--without-grass") {
@@ -179,8 +183,7 @@ pub fn run(
         models,
         package: Some((&store, asset)),
     };
-    let (mut renderer, mut world) =
-        TerrainRenderer::open(host.window(), assets, backend, settings, scene)?;
+    let (mut renderer, mut world) = TerrainRenderer::open(&host, assets, backend, settings, scene)?;
     let mut n = 0;
     'play: while !host.closed() && frames.is_none_or(|f| n < f) {
         let start = Instant::now();
@@ -211,7 +214,12 @@ pub fn run(
         world.simulate(&mut renderer, true)?;
         loop {
             match renderer.draw(|frame| world.draw(frame))? {
-                PresentOutcome::Presented { .. } => break,
+                PresentOutcome::Presented { .. } => {
+                    if n == 1 {
+                        host.finish_startup();
+                    }
+                    break;
+                }
                 PresentOutcome::RecreateRequired => {
                     return Err("presentation surface changed".into());
                 }

@@ -25,7 +25,9 @@ cargo sashiko --project $p run --assets "$taskRun/walk/game" -- --ddgi --rain
 ```
 
 WASD で移動、ドラッグまたは矢印で視線を変更します。R が雨、N が昼夜、Esc が終了です。
-起動引数は `--vulkan`、`--night`、`--mute`、`--ddgi`、`--rain`。DDGI は Ray Query 対応 GPU で使えます。
+起動引数は `--vulkan`、`--night`、`--mute`、`--no-splash`、`--ddgi`、`--rain`。DDGI は Ray Query 対応 GPU で使えます。
+Terrain Walk の[起動ロゴ](../design/game-engine.md#startup)は Esc、Enter、Space で飛ばせます。
+`--no-splash` はロゴと起動音を省き、`--mute` は起動音と環境音を消します。
 `--check` では画面を作らず、地形の読み込み、足元の高さ、画像参照と降雨後の貯水を検査します。
 
 ## 地形にキャラクターを加える

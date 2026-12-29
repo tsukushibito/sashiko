@@ -84,6 +84,8 @@ Before contributing, read the [development workflow](docs/development/workflow.m
 
 Open the [animated logo](docs/theme/sashiko-intro.svg) in a browser to watch the stitches form. The 2.8-second animation ends on black. Reload to replay it. With reduced motion enabled, the [finished logo](docs/theme/sashiko.svg) stays visible.
 
+Windows apps can [opt in to the startup screen](docs/design/game-engine.md#startup). The runtime and the 1080p60 movie share the renderer and sound effect. The SVG is silent. To export the movie, install NumPy and PyAV with libx264 and AAC support, then run `python -B tools/sashiko-intro/prepare.py --movie sashiko-intro.mp4` from the checkout.
+
 ## License
 
 Sashiko is licensed under the [Apache License 2.0](LICENSE). Check the license and attribution notes that accompany each third-party asset, including [Bistro](verification/scenes/renderer/assets/bistro/README.md).

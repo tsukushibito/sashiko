@@ -53,6 +53,19 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    #[cfg(all(windows, feature = "native"))]
+    if !args.headless
+        && args.command.is_none()
+        && let Some(startup) = args.options.begin()?
+    {
+        let mut args = args;
+        args.options.startup = Some(startup.clone());
+        return startup.run(|| launch(args));
+    }
+    launch(args)
+}
+
+fn launch(args: Args) -> Result<()> {
     if let Some(Command::SatoyamaSource { output, valley }) = &args.command {
         let doc = if *valley {
             lab::satoyama::valley::document()?

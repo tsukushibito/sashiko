@@ -93,6 +93,54 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 | 独自機能の編集 | Unreal Engine のネイティブ機能と Blueprint の関係を参考に、ゲームの Rust 型も制作者が編集できる形に登録する。効果の寿命と取消は共通の機能にし、ダメージ・勝敗・報酬の定義はゲームが所有する。[Unreal の Gameplay Abilities](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-gameplay-abilities-in-unreal-engine) |
 | 更新順と再現性 | Bevy のシステム登録は Rust からの合成に適するが、相対順に意味がある処理は順序を指定する必要がある。入力を固定ステップで確定し、ゲームが結果を決めた後で表示や音に渡す。表示の再試行で同じ操作を二度適用しない。[Bevy の System ordering](https://docs.rs/bevy/latest/bevy/ecs/system/index.html#system-ordering) |
 
+<a id="startup"></a>
+
+## 起動中のウィンドウとロゴ
+
+Windows では、アプリが起動演出を選ぶ。通常の `WindowHost::open` はロゴを表示しない。
+[Terrain Walk の起動例](../../examples/terrain-walk/src/main.rs) と
+[最初の描画](../../examples/terrain-walk/src/play.rs) では次の順に呼び出す。
+
+1. 引数を解析し、対話起動なら重いファイル読み込みの前に `Startup::begin` を呼ぶ。
+   `StartupOptions` でロゴ、音、スキップの可否を選び、`LoadingScreen` でアプリ名と背景色、差し色を指定する。
+   `startup` 機能は `terrain-rendering` に含まれる。
+2. `startup.run` の中で読み込みから終了までを実行する。
+   まとまった処理の間に `startup.stage("地形を読み込んでいます")?` のように表示を更新する。
+   閉じるとウィンドウは隠れ、次の確認点で処理を中止する。実行中のドライバー呼び出しは完了を待つ。
+   起動エラーは閉じるまで表示し、呼び出し元にも返す。
+3. `WindowHost::attach(Some(&startup), …)` で同じウィンドウに入力処理を接続する。
+   `TerrainRenderer::open` と `open_with_content` の先頭引数には `&host` を渡す。
+   自動撮影、計測、検査、デモでは起動演出を作らず、必要なら `attach(None, …)` で通常のホストを使う。
+4. 独自ループでは最初に提示が成功した時点で `host.finish_startup()` を呼ぶ。
+   `WindowHost::run` はこれを自動で行い、待機後に更新時計と FPS 制御をリセットする。
+
+ウィンドウを作ったスレッドが OS からの入力と再描画要求を受け取る。
+同じスレッドで長い初期化を行うと、その間は OS に応答できない。
+そこで共通ホストは UI 専用スレッドを立て、呼び出し側で地形の読み込み、GPU 初期化、以降のゲーム描画を続ける。
+Vulkan と D3D12 の資源を途中で別スレッドへ移す必要はない。
+トップレベルのウィンドウは一つで、起動中だけクライアント領域を子コントロールで覆う。
+GDI は子にだけ描き、親はゲームの描画先に使う。描画先が解放されるまで UI を維持する。
+
+ロゴが 2.8 秒で消えた後も最初の提示が済んでいなければ、作業名と動く目印を表示する。
+先に提示できた場合はロゴの終了まで待つ。Esc、Enter、Space はロゴだけを飛ばし、
+押したままのキーも離すまでゲームに渡さない。`--no-splash` は最初から読み込み表示を使う。
+プレイ中は最大 256 件の入力をまとめて渡す。連続する相対移動は加算し、カーソル位置とサイズは最新値を残す。
+あふれた場合はフォーカスの喪失と復帰で押下状態をリセットする。終了要求は別に保持する。
+
+### ロゴと音の更新
+
+[無音の SVG](../theme/sashiko-intro.svg) の刺し目と字形を変えたら、
+`python -B tools/sashiko-intro/prepare.py --bake` で描画データを更新する。
+タイミングや色の変更は `sashiko::intro::Intro` の補間や配色も確認する。
+実行時は CPU で描き、48 kHz の効果音の再生位置から出力遅延を引いた時刻に合わせる。
+消音時や出力を開始できないときは単調時計で進める。スキップ時は短くフェードする。
+
+動画の書き出しは NumPy と PyAV（確認版 14.4.0）を入れて
+`python -B tools/sashiko-intro/prepare.py --movie sashiko-intro.mp4` を実行する。
+同じ描画処理の 168 枚と、組み込みの FLAC を H.264 と AAC に変換する。
+実行ファイルに MP4 は不要。`SASHIKO_STARTUP_TRACE=1` で作業時刻、初回提示、起動中の最大再描画間隔を標準エラーに出せる。
+[起動の検証結果](../verification/current.md#startup)を参照。
+
 <a id="frame-pacing"></a>
 
 ## ゲームの FPS 上限と提示モード

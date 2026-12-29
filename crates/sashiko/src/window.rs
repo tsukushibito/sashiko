@@ -20,6 +20,17 @@ use winit::{
     window::{Window, WindowId},
 };
 
+#[cfg(feature = "startup")]
+mod startup;
+#[cfg(feature = "startup")]
+pub use startup::{LoadingScreen, Startup, StartupOptions};
+
+enum Events {
+    Local(EventLoop<()>),
+    #[cfg(feature = "startup")]
+    Remote(startup::Remote),
+}
+
 mod child;
 pub use child::HostChild;
 mod controls;
@@ -52,7 +63,7 @@ pub trait WindowControls {
 }
 
 pub struct WindowHost<A> {
-    events: EventLoop<()>,
+    events: Events,
     pacer: Option<Pacer>,
     state: State<A>,
 }
@@ -60,6 +71,7 @@ pub struct WindowHost<A> {
 struct State<A> {
     title: String,
     initial: [u32; 2],
+    visible: bool,
     controls: A,
     window: Option<Arc<Window>>,
     resized: Option<[u32; 2]>,
@@ -85,6 +97,7 @@ impl<A: WindowControls> ApplicationHandler for State<A> {
         let [w, h] = self.initial;
         let attrs = Window::default_attributes()
             .with_title(&self.title)
+            .with_visible(self.visible)
             .with_inner_size(PhysicalSize::new(w, h));
         match events.create_window(attrs) {
             Ok(window) => self.window = Some(Arc::new(window)),
@@ -92,6 +105,12 @@ impl<A: WindowControls> ApplicationHandler for State<A> {
         }
     }
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.dispatch(event);
+    }
+}
+
+impl<A: WindowControls> State<A> {
+    fn dispatch(&mut self, event: WindowEvent) {
         if self.controls.window_input(&event) {
             return;
         }
@@ -148,12 +167,23 @@ impl<A: WindowControls> WindowHost<A> {
         controls: A,
         timeout: Duration,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::create(title, extent, controls, timeout, true)
+    }
+
+    fn create(
+        title: &str,
+        extent: [u32; 2],
+        controls: A,
+        timeout: Duration,
+        visible: bool,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut host = Self {
             pacer: None,
-            events: EventLoop::builder().with_any_thread(true).build()?,
+            events: Events::Local(EventLoop::builder().with_any_thread(true).build()?),
             state: State {
                 title: title.to_owned(),
                 initial: extent,
+                visible,
                 controls,
                 window: None,
                 resized: None,
@@ -195,16 +225,28 @@ impl<A: WindowControls> WindowHost<A> {
             let Some(deadline) = self.pacer.as_mut().and_then(|p| p.defer(Instant::now())) else {
                 break;
             };
-            self.events
-                .set_control_flow(ControlFlow::WaitUntil(deadline));
+            self.flow(ControlFlow::WaitUntil(deadline));
             self.pump(deadline.saturating_duration_since(Instant::now()));
-            self.events.set_control_flow(ControlFlow::Poll);
+            self.flow(ControlFlow::Poll);
         }
     }
 
     pub fn pump(&mut self, timeout: Duration) {
-        self.events.pump_app_events(Some(timeout), &mut self.state);
+        match &mut self.events {
+            Events::Local(events) => {
+                events.pump_app_events(Some(timeout), &mut self.state);
+            }
+            #[cfg(feature = "startup")]
+            Events::Remote(remote) => remote.pump(timeout, &mut self.state),
+        }
         self.state.controls.poll_devices();
+    }
+    fn flow(&mut self, flow: ControlFlow) {
+        match &self.events {
+            Events::Local(events) => events.set_control_flow(flow),
+            #[cfg(feature = "startup")]
+            Events::Remote(_) => {}
+        }
     }
     pub fn input(&mut self) -> &mut A {
         &mut self.state.controls
@@ -275,10 +317,37 @@ impl<A: WindowControls> WindowHost<A> {
             clock: start,
             error: None,
         };
-        self.events.set_control_flow(ControlFlow::Poll);
-        self.events
-            .run_app(&mut play)
-            .map_err(Box::<dyn std::error::Error>::from)?;
+        match self.events {
+            Events::Local(events) => {
+                events.set_control_flow(ControlFlow::Poll);
+                events
+                    .run_app(&mut play)
+                    .map_err(Box::<dyn std::error::Error>::from)?;
+            }
+            #[cfg(feature = "startup")]
+            Events::Remote(mut remote) => {
+                let mut timeout = Duration::ZERO;
+                loop {
+                    remote.pump(timeout, &mut play.state);
+                    let mut flow = ControlFlow::Poll;
+                    if !play.step(&mut flow)? {
+                        break;
+                    }
+                    if play.presented == 1 && remote.finish() {
+                        let now = Instant::now();
+                        play.clock = now;
+                        play.previous_present = now;
+                        if let Some(pacer) = &mut play.pacer {
+                            pacer.reset();
+                        }
+                    }
+                    timeout = match flow {
+                        ControlFlow::WaitUntil(t) => t.saturating_duration_since(Instant::now()),
+                        _ => Duration::ZERO,
+                    };
+                }
+            }
+        }
         if let Some(error) = play.error {
             return Err(error);
         }
@@ -330,9 +399,14 @@ impl<A: WindowControls, G: WindowGame<A>> ApplicationHandler for PlayLoop<'_, A,
         if events.exiting() {
             return;
         }
-        if let Err(error) = self.step(events) {
-            self.error = Some(error);
-            events.exit();
+        let mut flow = ControlFlow::Poll;
+        match self.step(&mut flow) {
+            Ok(true) => events.set_control_flow(flow),
+            Ok(false) => events.exit(),
+            Err(error) => {
+                self.error = Some(error);
+                events.exit();
+            }
         }
     }
 }
@@ -349,7 +423,7 @@ fn sample_processor(key: &'static str) {
 }
 
 impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
-    fn step(&mut self, events: &ActiveEventLoop) -> Result<(), G::Error> {
+    fn step(&mut self, flow: &mut ControlFlow) -> Result<bool, G::Error> {
         #[cfg(feature = "frame-profiling")]
         if let Some(start) = self.pacing_wait.take() {
             trace::interval("frame_pacing", start, Instant::now());
@@ -360,8 +434,7 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
         #[cfg(feature = "frame-profiling")]
         drop(input);
         if self.state.closed || self.state.controls.quit_requested() {
-            events.exit();
-            return Ok(());
+            return Ok(false);
         }
         if let Some(size) = self.state.resized.take() {
             if self.extent.contains(&0) {
@@ -374,8 +447,8 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
             self.game.resize(size, self.pending)?;
         }
         if self.extent.contains(&0) {
-            events.set_control_flow(ControlFlow::wait_duration(Duration::from_millis(16)));
-            return Ok(());
+            *flow = ControlFlow::wait_duration(Duration::from_millis(16));
+            return Ok(true);
         }
         if !self.pending
             && let Some(pacer) = &mut self.pacer
@@ -385,10 +458,9 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
             {
                 self.pacing_wait = Some(Instant::now());
             }
-            events.set_control_flow(ControlFlow::WaitUntil(deadline));
-            return Ok(());
+            *flow = ControlFlow::WaitUntil(deadline);
+            return Ok(true);
         }
-        events.set_control_flow(ControlFlow::Poll);
         if !self.pending {
             #[cfg(feature = "tracy")]
             {
@@ -437,7 +509,7 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
                 self.presented += 1;
                 self.pending = false;
                 if self.limit == Some(self.presented) {
-                    events.exit();
+                    return Ok(false);
                 }
             }
             Presentation::Resize => {
@@ -466,6 +538,6 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
             ))
             .into());
         }
-        Ok(())
+        Ok(true)
     }
 }

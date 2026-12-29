@@ -68,6 +68,11 @@ enum Shadows {
 #[command(group = clap::ArgGroup::new("solar_clock").args(["shots", "satoyama"]).multiple(true))]
 #[command(group = clap::ArgGroup::new("cloud_setting").args(["dry", "satoyama"]).multiple(true))]
 pub(super) struct Options {
+    /// Skip the logo and show loading progress immediately.
+    #[arg(long)]
+    no_splash: bool,
+    #[arg(skip)]
+    pub(super) startup: Option<sashiko::window::Startup>,
     #[arg(long)]
     vulkan: bool,
     /// Show and request focus once after loading. Frame diagnostics still measure actual focus.
@@ -248,6 +253,37 @@ impl Lighting for Light {
             Scene::Fixed => Self::Fixed,
             _ => Self::Ibl,
         }
+    }
+}
+
+impl Options {
+    pub(super) fn begin(&self) -> Result<Option<sashiko::window::Startup>> {
+        use sashiko::window::{LoadingScreen, Startup, StartupOptions};
+        if self.shots.is_some()
+            || self.profile.frames.is_some()
+            || self.visual_qa.is_some()
+            || self.studio_check.is_some()
+            || self.pine_check
+            || self.satoyama_check
+        {
+            return Ok(None);
+        }
+        let startup = Startup::begin(
+            "Sashiko • Terrain Lab",
+            self.extent()?,
+            StartupOptions {
+                intro: !self.no_splash,
+                sound: !self.mute,
+                skippable: true,
+                loading: LoadingScreen {
+                    title: "Terrain Lab",
+                    background: 0x091824,
+                    accent: 0xff7540,
+                },
+            },
+        )?;
+        startup.stage("地形データを読み込んでいます")?;
+        Ok(Some(startup))
     }
 }
 
@@ -438,6 +474,9 @@ fn open(
             "--ground-vt requires a static terrain scene and shots, QA or a profile".into(),
         );
     }
+    if let Some(startup) = &options.startup {
+        startup.stage("地形を生成しています")?;
+    }
     let (base, cook, mut ground) = if let Some(root) = &options.atlas {
         let atlas = sashiko::landscape::TerrainAtlas::open(root)?;
         let mut doc = options.document();
@@ -482,6 +521,9 @@ fn open(
     };
     if options.rock_lod.is_some() && ground.rocks.is_none() {
         return Err("--rock-lod requires a rock library".into());
+    }
+    if let Some(startup) = &options.startup {
+        startup.stage("植生と岩を読み込んでいます")?;
     }
     let models = if options.bare_ground {
         None
@@ -537,7 +579,13 @@ fn open(
                 && options.profile.frames.is_none(),
         ..Controls::default()
     };
-    let host = WindowHost::open("Sashiko  •  Terrain Lab", extent, controls, WAIT)?;
+    let host = WindowHost::attach(
+        options.startup.as_ref(),
+        "Sashiko  •  Terrain Lab",
+        extent,
+        controls,
+        WAIT,
+    )?;
     let window = host.window();
     if <[u32; 2]>::from(window.inner_size()) != extent {
         return Err("terrain window extent changed".into());
@@ -635,7 +683,7 @@ fn open(
     };
     let opening = std::time::Instant::now();
     let (renderer, mut rt) = TerrainRenderer::open(
-        window,
+        &host,
         assets,
         backend,
         settings,

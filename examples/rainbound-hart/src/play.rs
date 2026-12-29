@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SIZE: [u32; 2] = [1280, 720];
+pub(super) const SIZE: [u32; 2] = [1280, 720];
 const RAIN_MM_H: f32 = 36.;
 
 fn spread(game: &Game) -> f32 {
@@ -45,6 +45,7 @@ fn spread(game: &Game) -> f32 {
 }
 
 pub struct Options {
+    pub startup: Option<sashiko::window::Startup>,
     pub vulkan: bool,
     pub mute: bool,
     pub demo: bool,
@@ -132,6 +133,9 @@ pub fn run(
     )?;
     let store = sashiko::asset::ObjectStore::new(assets.join("terrain"));
     let package = Some((&store, terrain));
+    if let Some(s) = &options.startup {
+        s.stage("集落と樹木を読み込んでいます")?;
+    }
     let scene = TerrainScene {
         models: Some(geometry::Models::project(&ground, assets, package)?),
         water: ground.water(terrain.document.to_bytes(), 30)?,
@@ -144,7 +148,8 @@ pub fn run(
         mesh_capacity: models::MESHES,
         hud: Some(hud),
     };
-    let mut host = WindowHost::open(
+    let mut host = WindowHost::attach(
+        options.startup.as_ref(),
         "雨を曳く鹿   /   里山を読み込んでいます…",
         SIZE,
         input::Controls::default(),
@@ -152,7 +157,7 @@ pub fn run(
     )?;
     host.window().set_resizable(false);
     let (mut renderer, mut world, actors) = TerrainRenderer::open_with_content(
-        host.window(),
+        &host,
         assets,
         backend,
         settings,

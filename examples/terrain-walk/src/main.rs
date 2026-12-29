@@ -29,6 +29,48 @@ fn main() -> Result<()> {
     let root = value("--terrain")
         .map(PathBuf::from)
         .unwrap_or_else(|| assets.join("terrain"));
+    #[cfg(all(windows, feature = "native"))]
+    if !args
+        .iter()
+        .any(|v| matches!(v.as_str(), "--check" | "--frames"))
+    {
+        use sashiko::window::{LoadingScreen, Startup, StartupOptions};
+        let startup = Startup::begin(
+            "Sashiko • Terrain Walk   |   WASD   Shift Run   Drag   R Rain   N Night",
+            [1920, 1080],
+            StartupOptions {
+                intro: !args.iter().any(|v| v == "--no-splash"),
+                sound: !args.iter().any(|v| v == "--mute"),
+                skippable: true,
+                loading: LoadingScreen {
+                    title: "Terrain Walk",
+                    background: 0x0d211e,
+                    accent: 0xb5d8aa,
+                },
+            },
+        )?;
+        return startup.run(|| launch(args, root, assets, Some(&startup)));
+    }
+    launch(
+        args,
+        root,
+        #[cfg(all(windows, feature = "native"))]
+        assets,
+        #[cfg(all(windows, feature = "native"))]
+        None,
+    )
+}
+
+fn launch(
+    args: Vec<String>,
+    root: PathBuf,
+    #[cfg(all(windows, feature = "native"))] assets: PathBuf,
+    #[cfg(all(windows, feature = "native"))] startup: Option<&sashiko::window::Startup>,
+) -> Result<()> {
+    #[cfg(all(windows, feature = "native"))]
+    if let Some(s) = startup {
+        s.stage("地形を読み込んでいます")?;
+    }
     let asset = TerrainAsset::open(&root, 1_600_000)?;
     let ground = TerrainRuntime::new(&asset)?;
     let camera = start_camera(&args, &ground.scene.cameras)?;
@@ -117,7 +159,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     #[cfg(all(windows, feature = "native"))]
-    return play::run(&assets, &root, &asset, ground, feet, camera, &args);
+    return play::run(&assets, &root, &asset, ground, feet, camera, &args, startup);
     #[cfg(not(all(windows, feature = "native")))]
     Err("use --check or build for Windows with --features native".into())
 }

@@ -228,14 +228,14 @@ impl TerrainRenderer {
         Ok(())
     }
     pub fn open(
-        window: std::sync::Arc<winit::window::Window>,
+        host: &crate::window::WindowHost<impl crate::window::WindowControls>,
         assets: &Path,
         backend: RuntimeConfig,
         settings: TerrainSettings,
         scene: TerrainScene<'_>,
     ) -> Result<(WindowRenderer, Self)> {
         let (renderer, world, ()) = Self::open_with_content(
-            window,
+            host,
             assets,
             backend,
             settings,
@@ -251,7 +251,7 @@ impl TerrainRenderer {
     /// handles. Each frame append up to that many objects after the original
     /// landscape prefix in `objects`. Keep motion IDs unique across both lists.
     pub fn open_with_content<T>(
-        window: std::sync::Arc<winit::window::Window>,
+        host: &crate::window::WindowHost<impl crate::window::WindowControls>,
         assets: &Path,
         backend: RuntimeConfig,
         settings: TerrainSettings,
@@ -259,6 +259,8 @@ impl TerrainRenderer {
         content: TerrainContent,
         build: impl FnOnce(&mut Meshes, &mut Materials) -> Result<(Vec<RenderObject>, T)>,
     ) -> Result<(WindowRenderer, Self, T)> {
+        let window = host.window();
+        host.loading_stage("地形とマテリアルを準備しています")?;
         let TerrainScene {
             package,
             mut ground,
@@ -530,6 +532,7 @@ impl TerrainRenderer {
         let game_draws = draws.len();
         objects.extend(draws);
         rocks.reserve_game_draws(game_draws)?;
+        host.wait_for_surface()?;
         if <[u32; 2]>::from(window.inner_size()) != extent {
             return Err("terrain window extent changed".into());
         }
@@ -749,8 +752,10 @@ impl TerrainRenderer {
         } else {
             None
         };
+        host.loading_stage("GPU とシェーダーを準備しています")?;
+        host.wait_for_surface()?;
         let mut renderer = WindowRenderer::new_configured(
-            window,
+            host.presentation_target(),
             backend,
             CameraView {
                 id: ViewId(0),
@@ -768,6 +773,7 @@ impl TerrainRenderer {
             },
         )?;
 
+        host.loading_stage("草地と地表を読み込んでいます")?;
         let mut grass = if models.is_some() && !terrain_only {
             meadow::Grass::load(
                 &mut renderer,
@@ -793,6 +799,7 @@ impl TerrainRenderer {
             (interactive, moonlit, pages),
             (&grass, woodland_source.as_ref().map(|(source, _)| source)),
         )?;
+        host.loading_stage("樹木を準備しています")?;
         let grove = if let Some((source, contact)) = grove_source {
             geometry::Grove::prepare(
                 &mut renderer,
@@ -827,11 +834,14 @@ impl TerrainRenderer {
             renderer.prepare_scene(ready)?;
         }
         let sky = maps.sky.at(&snapshot);
+        host.loading_stage("環境音と天候を準備しています")?;
         let mut weather = weather::Storm::new(water, audio)?;
         if ground.scene.stream.is_some() {
             weather.sound.prepare_stream()?;
         }
         weather.uptake = uptake;
+        host.wait_for_surface()?;
+        host.loading_stage("最初の画面を描いています")?;
         let mut stage = Self {
             region,
             collision,

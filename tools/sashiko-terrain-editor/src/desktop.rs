@@ -34,6 +34,11 @@ mod transaction;
 const WAIT: Duration = Duration::from_secs(60);
 #[derive(clap::Args)]
 pub(super) struct Options {
+    /// Skip the logo and show loading progress immediately.
+    #[arg(long)]
+    no_splash: bool,
+    #[arg(skip)]
+    pub(super) startup: Option<sashiko::window::Startup>,
     #[arg(long)]
     vulkan: bool,
     #[arg(long)]
@@ -64,6 +69,31 @@ struct Stage {
     env: Environment,
     panel: Option<studio::Panel>,
 }
+impl Options {
+    pub(super) fn begin(&self) -> Result<Option<sashiko::window::Startup>> {
+        use sashiko::window::{LoadingScreen, Startup, StartupOptions};
+        if self.frames.is_some() {
+            return Ok(None);
+        }
+        let startup = Startup::begin(
+            "Sashiko • Terrain Editor",
+            studio::extent(self.width)?,
+            StartupOptions {
+                intro: !self.no_splash,
+                sound: !self.mute,
+                skippable: true,
+                loading: LoadingScreen {
+                    title: "Terrain Editor",
+                    background: 0x091824,
+                    accent: 0xff7540,
+                },
+            },
+        )?;
+        startup.stage("地形データを読み込んでいます")?;
+        Ok(Some(startup))
+    }
+}
+
 pub(super) fn run(args: Args, source: TerrainDocument) -> Result<()> {
     let assets = args.assets.as_deref().ok_or("required --assets DIR")?;
     let folder = args
@@ -117,16 +147,23 @@ fn open(
     cook: TerrainCook,
     env: Environment,
 ) -> Result<(WindowHost<Controls>, WindowRenderer, Stage)> {
+    if let Some(startup) = &options.startup {
+        startup.stage("地形を生成しています")?;
+    }
     let ground = lab::prepare(&cook)?;
     let feet = ground.feet(ground.scene.spawn(ground.detail.base().grid()))?;
     let lens = camera_at(options.camera.unwrap_or(0), &ground);
+    if let Some(startup) = &options.startup {
+        startup.stage("植生と岩を読み込んでいます")?;
+    }
     let models = if options.bare_ground {
         None
     } else {
         Some(geometry::Models::project(&ground, assets, None)?)
     };
     let extent = studio::extent(options.width)?;
-    let host = WindowHost::open(
+    let host = WindowHost::attach(
+        options.startup.as_ref(),
         "Sashiko • Terrain Editor",
         extent,
         Controls {
@@ -171,7 +208,7 @@ fn open(
         ..Default::default()
     };
     let (renderer, rt) = TerrainRenderer::open(
-        window,
+        &host,
         assets,
         backend,
         settings,

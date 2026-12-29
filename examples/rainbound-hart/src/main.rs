@@ -35,6 +35,7 @@ fn main() -> Result<()> {
     let mut demo = false;
     let mut vulkan = false;
     let mut mute = false;
+    let mut no_splash = false;
     let mut shots = None;
     while let Some(key) = args.next() {
         match key.to_str() {
@@ -46,6 +47,7 @@ fn main() -> Result<()> {
             Some("--check") => check = true,
             Some("--demo") => demo = true,
             Some("--mute") => mute = true,
+            Some("--no-splash") => no_splash = true,
             Some("--vulkan") => vulkan = true,
             Some("--shots") => {
                 shots = Some(PathBuf::from(args.next().ok_or("missing shots directory")?))
@@ -57,7 +59,7 @@ fn main() -> Result<()> {
             _ => return Err(format!("unknown argument: {}", key.to_string_lossy()).into()),
         }
     }
-    if check && (demo || shots.is_some() || vulkan || mute) {
+    if check && (demo || shots.is_some() || vulkan || mute || no_splash) {
         return Err("--check runs without a window. Use it alone with --assets.".into());
     }
     let bundled = std::env::current_exe()?.with_file_name("assets");
@@ -67,7 +69,7 @@ fn main() -> Result<()> {
             .is_file()
             .then_some(bundled)
     }) else {
-        if check || demo || shots.is_some() || vulkan || mute {
+        if check || demo || shots.is_some() || vulkan || mute || no_splash {
             return Err("supply --assets with the Satoyama Valley player directory".into());
         }
         #[cfg(all(windows, feature = "native"))]
@@ -81,35 +83,69 @@ fn main() -> Result<()> {
             return pilot::check(App::new(Game::new(&floor)?, RATE), &floor);
         }
     };
-    let root = assets.join("terrain");
-    let terrain = TerrainAsset::open(&root, 1_600_000)?;
-    let ground = TerrainRuntime::new(&terrain)?;
-    if ground.scene.surround.is_none() || ground.scene.blocks.is_empty() {
-        return Err("Expected the full Satoyama Valley. Prepare with --valley --publish.".into());
-    }
-    let app = App::new(Game::new(&ground)?, RATE);
-    println!(
-        "雨を曳く鹿 / The Rainbound Hart • Satoyama {}",
-        terrain.revision
-    );
-    if check {
-        return pilot::check(app, &ground);
-    }
     #[cfg(all(windows, feature = "native"))]
-    return play::run(
-        &assets,
-        &terrain,
-        ground,
-        app,
-        play::Options {
-            vulkan,
-            mute,
-            demo,
-            shots,
-        },
-    );
-    #[cfg(not(all(windows, feature = "native")))]
-    Err("use --check or build on Windows with --features native".into())
+    let startup = if !check && !demo && shots.is_none() {
+        use sashiko::window::{LoadingScreen, Startup, StartupOptions};
+        Some(Startup::begin(
+            "雨を曳く鹿   /   The Rainbound Hart",
+            play::SIZE,
+            StartupOptions {
+                intro: !no_splash,
+                sound: !mute,
+                skippable: true,
+                loading: LoadingScreen {
+                    title: "雨を曳く鹿",
+                    background: 0x111c28,
+                    accent: 0xa4dded,
+                },
+            },
+        )?)
+    } else {
+        None
+    };
+    let load = || {
+        #[cfg(all(windows, feature = "native"))]
+        if let Some(s) = &startup {
+            s.stage("里山の地形を読み込んでいます")?;
+        }
+        let root = assets.join("terrain");
+        let terrain = TerrainAsset::open(&root, 1_600_000)?;
+        let ground = TerrainRuntime::new(&terrain)?;
+        if ground.scene.surround.is_none() || ground.scene.blocks.is_empty() {
+            return Err(
+                "Expected the full Satoyama Valley. Prepare with --valley --publish.".into(),
+            );
+        }
+        let app = App::new(Game::new(&ground)?, RATE);
+        println!(
+            "雨を曳く鹿 / The Rainbound Hart • Satoyama {}",
+            terrain.revision
+        );
+        if check {
+            return pilot::check(app, &ground);
+        }
+        #[cfg(all(windows, feature = "native"))]
+        return play::run(
+            &assets,
+            &terrain,
+            ground,
+            app,
+            play::Options {
+                startup: startup.clone(),
+                vulkan,
+                mute,
+                demo,
+                shots,
+            },
+        );
+        #[cfg(not(all(windows, feature = "native")))]
+        Err("use --check or build on Windows with --features native".into())
+    };
+    #[cfg(all(windows, feature = "native"))]
+    if let Some(s) = &startup {
+        return s.run(load);
+    }
+    load()
 }
 
 fn help() {
@@ -117,6 +153,6 @@ fn help() {
         "雨を曳く鹿 / The Rainbound Hart
     cargo sashiko --project examples/rainbound-hart cook --output <directory>
     cargo sashiko --project examples/rainbound-hart run --assets <directory>/valley/player
-    Options after --    --check  |  [--vulkan] [--mute] [--demo] [--shots <new directory>]"
+    Options after --    --check  |  [--vulkan] [--mute] [--no-splash] [--demo] [--shots <new directory>]"
     );
 }

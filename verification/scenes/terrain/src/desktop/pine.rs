@@ -313,6 +313,9 @@ pub(super) fn run(
         support::present(&mut host, &mut renderer, &mut stage, frame, None, |_, _| {
             Ok(())
         })?;
+        if frame == 1 {
+            host.finish_startup();
+        }
         if options.satoyama_check && frame.is_multiple_of(18) {
             let c = stage.rt.woodland.counts;
             for (seen, n) in visited.iter_mut().zip(c.levels) {

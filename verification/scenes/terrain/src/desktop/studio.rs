@@ -169,6 +169,9 @@ pub(super) fn run(
             break;
         }
         res?;
+        if frame == 1 {
+            host.finish_startup();
+        }
         if scripted.as_ref().is_some_and(|test| test.finished(frame)) {
             break;
         }

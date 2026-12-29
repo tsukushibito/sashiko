@@ -44,6 +44,19 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    #[cfg(all(windows, feature = "native"))]
+    if !args.headless
+        && args.command.is_none()
+        && let Some(startup) = args.options.begin()?
+    {
+        let mut args = args;
+        args.options.startup = Some(startup.clone());
+        return startup.run(|| launch(args));
+    }
+    launch(args)
+}
+
+fn launch(args: Args) -> Result<()> {
     let source = serde_json::from_slice::<sashiko_world_cook::terrain::TerrainDocument>(
         &std::fs::read(&args.source)?,
     )?;

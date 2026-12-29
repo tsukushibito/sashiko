@@ -8,7 +8,9 @@ publish = false
 
 [features]
 material-diagnostics = ["frame-profiling"]
-terrain-rendering = ["sashiko-vegetation/renderer","terrain","asset","dep:sashiko-asset-renderer","physics","vegetation","presentation","vfx","audio-output","sashiko-renderer-pbr/quality-capture"]
+intro = ["dep:zeno"]
+startup = ["intro", "presentation", "audio-output", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_UI_WindowsAndMessaging"]
+terrain-rendering = ["startup","sashiko-vegetation/renderer","terrain","asset","dep:sashiko-asset-renderer","physics","vegetation","presentation","vfx","audio-output","sashiko-renderer-pbr/quality-capture"]
 frame-profiling = ["sashiko-renderer-pbr?/frame-profiling", "windows-sys?/Win32_System_Performance", "windows-sys?/Win32_System_Kernel"]
 tracy = ["sashiko-renderer-pbr?/tracy", "dep:tracy-client"]
 vfx = ["dep:sashiko-vfx", "sashiko-renderer-pbr?/vfx"]
@@ -40,6 +42,7 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Input_X
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 
 [dependencies]
+zeno = { version = "0.3.3", optional = true }
 sashiko-terrain = { version = "0.1.0", path = "../sashiko-terrain", optional = true }
 sashiko-streaming = { version = "0.1.0", path = "../sashiko-streaming" }
 sashiko-environment.workspace = true
@@ -67,6 +70,10 @@ sashiko-heap.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "intro_frames"
+required-features = ["intro"]
 
 [[example]]
 name = "open_world"

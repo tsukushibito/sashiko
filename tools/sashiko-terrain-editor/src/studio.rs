@@ -91,7 +91,12 @@ pub(super) fn run(
                 submitted = true;
                 Ok(())
             })? {
-                PresentOutcome::Presented { .. } => break,
+                PresentOutcome::Presented { .. } => {
+                    if frame == 0 {
+                        host.finish_startup();
+                    }
+                    break;
+                }
                 PresentOutcome::RecreateRequired => {
                     return Err("presentation surface changed".into());
                 }
