@@ -54,6 +54,83 @@ fn repeated_mesh_groups_scale_with_pairs_and_pages() -> PipelineResult<()> {
 }
 
 #[test]
+fn shadow_storage_is_per_view_and_exclusive_to_the_selected_algorithm() -> PipelineResult<()> {
+    use sashiko_renderer_core::capacity::ResourceClass;
+    use sashiko_renderer_pbr::{
+        passes::virtual_shadow::{ATLAS_DESC, SLOT_BYTES, VirtualShadowPrograms},
+        pbr::{DirectionalShadows, ShadowSettings},
+    };
+    let frames = 2;
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 0,
+    })?;
+    let mut materials = Materials::default();
+    let vertex = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
+    let mesh = meshes.create(MeshData::surface(&[vertex; 3], &[0, 1, 2])?)?;
+    let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
+    let objects = [RenderObject::new(mesh, mat)];
+    for views in 1..=2 {
+        for shadows in [
+            DirectionalShadows::Disabled,
+            DirectionalShadows::Cascades(ShadowSettings::default()),
+            DirectionalShadows::virtual_map(
+                ShadowSettings::default(),
+                VirtualShadowPrograms::metadata(),
+            ),
+            // Cascade-only parameters must have no effect on a virtual sun.
+            DirectionalShadows::virtual_map(
+                ShadowSettings {
+                    resolution: 1,
+                    split_lambda: -1.,
+                    ..Default::default()
+                },
+                VirtualShadowPrograms::metadata(),
+            ),
+        ] {
+            let virtual_sun = shadows.is_virtual();
+            let cascades = shadows.cascades().is_some();
+            let mut config = StandardConfig::new([64, 32]);
+            config.shadows = shadows;
+            let mut group = CameraGroup::standard(
+                camera(0)?,
+                GeometryPrograms::metadata(Technique::ForwardPlus, false),
+                config,
+            );
+            if views == 2 {
+                group.add_view(camera(1)?)?;
+            }
+            let mut setup = RendererSetup::new(group);
+            setup.frames_in_flight = std::num::NonZeroUsize::new(frames).unwrap();
+            let plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
+            let mut atlas = 0;
+            let mut owners = 0;
+            let mut maps = 0;
+            for &resource in plan.preparation().working_set().resources {
+                match resource {
+                    ResourceClass::Image { desc, count } if desc == ATLAS_DESC => atlas += count,
+                    ResourceClass::Image { desc, count }
+                        if desc == ImageDesc::depth32(2048, 2048) =>
+                    {
+                        maps += count
+                    }
+                    ResourceClass::Buffer { desc, count } if desc.size == SLOT_BYTES as u64 => {
+                        owners += count
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(maps, usize::from(cascades) * views * frames * 4);
+            assert_eq!(atlas, usize::from(virtual_sun) * views);
+            // Each view has one persistent owner table plus up to two
+            // transient tables per frame (cold reset and current mapping).
+            assert_eq!(owners, atlas * (1 + 2 * frames));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn plan_counts_shared_assets_and_per_view_work_separately() -> PipelineResult<()> {
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,

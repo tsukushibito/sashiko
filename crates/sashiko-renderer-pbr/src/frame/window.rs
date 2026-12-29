@@ -294,11 +294,7 @@ impl WindowRenderer {
                 if plane == super::CapturePlane::Quality {
                     let mut buffer = buffer;
                     let mut qa = Box::new(quality::Buffers::new(
-                        config.virtual_shadows.is_some(),
-                        config
-                            .shadows
-                            .ok_or("quality capture requires sun shadows")?
-                            .resolution,
+                        quality::ShadowCapture::from_config(&config.shadows)?,
                     ));
                     qa.reserve(camera.extent)?;
                     if config.two_pass_occlusion {

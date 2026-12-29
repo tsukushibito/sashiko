@@ -58,7 +58,7 @@ fn config() -> PbrConfig {
         shader_assets,
         extent: EXTENT,
         clear_color: [0.1, 0.2, 0.3, 1.0],
-        shadows: Some(ShadowSettings {
+        shadows: sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
             resolution: SHADOW_SIZE,
             ..Default::default()
         }),
@@ -219,7 +219,7 @@ fn inputs(recipe: &Prepared, graph: &mut Graph) -> (PreparedView, GraphMaterial,
 fn disabled_shadows_omit_maps_and_reject_cascade_inputs() {
     let mut recipe = prepare(
         PbrConfig {
-            shadows: None,
+            shadows: Default::default(),
             ..config()
         },
         limits(),

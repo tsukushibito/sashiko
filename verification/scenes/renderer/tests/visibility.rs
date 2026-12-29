@@ -29,7 +29,11 @@ fn read_planes(
     let [w, h] = camera.extent;
     let dim = load.settings().shadow_resolution;
     let mut config = StandardConfig::new(camera.extent);
-    config.shadows = load.settings().direct_shadows();
+    config.shadows = load
+        .settings()
+        .direct_shadows()
+        .map(sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades)
+        .unwrap_or_default();
     use sashiko_renderer_pbr::{
         passes::pbr::{PbrShaderAssets, ReviewedMaterials},
         shader_assets::ShaderFormat,

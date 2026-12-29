@@ -99,8 +99,7 @@ impl StandardPipeline {
             rect_target,
         } = frame;
         let render_shadow: [bool; pbr::CASCADE_COUNT] = std::array::from_fn(|i| {
-            self.config.shadows.is_some()
-                && self.virtual_shadows.is_none()
+            self.config.shadows.cascades().is_some()
                 && shadow_history.is_none_or(|history| !history.is_reused(i))
         });
         let rect_lights = if rect_target.is_some_and(|t| t.reused()) {
@@ -114,7 +113,10 @@ impl StandardPipeline {
         }
         self.rect_casters.clear();
         if let Some(state) = &mut self.virtual_shadows {
-            state.clear();
+            state.pages.clear();
+            if let CameraReceivers::Dedicated(batch) = &mut state.receivers {
+                batch.clear();
+            }
         }
         self.cache.clear();
         self.materials.clear();
@@ -293,56 +295,50 @@ impl StandardPipeline {
             None
         };
         self.forward.pbr_blends = self.transparent.len();
-        let mut frame = PbrDrawInput::new(
+        let camera_input = crate::techniques::ReceiverInput {
             view,
-            &self.materials,
-            &self.opaque,
-            &self.transparent,
-            &self.rect_casters,
-            defaults,
-        )?;
-        frame.meadow = meadow;
-        frame.lights = lights;
-        frame.forward_draws = Some(&self.forward);
-        frame.transforms = &self.transforms;
-        frame.world = scene.and_then(|s| s.world);
-        frame.post = scene.and_then(|s| s.post);
-        frame.fog = scene.and_then(|s| s.fog);
-        frame.water = scene.and_then(|s| s.water);
-        #[cfg(feature = "vfx")]
-        {
-            frame.decals = scene.and_then(|s| s.decals);
-        }
-        if let Some(state) = &mut self.virtual_shadows {
+            materials: &self.materials,
+            opaque: &self.opaque,
+            meadow,
+            lights,
+            forward_draws: Some(&self.forward),
+            transforms: &self.transforms,
+        };
+        let fog = scene.and_then(|s| s.fog);
+        let water = scene.and_then(|s| s.water);
+        let (sun_shadows, receivers) = if let Some(state) = &mut self.virtual_shadows {
             let (input, sun, bounds, settings) = view
                 .virtual_input
                 .ok_or_else(|| GraphError::invalid_input("missing virtual shadow view inputs"))?;
-            let primed = state
-                .shared_depth
-                .then(|| self.recipe.prime_receivers(graph, &mut frame))
-                .transpose()?;
-            frame.sun_shadows = SunShadows::Virtual(
-                state.append(
-                    graph,
-                    input,
-                    sun,
-                    bounds,
-                    settings,
-                    virtual_cache,
-                    self.sort_shadows
-                        .then(|| self.shadow_order.iter().map(|k| k.slot)),
-                    primed,
-                    frame.water.map(|water| water.depth),
-                    |graph, depth, requests| {
-                        if let Some(fog) = frame.fog {
-                            fog.request_pages(graph, depth, requests)?;
-                        }
-                        Ok(())
-                    },
-                )?,
-            );
-        } else if self.config.shadows.is_some() {
-            frame.sun_shadows = SunShadows::Cascades(std::array::from_fn(|i| {
+            let (depth, receivers) = state.receivers.record(
+                graph,
+                &mut self.recipe,
+                &camera_input,
+                input,
+                self.config.extent,
+                state.pages.programs(),
+            )?;
+            let sun = state.pages.append(
+                graph,
+                input,
+                sun,
+                bounds,
+                settings,
+                virtual_cache,
+                self.sort_shadows
+                    .then(|| self.shadow_order.iter().map(|k| k.slot)),
+                depth,
+                water.map(|water| water.depth),
+                |graph, depth, requests| {
+                    if let Some(fog) = fog {
+                        fog.request_pages(graph, depth, requests)?;
+                    }
+                    Ok(())
+                },
+            )?;
+            (SunShadows::Virtual(sun), receivers)
+        } else if self.config.shadows.cascades().is_some() {
+            let shadows = std::array::from_fn(|i| {
                 let casters = self.casters[i].as_slice();
                 shadow_history.map_or(
                     pbr::ShadowSource::Render {
@@ -351,7 +347,24 @@ impl StandardPipeline {
                     },
                     |h| h.source(i, casters),
                 )
-            }));
+            });
+            (SunShadows::Cascades(shadows), None)
+        } else {
+            (SunShadows::Disabled(defaults.unshadowed()?), None)
+        };
+        let mut frame = camera_input.finish(
+            &self.transparent,
+            &self.rect_casters,
+            sun_shadows,
+            receivers,
+        );
+        frame.world = scene.and_then(|s| s.world);
+        frame.post = scene.and_then(|s| s.post);
+        frame.fog = fog;
+        frame.water = water;
+        #[cfg(feature = "vfx")]
+        {
+            frame.decals = scene.and_then(|s| s.decals);
         }
         frame.rect_target = rect_target;
         frame.occlusion = self
@@ -516,20 +529,21 @@ impl StandardPipeline {
                     self.rect_casters.push(command);
                 }
                 let slot = if let Some(state) = &mut self.virtual_shadows {
-                    // A shared prepass already recorded every camera receiver.
-                    // Only casters require an atlas slot and light-space sort.
-                    if state.shared_depth && !draw.casts_shadow {
+                    let pose = draw.transform.unwrap_or(Transform::IDENTITY);
+                    if let CameraReceivers::Dedicated(batch) = &mut state.receivers
+                        && visible
+                        && receivers::in_range(view, bounds)
+                    {
+                        batch.push(mesh, pose, material)?;
+                    }
+                    if !draw.casts_shadow {
                         return Ok(());
                     }
-                    let slot = state.surface(
-                        mesh,
-                        draw.transform.unwrap_or(Transform::IDENTITY),
-                        (material, self.materials[material]),
-                        visible && !state.shared_depth && receivers::in_range(view, bounds),
-                        draw.casts_shadow,
-                        meshlets,
-                    )?;
-                    draw.casts_shadow.then_some(slot)
+                    Some(
+                        state
+                            .pages
+                            .surface(mesh, pose, self.materials[material], meshlets)?,
+                    )
                 } else if self.sort_shadows && cascades.contains(&true) {
                     let slot = self.shadow_draws.len();
                     self.shadow_draws.push((command, cascades));
@@ -707,7 +721,7 @@ impl StandardPipeline {
                             ));
                         }
                         result.color = p.bindings(graph, def.forward())?;
-                        if (self.config.shadows.is_some()
+                        if (self.config.shadows.cascades().is_some()
                             || self.limits.max_shadowed_rect_lights > 0)
                             && let Some(s) = def.shadow()
                         {

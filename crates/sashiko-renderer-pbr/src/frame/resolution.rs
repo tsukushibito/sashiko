@@ -81,9 +81,7 @@ impl FramePrograms {
             )?;
         }
         if let Some(water) = &self.water {
-            if self.froxel.is_none()
-                || (config.shadows.is_some() && config.virtual_shadows.is_none())
-            {
+            if self.froxel.is_none() || config.shadows.cascades().is_some() {
                 return Err(
                     "water requires a froxel sky and either virtual or disabled shadows".into(),
                 );
@@ -93,15 +91,15 @@ impl FramePrograms {
             #[cfg(not(feature = "quality-capture"))]
             let quality = false;
             water.reserve(prep, render, quality)?;
-            if let Some(shadows) = &config.virtual_shadows {
-                shadows.reserve_extra_receivers(prep)?;
+            if let crate::pbr::DirectionalShadows::Virtual { programs, .. } = &config.shadows {
+                programs.reserve_extra_receivers(prep)?;
             }
         }
         if let Some(fog) = &self.froxel {
             if config.samples != SampleCount::X1 {
                 return Err("froxel fog requires single-sample depth".into());
             }
-            fog.reserve(prep, render, display, config.virtual_shadows.is_some())?;
+            fog.reserve(prep, render, display, config.shadows.is_virtual())?;
         }
         if let Some(progs) = &self.temporal {
             if config.samples != SampleCount::X1 {

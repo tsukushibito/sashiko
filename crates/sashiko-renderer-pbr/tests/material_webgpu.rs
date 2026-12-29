@@ -59,7 +59,7 @@ async fn render() -> PipelineResult<()> {
     .with_materials(review, &[t.clone(), plain.clone()])?;
     let (view, mut meshes, mesh, background) = scene_geometry()?;
     let mut cfg = StandardConfig::new(view.extent).with_shader_assets(shaders);
-    cfg.shadows = Some(pbr::ShadowSettings {
+    cfg.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(pbr::ShadowSettings {
         resolution: 64,
         distance: 2.,
         ..Default::default()

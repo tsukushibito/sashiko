@@ -107,6 +107,7 @@ pub fn run(
     };
     let sky = sashiko::landscape::Climate(ground.scene.daylight);
     let settings = TerrainSettings {
+        shadow_quality: Some(sashiko::landscape::ShadowQuality::Lightweight),
         ground_texels_per_metre: (!ground.scene.woodland.is_empty()).then_some(960),
         extent: [1920, 1080],
         light: if gi { Light::Dynamic } else { Light::Ibl },

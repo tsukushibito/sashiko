@@ -375,7 +375,7 @@ impl CameraGroup {
         config: StandardConfig,
         extra: Vec<[u32; 2]>,
     ) -> Self {
-        let virtual_sun = config.virtual_shadows.is_some() && config.shadows.is_some();
+        let virtual_sun = config.shadows.is_virtual();
         let argument_sizes = config.shader_assets.material_argument_sizes().to_vec();
         let mut group = Self::custom(camera, move |_, limits, definitions, templates| {
             let mut config = config;

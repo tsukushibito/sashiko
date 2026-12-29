@@ -115,6 +115,7 @@ pub fn run(
         )?,
     };
     let settings = TerrainSettings {
+        shadow_quality: Some(sashiko::landscape::ShadowQuality::Lightweight),
         ground_texels_per_metre: Some(960),
         extent: SIZE,
         audio: !options.mute && shots.is_none(),

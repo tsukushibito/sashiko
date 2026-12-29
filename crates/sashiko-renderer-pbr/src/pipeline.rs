@@ -16,8 +16,8 @@ use crate::{
     },
     scene::RenderObject,
     techniques::{
-        CameraStorage, ForwardDraws, GeometryPipeline, GeometryPrograms, PbrConfig, SceneImages,
-        Technique,
+        CameraReceivers, CameraStorage, ForwardDraws, GeometryPipeline, GeometryPrograms,
+        PbrConfig, SceneImages, Technique,
     },
     view::{CameraView, ViewId, ViewImages},
 };
@@ -80,16 +80,14 @@ pub struct StandardConfig {
     /// Supplying explicit geometry programs overrides this choice.
     pub technique: Technique,
     pub shader_assets: crate::passes::pbr::PbrShaderAssets,
-    /// Use paged directional shadows for the PBR sun. Unlit casters and custom
-    /// shadow programs require cascades, or disabled casting on those objects.
-    pub virtual_shadows: Option<crate::passes::virtual_shadow::VirtualShadowPrograms>,
     /// Apply FXAA during the frame API's final SDR transfer.
     pub fxaa: bool,
     /// Display processing. Windows default to automatic exposure, headless views to reference output.
     pub display: Option<crate::passes::output::CameraDisplay>,
     pub extent: [u32; 2],
     pub clear_color: [f32; 4],
-    pub shadows: Option<ShadowSettings>,
+    /// Virtual sun requires PBR casters. Use cascades for Unlit or custom shadow programs.
+    pub shadows: pbr::DirectionalShadows<Box<crate::passes::virtual_shadow::VirtualShadowPrograms>>,
     /// Prime camera depth for standard opaque and alpha-tested surfaces,
     /// including unlit, lightmapped, skin and eye materials in Forward/Forward+.
     pub depth_prepass: bool,
@@ -107,6 +105,19 @@ pub struct StandardConfig {
     pub samples: SampleCount,
 }
 
+impl pbr::DirectionalShadows<Box<crate::passes::virtual_shadow::VirtualShadowPrograms>> {
+    /// Bundle the virtual sun programs with their projection and page policy.
+    pub fn virtual_map(
+        settings: ShadowSettings,
+        programs: crate::passes::virtual_shadow::VirtualShadowPrograms,
+    ) -> Self {
+        Self::Virtual {
+            settings,
+            programs: Box::new(programs),
+        }
+    }
+}
+
 impl StandardConfig {
     #[must_use]
     pub fn with_shader_assets(mut self, shaders: crate::passes::pbr::PbrShaderAssets) -> Self {
@@ -119,12 +130,11 @@ impl StandardConfig {
         Self {
             technique: Technique::default(),
             shader_assets: Default::default(),
-            virtual_shadows: None,
             display: None,
             fxaa: false,
             extent,
             clear_color: [0., 0., 0., 1.],
-            shadows: None,
+            shadows: pbr::DirectionalShadows::Disabled,
             depth_prepass: true,
             two_pass_occlusion: false,
             batch_instances: true,
@@ -135,14 +145,20 @@ impl StandardConfig {
     }
 }
 
+struct VirtualLighting {
+    receivers: CameraReceivers,
+    pages: crate::passes::virtual_shadow::SceneShadows,
+}
+
 /// Prepared drawing techniques and bounded per-view scratch.
 pub struct StandardPipeline {
     occlusion: Option<Box<occlusion::Workspace>>,
     batch_instances: bool,
-    virtual_shadows: Option<crate::passes::virtual_shadow::SceneShadows>,
+    virtual_shadows: Option<VirtualLighting>,
     resources: Option<pbr::DefaultResources>,
     recipe: GeometryPipeline,
     alternatives: Vec<([u32; 2], GeometryPipeline)>,
+    per_view: Preparation,
     preparation: Preparation,
     defaults: pbr::PreparedDefaults,
     config: PbrConfig,
@@ -202,7 +218,7 @@ impl StandardPipeline {
                 .geometry_programs(config.technique, limits.max_local_lights > 0)?,
             explicit => explicit,
         };
-        let shadow_programs = config.virtual_shadows.filter(|_| config.shadows.is_some());
+        let (shadows, shadow_programs) = config.shadows.split();
         if limits.max_character_draws != 0 && shadow_programs.is_some() {
             return Err(GraphError::invalid_input(
                 "character surfaces require cascaded or disabled sun shadows",
@@ -210,7 +226,7 @@ impl StandardPipeline {
         }
         let batch_instances = config.batch_instances;
         let front_to_back = config.front_to_back;
-        let sort_shadows = config.shadow_front_to_back && config.shadows.is_some();
+        let sort_shadows = config.shadow_front_to_back && shadows.enabled();
         let sort_cascades = sort_shadows && shadow_programs.is_none();
         let meshlet_shadows = shadow_programs.as_ref().is_some_and(|v| v.has_meshlets());
         let mut shader_assets = config.shader_assets;
@@ -228,7 +244,7 @@ impl StandardPipeline {
             shader_assets,
             extent: config.extent,
             clear_color: config.clear_color,
-            shadows: config.shadows,
+            shadows,
             depth_prepass: config.depth_prepass
                 && !matches!(programs, GeometryPrograms::VisibilityBuffer(_)),
             samples: config.samples,
@@ -239,7 +255,7 @@ impl StandardPipeline {
         // owns a VSM atlas. Its receivers and casters have separate budgets.
         // Leave the direct recipe's sun lighting enabled, but don't reserve
         // four additional caster lists for cascades it can never record.
-        let cascades = config.shadows.is_some() && shadow_programs.is_none();
+        let cascades = shadows.cascades().is_some();
         let mut geometry_limits = limits;
         if !cascades && limits.max_shadowed_rect_lights == 0 {
             geometry_limits.max_shadow_casters = 0;
@@ -278,17 +294,23 @@ impl StandardPipeline {
         };
         let virtual_shadows = shadow_programs
             .map(|programs| {
-                crate::passes::virtual_shadow::SceneShadows::prepare(
+                let programs = programs.with_materials(&config.shader_assets)?;
+                let receivers = CameraReceivers::prepare(
                     &mut preparation,
                     &config,
                     extra,
-                    limits,
+                    limits.max_draws,
                     batch_instances,
-                    programs.with_materials(&config.shader_assets)?,
-                )
+                    &programs,
+                )?;
+                let pages = crate::passes::virtual_shadow::SceneShadows::prepare(
+                    &mut preparation,
+                    limits,
+                    programs,
+                )?;
+                Ok::<_, GraphError>(VirtualLighting { receivers, pages })
             })
             .transpose()?;
-        let defaults = config.defaults().prepare(&mut preparation)?;
         let unlit = if config.depth_prepass {
             ManagedRasterProgram::mesh_hdr_prepassed()
         } else {
@@ -315,7 +337,7 @@ impl StandardPipeline {
                 sample_count: config.samples,
             });
         }
-        if (config.shadows.is_some() || limits.max_shadowed_rect_lights > 0)
+        if (cascades || limits.max_shadowed_rect_lights > 0)
             && !(config.depth_prepass && config.samples == SampleCount::X1)
         {
             raster.push(ManagedRasterProgram::depth_only().into());
@@ -396,7 +418,14 @@ impl StandardPipeline {
                 ..Default::default()
             },
         )?;
+        // Include all render sizes, occlusion, the virtual atlas and its
+        // owners for each concurrent camera. Only default assets are shared.
+        let per_view = preparation;
+        let mut preparation = Preparation::new(limits.frames_in_flight);
+        preparation.add_alternatives(&[&per_view])?;
+        let defaults = config.defaults().prepare(&mut preparation)?;
         Ok(Self {
+            per_view,
             occlusion,
             batch_instances,
             virtual_shadows,
@@ -447,9 +476,6 @@ impl StandardPipeline {
             .ok_or_else(|| GraphError::invalid_input("scene size was not prepared"))?;
         std::mem::swap(&mut self.recipe, recipe);
         std::mem::swap(&mut self.config.extent, size);
-        if let Some(shadows) = &mut self.virtual_shadows {
-            shadows.select_extent(extent);
-        }
         Ok(())
     }
 
@@ -467,18 +493,7 @@ impl StandardPipeline {
         environment: Environment,
     ) -> Result<PreparedView, GraphError> {
         let bounds = bounds.into();
-        let input = if self.virtual_shadows.is_some() {
-            input.with_inverse()?
-        } else {
-            input
-        };
-        let mut prepared = self.recipe.prepare_view(input, sun, bounds, environment)?;
-        if self.virtual_shadows.is_some() {
-            prepared.virtual_input = bounds
-                .zip(self.config.shadows)
-                .map(|(bounds, settings)| (input, sun, bounds, settings));
-        }
-        Ok(prepared)
+        self.recipe.prepare_view(input, sun, bounds, environment)
     }
     pub fn draw_connected_hdr(
         &mut self,
@@ -499,7 +514,7 @@ impl StandardPipeline {
             frame.draws,
             materials,
             frame.view,
-            self.config.shadows.is_some() && self.virtual_shadows.is_none(),
+            self.config.shadows.cascades().is_some(),
             frame.lights,
             true,
         )

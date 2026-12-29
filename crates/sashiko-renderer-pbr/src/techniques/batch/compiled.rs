@@ -94,7 +94,7 @@ impl ProjectionSlots {
             (
                 self.shadow,
                 limits.max_shadow_casters,
-                usize::from(config.shadows.is_some()) * crate::pbr::CASCADE_COUNT,
+                usize::from(config.shadows.cascades().is_some()) * crate::pbr::CASCADE_COUNT,
             ),
             (
                 self.shadow,
@@ -173,7 +173,8 @@ impl CompiledPrograms {
                     programs.insert((RasterMaterialKey::from(t), model.is_some(), pass), program);
                     Ok::<_, GraphError>(())
                 };
-                if !transparent && (config.shadows.is_some() || limits.max_shadowed_rect_lights > 0)
+                if !transparent
+                    && (config.shadows.cascades().is_some() || limits.max_shadowed_rect_lights > 0)
                 {
                     let base = model.map_or_else(pbr::shadow_program, |tier| {
                         pbr::transformed_programs(tier, TransformTechnique::Sun).shadow
@@ -376,7 +377,7 @@ mod tests {
             shader_assets: Default::default(),
             extent: [1920, 1080],
             clear_color: [0., 0., 0., 1.],
-            shadows: None,
+            shadows: Default::default(),
             output: None,
             samples: SampleCount::X1,
             depth_prepass: true,

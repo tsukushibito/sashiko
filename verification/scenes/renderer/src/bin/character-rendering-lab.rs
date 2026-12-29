@@ -154,12 +154,14 @@ fn build(
     let shaders = procedural::load(format, root)?;
     let mut config = StandardConfig::new(options.extent).with_shader_assets(shaders);
     config.clear_color = [assets::CHARCOAL, assets::CHARCOAL, assets::CHARCOAL, 1.];
-    config.shadows = options.shadows.then_some(ShadowSettings {
-        resolution: 2048,
-        distance: 1.8,
-        depth_padding: 0.02,
-        ..Default::default()
-    });
+    if options.shadows {
+        config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
+            resolution: 2048,
+            distance: 1.8,
+            depth_padding: 0.02,
+            ..Default::default()
+        });
+    }
     let initial = scene.manifest.shots[0].camera(options.extent)?;
     let mut setup = RendererSetup::new(CameraGroup::standard(initial, programs, config));
     setup.additional_lights = options.lights.len();

@@ -220,7 +220,8 @@ impl ShadowHistory {
         view: &PreparedView,
         caster_revisions: [u64; CASCADE_COUNT],
     ) -> Result<ShadowFrame, GraphError> {
-        let (Some(settings), Some(keys)) = (view.shadows, view.shadow_keys(caster_revisions))
+        let (Some(settings), Some(keys)) =
+            (view.shadows.cascades(), view.shadow_keys(caster_revisions))
         else {
             return Err(GraphError::invalid_input(
                 "a view without shadows has no cascade history",

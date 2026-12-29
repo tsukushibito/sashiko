@@ -148,12 +148,9 @@ impl GeometryPipeline {
     pub(crate) fn prime_receivers(
         &mut self,
         graph: &mut Graph,
-        frame: &mut PbrDrawInput<'_>,
-    ) -> Result<crate::core::graph::ImageView, GraphError> {
-        let depth = self.recipe.common.prime_receivers(graph, frame)?;
-        let view = graph.image_view(depth.image, 0, 0)?;
-        frame.receivers = Some(depth);
-        Ok(view)
+        frame: &super::ReceiverInput<'_>,
+    ) -> Result<super::scene::ReceiverDepth, GraphError> {
+        self.recipe.common.prime_receivers(graph, frame)
     }
 
     pub fn prepare_view(

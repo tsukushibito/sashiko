@@ -44,7 +44,7 @@ pub use history::{ShadowFrame, ShadowHistory, ShadowKey, ShadowUpdates};
 pub use rect_shadows::{RectShadowFace, RectShadowFrame, RectShadowHistory, RectShadowUpdates};
 pub use unshadowed::UnshadowedView;
 
-pub use view::{Projection, ShadowSettings, Sun, ViewInput, VirtualFallback};
+pub use view::{DirectionalShadows, Projection, ShadowSettings, Sun, ViewInput, VirtualFallback};
 
 use std::num::NonZeroUsize;
 
@@ -160,7 +160,7 @@ pub struct PreparedView {
     pub(crate) clear_override: Option<[f32; 4]>,
     environment: Environment,
     extent: [u32; 2],
-    shadows: Option<ShadowSettings>,
+    shadows: DirectionalShadows,
 }
 
 impl PreparedView {
@@ -170,13 +170,22 @@ impl PreparedView {
         bounds: Option<Bounds>,
         environment: Environment,
         extent: [u32; 2],
-        shadows: Option<ShadowSettings>,
+        shadows: DirectionalShadows,
     ) -> Result<Self, GraphError> {
         if environment.max_prefilter_lod >= environment.reflection.mip_level_count() {
             return Err(GraphError::invalid_input(
                 "PBR reflection LOD exceeds the reflection view",
             ));
         }
+        let virtual_input = match shadows {
+            DirectionalShadows::Virtual { settings, .. } => {
+                let bounds = bounds.ok_or_else(|| {
+                    GraphError::invalid_input("virtual shadows require scene bounds")
+                })?;
+                Some((view.with_inverse()?, sun, bounds, settings))
+            }
+            _ => None,
+        };
         let data = view::prepare(
             view,
             sun,
@@ -193,7 +202,7 @@ impl PreparedView {
             uniform[124..128].copy_from_slice(
                 &local
                     .view
-                    .camera_parameter(local.blend, shadows.is_some())?
+                    .camera_parameter(local.blend, shadows.enabled())?
                     .to_le_bytes(),
             );
         }
@@ -202,7 +211,7 @@ impl PreparedView {
             sort_direction: view.forward(),
             sun_direction: sun.direction().map(f64::from),
             sort_origin: view.eye(),
-            virtual_input: None,
+            virtual_input,
             uniform,
             pre_exposure: view.pre_exposure,
             clear_override: None,
@@ -238,7 +247,7 @@ impl PreparedView {
         self.clear_override = Some(color);
         Ok(self)
     }
-    pub(crate) fn matches(&self, extent: [u32; 2], shadows: Option<ShadowSettings>) -> bool {
+    pub(crate) fn matches(&self, extent: [u32; 2], shadows: DirectionalShadows) -> bool {
         self.extent == extent && self.shadows == shadows
     }
 
@@ -250,7 +259,7 @@ impl PreparedView {
         self.data.matrix()
     }
 
-    /// The cascade projections, if the recipe uses directional shadows.
+    /// Cascade projections, absent for disabled and virtual sun shadows.
     pub fn shadow_matrices(&self) -> Option<&[[[f32; 4]; 4]; CASCADE_COUNT]> {
         self.data.shadow_matrices()
     }

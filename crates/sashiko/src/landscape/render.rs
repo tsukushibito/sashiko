@@ -8,6 +8,8 @@ pub use geometry::AtlasStats;
 mod ground_pages;
 pub use ground_pages::{GroundPageStats, GroundSourceStats};
 pub mod meadow;
+#[cfg(test)]
+mod shadow_tests;
 pub mod textures;
 pub mod weather;
 use crate::{
@@ -29,7 +31,7 @@ use sashiko_renderer_pbr::{
         virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
         water::{WaterOptics, WaterPrograms, WaterSurface, WaterView},
     },
-    pbr::{Bounds, DdgiView, ShadowSettings, Sun, Transform},
+    pbr::{Bounds, DdgiView, DirectionalShadows, ShadowSettings, Sun, Transform, VirtualFallback},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
     scene::{MotionId, RenderObject},
     view::{CameraView, ViewId},
@@ -114,6 +116,39 @@ pub enum Light {
 const MAX_EXPOSURE_EV: f32 = 4.;
 const NIGHT_GRAIN: f32 = 0.025;
 
+/// Explicit shadow budget chosen by the application. The renderer never
+/// changes page selection when grass or tree assets enter or leave the scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShadowQuality {
+    /// Request the full parent chain at the native virtual level.
+    #[default]
+    Standard,
+    /// Target roughly one shadow texel per display pixel, with a coarse fallback.
+    Lightweight,
+}
+
+impl ShadowQuality {
+    fn settings(self, height: u32, bias: Option<i8>) -> ShadowSettings {
+        let (default_bias, virtual_fallback) = match self {
+            Self::Standard => (0, VirtualFallback::Full),
+            Self::Lightweight => (
+                match height {
+                    ..=1200 => 2,
+                    1201..=2400 => 1,
+                    _ => 0,
+                },
+                VirtualFallback::Compact,
+            ),
+        };
+        ShadowSettings {
+            distance: SHADOW_DISTANCE,
+            virtual_fallback,
+            virtual_lod_bias: bias.unwrap_or(default_bias),
+            ..Default::default()
+        }
+    }
+}
+
 pub struct TerrainSettings {
     /// Opt into GPU-composed ground pages on a static terrain window.
     /// Requested texels per metre, rounded up to whole pages on each axis.
@@ -125,9 +160,9 @@ pub struct TerrainSettings {
     pub ground_source_cache: Option<std::path::PathBuf>,
     pub extent: [u32; 2],
     pub light: Light,
-    pub virtual_shadows: bool,
-    /// Select VSM detail independently of the colour LOD. None uses
-    /// the display footprint in mixed stands and the full grid elsewhere.
+    /// None disables directional shadows. Terrain uses virtual pages.
+    pub shadow_quality: Option<ShadowQuality>,
+    /// Override only the level offset, retaining the selected fallback policy.
     pub virtual_lod_bias: Option<i8>,
     pub screen_reflections: bool,
     pub moonlit: bool,
@@ -146,7 +181,7 @@ impl Default for TerrainSettings {
             ground_source_cache: None,
             extent: [1280, 720],
             light: Light::Ibl,
-            virtual_shadows: true,
+            shadow_quality: Some(ShadowQuality::Standard),
             virtual_lod_bias: None,
             screen_reflections: true,
             moonlit: true,
@@ -276,7 +311,7 @@ impl TerrainRenderer {
             ground_source_cache,
             extent,
             light,
-            virtual_shadows,
+            shadow_quality,
             virtual_lod_bias,
             screen_reflections,
             moonlit,
@@ -621,31 +656,7 @@ impl TerrainRenderer {
         };
         let mut config = StandardConfig::new(extent);
         config.fxaa = false;
-        config.shadows = virtual_shadows.then_some(ShadowSettings {
-            distance: SHADOW_DISTANCE,
-            virtual_fallback: if woodland_source.is_some() && ground.scene.meadow.is_some() {
-                sashiko_renderer_pbr::pbr::VirtualFallback::Compact
-            } else {
-                Default::default()
-            },
-            virtual_lod_bias: virtual_lod_bias.unwrap_or_else(|| {
-                // A level ends at 1.28 * 2^n metres and covers 3200 /
-                // 2^n texels per metre. At 1080p that resolves 2..4
-                // shadow texels per pixel. Target about one per pixel
-                // for wind-driven meadow casters in a forest.
-                if woodland_source.is_some() && ground.scene.meadow.is_some() {
-                    match extent[1] {
-                        ..=1200 => 2,
-                        1201..=2400 => 1,
-                        _ => 0,
-                    }
-                } else {
-                    0
-                }
-            }),
-            ..Default::default()
-        });
-        if virtual_shadows {
+        if let Some(quality) = shadow_quality {
             let groups = MeshletOptions {
                 // Cover is merged by material. Keep trees and rocks partitioned
                 // when the camera reveals a new set of shadow pages.
@@ -657,12 +668,10 @@ impl TerrainRenderer {
                 cull: true,
                 sort: false,
             };
-            config.virtual_shadows = Some(VirtualShadowPrograms::import(
-                fmt,
-                false,
-                Some(groups),
-                read,
-            )?);
+            config.shadows = DirectionalShadows::virtual_map(
+                quality.settings(extent[1], virtual_lod_bias),
+                VirtualShadowPrograms::import(fmt, false, Some(groups), read)?,
+            );
         }
         let mut wc = WindowRendererConfig::new(2usize.try_into()?);
         wc.capture = capture;
@@ -855,7 +864,7 @@ impl TerrainRenderer {
             grove,
             woodland,
             rocks,
-            rock_shadows: virtual_shadows,
+            rock_shadows: shadow_quality.is_some(),
             models,
             indices,
             terrain_draws,

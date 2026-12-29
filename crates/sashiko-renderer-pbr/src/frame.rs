@@ -485,14 +485,10 @@ impl Renderer {
                 if config.shader_assets.quality_capture {
                     window::quality::reserve(
                         &mut plan,
-                        config.virtual_shadows.is_some(),
+                        window::quality::ShadowCapture::from_config(&config.shadows)?,
                         config.two_pass_occlusion,
                         [depth.width, depth.height],
                         camera.extent,
-                        config
-                            .shadows
-                            .ok_or("capture requires sun shadow maps")?
-                            .resolution,
                     )?;
                 }
             }
@@ -736,10 +732,7 @@ impl Renderer {
         for object in assets.objects.iter() {
             meshes.insert(object.mesh);
             let material = assets.materials.get(object.material)?;
-            if self.config.virtual_shadows.is_some()
-                && self.config.shadows.is_some()
-                && object.casts_shadow
-            {
+            if self.config.shadows.is_virtual() && object.casts_shadow {
                 crate::pipeline::material_casts_shadow(material, true)?;
             }
             casters += usize::from(object.casts_shadow);
@@ -785,9 +778,7 @@ impl Renderer {
             || materials.len() > limits.max_materials
             || assets.transform_count(
                 transforms.min(assets.draws),
-                self.config.shadows.is_some()
-                    && self.config.virtual_shadows.is_some()
-                    && limits.max_shadowed_rect_lights == 0,
+                self.config.shadows.is_virtual() && limits.max_shadowed_rect_lights == 0,
             )? > limits.max_transforms
             || assets.caster_count(casters.min(assets.draws))? > limits.max_shadow_casters
             || assets.lights.as_slice().len() > limits.max_local_lights

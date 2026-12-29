@@ -129,10 +129,13 @@ fn standard_shadow_setup_reports_unsupported_virtual_casters()
     ] {
         for (virtual_shadows, casts_shadow) in [(true, true), (true, false), (false, true)] {
             let mut config = StandardConfig::new(camera.extent);
-            config.virtual_shadows = virtual_shadows.then(
-                sashiko_renderer_pbr::passes::virtual_shadow::VirtualShadowPrograms::metadata,
-            );
-            config.shadows = Some(Default::default());
+            config.shadows =
+                if virtual_shadows {
+                    pbr::DirectionalShadows::virtual_map(Default::default(),
+                    sashiko_renderer_pbr::passes::virtual_shadow::VirtualShadowPrograms::metadata())
+                } else {
+                    pbr::DirectionalShadows::Cascades(Default::default())
+                };
             let setup = RendererSetup::new(CameraGroup::standard(
                 camera,
                 GeometryPrograms::Standard,
@@ -191,12 +194,11 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         batch_instances: false,
         front_to_back: false,
         shadow_front_to_back: false,
-        virtual_shadows: None,
         fxaa: false,
         display: None,
         extent: [16; 2],
         clear_color: [0.; 4],
-        shadows: None,
+        shadows: Default::default(),
         samples: SampleCount::X4,
     };
     let limits = pbr::SceneLimits {
@@ -274,8 +276,8 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
     let mut msaa = config.clone();
     msaa.samples = SampleCount::X4;
     let mut virtual_sun = config.clone();
-    virtual_sun.virtual_shadows = Some(VirtualShadowPrograms::metadata());
-    virtual_sun.shadows = Some(Default::default());
+    virtual_sun.shadows =
+        pbr::DirectionalShadows::virtual_map(Default::default(), VirtualShadowPrograms::metadata());
     let unsupported = config.with_shader_assets(PbrShaderAssets::new(ShaderFormat::Wgsl, |_| {
         panic!("must reject before loading any character stage")
     }));

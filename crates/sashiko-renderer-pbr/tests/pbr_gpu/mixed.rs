@@ -166,15 +166,18 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             batch_instances: true,
             front_to_back: true,
             shadow_front_to_back: true,
-            virtual_shadows: None,
             display: None,
             fxaa: false,
             extent: [32, 16],
             clear_color: [0.; 4],
-            shadows: (technique == Technique::ForwardPlus).then_some(pbr::ShadowSettings {
-                resolution: 32,
-                ..Default::default()
-            }),
+            shadows: if technique == Technique::ForwardPlus {
+                pbr::DirectionalShadows::Cascades(pbr::ShadowSettings {
+                    resolution: 32,
+                    ..Default::default()
+                })
+            } else {
+                Default::default()
+            },
             samples: SampleCount::X1,
         },
         pbr::SceneLimits {

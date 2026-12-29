@@ -93,7 +93,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let mut config =
         StandardConfig::new(view.extent).with_shader_assets(super::procedural::load(format, root)?);
     config.two_pass_occlusion = technique == Technique::ForwardPlus;
-    config.shadows = Some(pbr::ShadowSettings {
+    config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(pbr::ShadowSettings {
         resolution: 64,
         distance: 2.,
         ..Default::default()

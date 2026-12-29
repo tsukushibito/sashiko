@@ -206,7 +206,7 @@ mod tests {
                 max_prefilter_lod: 0,
             },
             [32, 32],
-            Some(ShadowSettings {
+            crate::pbr::DirectionalShadows::Cascades(ShadowSettings {
                 resolution: 32,
                 ..Default::default()
             }),

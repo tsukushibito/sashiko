@@ -33,11 +33,32 @@ const NAMES: [&str; COUNT] = [
     "QA CSM 3",
 ];
 
-fn layout([w, h]: [u32; 2], [ow, oh]: [u32; 2], resolution: u32) -> [ImageDesc; COUNT] {
+#[derive(Clone, Copy)]
+pub(in crate::frame) enum ShadowCapture {
+    Cascades(u32),
+    Virtual,
+}
+impl ShadowCapture {
+    pub(in crate::frame) fn from_config<P>(
+        sun: &crate::pbr::DirectionalShadows<P>,
+    ) -> PipelineResult<Self> {
+        use crate::pbr::DirectionalShadows;
+        match sun {
+            DirectionalShadows::Disabled => Err("quality capture requires sun shadows".into()),
+            DirectionalShadows::Cascades(settings) => Ok(Self::Cascades(settings.resolution)),
+            DirectionalShadows::Virtual { .. } => Ok(Self::Virtual),
+        }
+    }
+}
+
+fn layout([w, h]: [u32; 2], [ow, oh]: [u32; 2], sun: ShadowCapture) -> [ImageDesc; COUNT] {
     let hdr = ImageDesc::rgba16_float(w, h);
     let history = ImageDesc::rgba16_float(ow, oh);
     let stats = ImageDesc::rgba8(ow, oh);
-    let depth = ImageDesc::depth32(resolution, resolution);
+    let depth = match sun {
+        ShadowCapture::Cascades(resolution) => ImageDesc::depth32(resolution, resolution),
+        ShadowCapture::Virtual => ATLAS_DESC,
+    };
     [
         hdr,
         hdr,
@@ -57,12 +78,12 @@ fn layout([w, h]: [u32; 2], [ow, oh]: [u32; 2], resolution: u32) -> [ImageDesc; 
 
 pub(in crate::frame) fn reserve(
     plan: &mut PreparedSetup<'_>,
-    virtual_sun: bool,
+    sun: ShadowCapture,
     occlusion: bool,
     scene: [u32; 2],
     display: [u32; 2],
-    resolution: u32,
 ) -> PipelineResult<()> {
+    let virtual_sun = matches!(sun, ShadowCapture::Virtual);
     let max = std::array::from_fn(|i| scene[i].max(display[i]));
     let image_count = if virtual_sun {
         COUNT - VSM.len()
@@ -71,7 +92,7 @@ pub(in crate::frame) fn reserve(
     };
     for (name, image) in NAMES
         .into_iter()
-        .zip(layout(scene, max, resolution))
+        .zip(layout(scene, max, sun))
         .take(image_count)
     {
         plan.reserve_readback(name, image)?;
@@ -176,17 +197,15 @@ pub(super) struct Buffers {
     data: [Vec<u8>; COUNT],
     used: [usize; COUNT],
     ready: Option<Metadata>,
-    virtual_sun: bool,
-    resolution: u32,
+    sun: ShadowCapture,
 }
 impl Buffers {
-    pub(super) fn new(virtual_sun: bool, resolution: u32) -> Self {
+    pub(super) fn new(sun: ShadowCapture) -> Self {
         Self {
             data: Default::default(),
             used: [0; COUNT],
             ready: None,
-            virtual_sun,
-            resolution,
+            sun,
         }
     }
     // Use the same scratch for counts and then the scene-plane readback.
@@ -203,7 +222,7 @@ impl Buffers {
         for (i, (buf, d)) in self
             .data
             .iter_mut()
-            .zip(layout(size, size, self.resolution))
+            .zip(layout(size, size, self.sun))
             .enumerate()
         {
             let bytes = if matches!(i, 0 | 1 | 3 | 4 | 6 | 7) {
@@ -215,7 +234,7 @@ impl Buffers {
                 .checked_mul(d.height as usize)
                 .and_then(|n| n.checked_mul(bytes))
                 .ok_or("QA extent overflow")?;
-            let len = if self.virtual_sun && i >= 9 {
+            let len = if matches!(self.sun, ShadowCapture::Virtual) && i >= 9 {
                 [
                     (ATLAS_DESC.width * ATLAS_DESC.height * 4) as usize,
                     32 * 1024 * 8,

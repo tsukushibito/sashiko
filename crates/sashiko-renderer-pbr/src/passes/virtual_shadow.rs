@@ -85,7 +85,7 @@ mod lighting;
 mod receiver;
 pub use lighting::VirtualSun;
 mod scene;
-pub(crate) use scene::{CacheTargets, SceneShadows};
+pub(crate) use scene::{CacheTargets, ReceiverBatch, SceneShadows};
 
 const fn layout(binding: u32, kind: BindingType, min_size: usize) -> BindingLayout {
     BindingLayout {
@@ -411,7 +411,7 @@ impl VirtualShadowPrograms {
         bounds: Bounds,
         settings: ShadowSettings,
     ) -> Result<PageRequests, GraphError> {
-        settings.validate()?;
+        settings.validate_virtual()?;
         let desc = graph.image_desc(depth.image())?;
         if desc.format != ImageFormat::Depth32Float
             || desc.sample_count != crate::core::graph::SampleCount::X1

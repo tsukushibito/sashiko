@@ -112,18 +112,22 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
             &[],
         )?;
         let mut config = StandardConfig::new(extent);
-        config.shadows = Some(ShadowSettings {
+        let settings = ShadowSettings {
             resolution: 64,
             distance: 2.,
             ..Default::default()
-        });
-        if virtual_sun {
-            config.virtual_shadows = Some(
+        };
+        use sashiko_renderer_pbr::pbr::DirectionalShadows;
+        config.shadows = if virtual_sun {
+            DirectionalShadows::virtual_map(
+                settings,
                 sashiko_renderer_pbr::passes::virtual_shadow::VirtualShadowPrograms::import(
                     fmt, false, None, read,
                 )?,
-            );
-        }
+            )
+        } else {
+            DirectionalShadows::Cascades(settings)
+        };
         let mut wc = WindowRendererConfig::new(NonZeroUsize::MIN);
         wc.capture = Some(plane);
         let mut r = WindowRenderer::new_configured(

@@ -78,7 +78,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let objects = [hidden, shared, shadow];
     let mut cfg =
         StandardConfig::new(extent).with_shader_assets(super::views::output_assets::pbr(api)?);
-    cfg.shadows = Some(ShadowSettings {
+    cfg.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
         resolution: 32,
         ..Default::default()
     });

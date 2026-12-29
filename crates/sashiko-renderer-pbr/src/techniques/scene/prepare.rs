@@ -250,7 +250,7 @@ pub(in crate::techniques) fn material_sets(
         let views = limits
             .max_shadowed_rect_lights
             .saturating_mul(crate::pbr::rect_shadows::FACES)
-            .saturating_add(usize::from(config.shadows.is_some()));
+            .saturating_add(usize::from(config.shadows.cascades().is_some()));
         pairs.saturating_mul(views)
     } else {
         pairs
@@ -419,12 +419,18 @@ impl PreparedScene {
             ImageDesc::depth32(width, height).with_sample_count(config.samples),
             1,
         )?;
-        if let Some(settings) = config.shadows {
-            settings.validate()?;
-            preparation.reserve_image(shadow_desc(settings), CASCADE_COUNT)?;
+        match config.shadows {
+            crate::pbr::DirectionalShadows::Cascades(settings) => {
+                settings.validate_cascades()?;
+                preparation.reserve_image(shadow_desc(settings), CASCADE_COUNT)?;
+            }
+            crate::pbr::DirectionalShadows::Virtual { settings, .. } => {
+                settings.validate_virtual()?
+            }
+            crate::pbr::DirectionalShadows::Disabled => {}
         }
 
-        let render_shadows = config.shadows.is_some();
+        let render_shadows = config.shadows.cascades().is_some();
         let rect_count = limits.max_shadowed_rect_lights;
         if rect_count > limits.max_local_lights {
             return Err(GraphError::invalid_input(
@@ -505,7 +511,7 @@ impl PreparedScene {
             .map(|programs| {
                 programs.opaque.bindings().len()
                     + programs.blend.bindings().len()
-                    + if render_shadows {
+                    + if render_shadows || rect_count > 0 {
                         programs.shadow.bindings().len()
                     } else {
                         0
@@ -665,7 +671,7 @@ mod tests {
             shader_assets: Default::default(),
             extent: [1920, 1080],
             clear_color: [0., 0., 0., 1.],
-            shadows: None,
+            shadows: Default::default(),
             output: None,
             samples: SampleCount::X1,
             depth_prepass: true,

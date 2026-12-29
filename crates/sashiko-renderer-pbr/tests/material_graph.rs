@@ -128,29 +128,34 @@ fn render(
     );
     let mut cfg = StandardConfig::new(view.extent).with_shader_assets(library(format, directory)?);
     cfg.two_pass_occlusion = technique == Technique::ForwardPlus;
-    cfg.shadows = Some(pbr::ShadowSettings {
+    let settings = pbr::ShadowSettings {
         resolution: 64,
         distance: 2.,
         ..Default::default()
-    });
-    if virtual_pages {
+    };
+    cfg.shadows = if virtual_pages {
         use sashiko_renderer_pbr::passes::virtual_shadow::{MeshletOptions, VirtualShadowPrograms};
-        cfg.virtual_shadows = Some(VirtualShadowPrograms::import(
-            format,
-            false,
-            Some(MeshletOptions {
-                max_groups: 2,
-                cull: true,
-                sort: true,
-            }),
-            |name| -> PipelineResult<_> {
-                Ok(std::fs::read(
-                    root.join(format.asset_directory())
-                        .join(format!("{name}.{}", format.extension())),
-                )?)
-            },
-        )?);
-    }
+        pbr::DirectionalShadows::virtual_map(
+            settings,
+            VirtualShadowPrograms::import(
+                format,
+                false,
+                Some(MeshletOptions {
+                    max_groups: 2,
+                    cull: true,
+                    sort: true,
+                }),
+                |name| -> PipelineResult<_> {
+                    Ok(std::fs::read(
+                        root.join(format.asset_directory())
+                            .join(format!("{name}.{}", format.extension())),
+                    )?)
+                },
+            )?,
+        )
+    } else {
+        pbr::DirectionalShadows::Cascades(settings)
+    };
     let mut setup = RendererSetup::new(CameraGroup::standard(view, programs, cfg));
     setup.additional_objects = 2;
     let blue = materials.create_graph(plain().compile()?.instantiate(), |_| unreachable!())?;

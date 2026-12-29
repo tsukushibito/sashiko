@@ -23,6 +23,50 @@ pub enum VirtualFallback {
     Compact,
 }
 
+/// Exactly one sun shadow algorithm per pipeline. Standard pipelines own
+/// their VSM programs. Geometry recipes consume the resolved sun instead.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DirectionalShadows<P = ()> {
+    #[default]
+    Disabled,
+    Cascades(ShadowSettings),
+    Virtual {
+        settings: ShadowSettings,
+        programs: P,
+    },
+}
+
+impl<P> DirectionalShadows<P> {
+    pub const fn enabled(&self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    pub const fn cascades(&self) -> Option<ShadowSettings> {
+        match self {
+            Self::Cascades(settings) => Some(*settings),
+            _ => None,
+        }
+    }
+
+    pub const fn is_virtual(&self) -> bool {
+        matches!(self, Self::Virtual { .. })
+    }
+
+    pub(crate) fn split(self) -> (DirectionalShadows, Option<P>) {
+        match self {
+            Self::Virtual { settings, programs } => (
+                DirectionalShadows::Virtual {
+                    settings,
+                    programs: (),
+                },
+                Some(programs),
+            ),
+            Self::Cascades(settings) => (DirectionalShadows::Cascades(settings), None),
+            Self::Disabled => (DirectionalShadows::Disabled, None),
+        }
+    }
+}
+
 /// Directional shadow settings. Depth bias and receiver normal offset are
 /// measured in world-space texels at the selected cascade or virtual level.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,13 +103,30 @@ impl Default for ShadowSettings {
 }
 
 impl ShadowSettings {
-    pub(crate) fn validate(&self) -> Result<(), GraphError> {
-        if !(-7..=7).contains(&self.virtual_lod_bias)
-            || self.resolution < 8
-            || !self.distance.is_finite()
-            || self.distance <= 0.0
+    pub(crate) fn validate_virtual(&self) -> Result<(), GraphError> {
+        if !(-7..=7).contains(&self.virtual_lod_bias) {
+            return Err(GraphError::invalid_input(
+                "invalid virtual shadow level bias",
+            ));
+        }
+        self.validate_common()
+    }
+
+    pub(crate) fn validate_cascades(&self) -> Result<(), GraphError> {
+        if self.resolution < 8
             || !(0.0..=1.0).contains(&self.split_lambda)
             || !(0.0..1.0).contains(&self.blend_fraction)
+            || f64::from(self.resolution)
+                <= 2.0 * (PCF_MARGIN_TEXELS + f64::from(self.normal_offset_texels))
+        {
+            return Err(GraphError::invalid_input("invalid cascade settings"));
+        }
+        self.validate_common()
+    }
+
+    fn validate_common(&self) -> Result<(), GraphError> {
+        if !self.distance.is_finite()
+            || self.distance <= 0.0
             || [
                 self.depth_bias_texels,
                 self.slope_bias_texels,
@@ -75,8 +136,6 @@ impl ShadowSettings {
             .any(|value| !value.is_finite() || value < 0.0)
             || !self.depth_padding.is_finite()
             || self.depth_padding <= 0.0
-            || f64::from(self.resolution)
-                <= 2.0 * (PCF_MARGIN_TEXELS + f64::from(self.normal_offset_texels))
         {
             return Err(GraphError::invalid_input("invalid PBR shadow settings"));
         }

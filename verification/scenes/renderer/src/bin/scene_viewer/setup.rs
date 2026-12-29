@@ -118,15 +118,15 @@ impl Programs {
         config.display = display.map(|d| d.settings);
         config.fxaa = settings.fxaa;
         config.clear_color = if film { [0.; 4] } else { [r, g, b, 1.] };
-        config.shadows = settings.direct_shadows();
-        if settings.virtual_shadows && config.shadows.is_some() {
-            config.virtual_shadows = Some(VirtualShadowPrograms::import(
-                format,
-                false,
-                None,
-                |name| shaders.read(name),
-            )?);
-        }
+        use sashiko_renderer_pbr::pbr::DirectionalShadows;
+        config.shadows = match settings.direct_shadows() {
+            None => DirectionalShadows::Disabled,
+            Some(sun) if settings.virtual_shadows => DirectionalShadows::virtual_map(
+                sun,
+                VirtualShadowPrograms::import(format, false, None, |name| shaders.read(name))?,
+            ),
+            Some(sun) => DirectionalShadows::Cascades(sun),
+        };
         let templates: Vec<_> = scene.material_templates().cloned().collect();
         let mut assets = scene.assets().with_output_programs(programs);
         if film {

@@ -153,7 +153,7 @@ struct DepthPrograms {
     model: Option<ManagedRasterProgram>,
 }
 
-pub(super) struct ReceiverDepth {
+pub(crate) struct ReceiverDepth {
     pub(super) image: ImageHandle,
     transforms: Option<InstanceBuffer>,
     early: Option<meadow::Surfaces>,
@@ -210,7 +210,7 @@ impl PreparedScene {
     pub(super) fn prime_receivers(
         &mut self,
         graph: &mut Graph,
-        frame: &PbrDrawInput<'_>,
+        frame: &super::ReceiverInput<'_>,
     ) -> Result<ReceiverDepth, GraphError> {
         let programs = self.prepass.as_ref().expect("single-sample camera prepass");
         let camera = graph.buffer("receiver camera", camera_desc())?;
@@ -335,15 +335,15 @@ impl PreparedScene {
             _ => None,
         };
         let (shadow_views, shadow_images) = match (self.config.shadows, frame.sun_shadows) {
-            (Some(_), SunShadows::Virtual(sun)) => {
+            (crate::pbr::DirectionalShadows::Virtual { .. }, SunShadows::Virtual(sun)) => {
                 ([sun.atlas, sun.table, sun.atlas, sun.atlas], None)
             }
-            (Some(settings), SunShadows::Cascades(sources)) => {
+            (crate::pbr::DirectionalShadows::Cascades(settings), SunShadows::Cascades(sources)) => {
                 let views =
                     self.add_shadows(graph, camera, &frame, settings, sources, transforms)?;
                 (views, Some(views.map(ImageView::image)))
             }
-            (None, SunShadows::Disabled(placeholder)) => {
+            (crate::pbr::DirectionalShadows::Disabled, SunShadows::Disabled(placeholder)) => {
                 ([placeholder.view(); CASCADE_COUNT], None)
             }
             _ => unreachable!("shadow inputs were checked before graph mutation"),

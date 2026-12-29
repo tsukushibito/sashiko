@@ -417,7 +417,7 @@ pub fn configuration(
         shader_assets: Default::default(),
         extent: EXTENT,
         clear_color: [0.0, 0.0, 0.0, 1.0],
-        shadows: Some(ShadowSettings {
+        shadows: sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
             resolution: SHADOW_RESOLUTION,
             ..ShadowSettings::default()
         }),

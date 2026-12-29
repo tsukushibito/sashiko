@@ -84,7 +84,7 @@ fn setup(
         prep.reserve_buffer(BufferDesc { size: bytes as u64 }, count)?;
     }
     let mut config = StandardConfig::new(size).with_shader_assets(assets);
-    config.shadows = Some(ShadowSettings {
+    config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
         // Favor the middle of the composition, where the cloth and the vase
         // are close to grazing angles for the light.
         resolution: 2048,

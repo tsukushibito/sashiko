@@ -139,7 +139,7 @@ impl Scene {
             mode: ExposureMode::Fixed(0.),
             ..Default::default()
         });
-        config.shadows = Some(ShadowSettings {
+        config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
             resolution: 1536,
             distance: 14.,
             ..Default::default()

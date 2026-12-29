@@ -40,6 +40,7 @@ pub(super) struct Frame<'a> {
 }
 pub(super) struct Updates {
     pub map: MapUpdates<1>,
+    pub reuse: bool,
     owners: BufferHandle,
 }
 impl Frame<'_> {
@@ -47,6 +48,7 @@ impl Frame<'_> {
         graph.export_buffer(self.targets.owners)?;
         Ok(Updates {
             map: self.map.export(graph)?,
+            reuse: self.targets.reuse,
             owners: self.targets.owners,
         })
     }

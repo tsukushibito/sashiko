@@ -66,7 +66,7 @@ fn exercise(backend: RuntimeConfig) -> PipelineResult<()> {
     )?);
     cfg.technique = Technique::VisibilityBuffer;
     cfg.front_to_back = false;
-    cfg.shadows = None;
+    cfg.shadows = Default::default();
     let setup = RendererSetup::new(CameraGroup::standard(view, GeometryPrograms::Standard, cfg));
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     plan.reserve_readback("color", ImageDesc::rgba16_float(W as _, H as _))?;

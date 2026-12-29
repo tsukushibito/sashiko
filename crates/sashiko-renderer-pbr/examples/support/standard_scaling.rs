@@ -572,7 +572,7 @@ pub fn run() -> PipelineResult<()> {
     let mut backend = backend(&o.api)?;
     let mut config = StandardConfig::new(o.extent).with_shader_assets(output_assets::pbr(backend)?);
     if o.workload.shadow() {
-        config.shadows = Some(ShadowSettings {
+        config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
             resolution: MAP,
             distance: 2.,
             ..Default::default()

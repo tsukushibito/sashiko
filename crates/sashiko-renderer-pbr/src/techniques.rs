@@ -10,6 +10,8 @@ pub use geometry::{GeometryPipeline, GeometryPrograms, Technique};
 mod batch;
 mod forward_draws;
 mod raster;
+mod receivers;
+pub(crate) use receivers::{CameraReceivers, ReceiverInput};
 mod scene;
 mod visibility;
 
@@ -20,8 +22,8 @@ use crate::{
     material::GraphMaterial,
     passes::output::OutputPrograms,
     pbr::{
-        CASCADE_COUNT, DefaultViews, Defaults, Draw, LocalLight, LocalLights, PreparedView,
-        RectShadowFrame, ShadowSettings, ShadowSource, Transform, UnshadowedView, rect_shadows,
+        CASCADE_COUNT, DefaultViews, Defaults, DirectionalShadows, Draw, LocalLight, LocalLights,
+        PreparedView, RectShadowFrame, ShadowSource, Transform, UnshadowedView, rect_shadows,
     },
 };
 
@@ -43,8 +45,8 @@ pub struct PbrConfig {
     pub shader_assets: crate::passes::pbr::PbrShaderAssets,
     pub extent: [u32; 2],
     pub clear_color: [f32; 4],
-    /// Directional cascade settings. `None` selects unshadowed shading.
-    pub shadows: Option<ShadowSettings>,
+    /// Virtual lighting consumes a precomputed graph-local atlas and table.
+    pub shadows: DirectionalShadows,
     /// Standard SDR output. Omit it for HDR-only or application-defined output.
     pub output: Option<OutputPrograms>,
     pub samples: SampleCount,
@@ -57,7 +59,7 @@ pub struct PbrConfig {
 impl PbrConfig {
     /// Reserve neutral material and environment maps and any needed depth fallback.
     pub const fn defaults(&self) -> Defaults {
-        if self.shadows.is_some() {
+        if self.shadows.enabled() {
             Defaults::Materials
         } else {
             Defaults::MaterialsAndUnshadowed
@@ -70,7 +72,7 @@ impl PbrConfig {
             shader_assets: Default::default(),
             extent,
             clear_color: [0., 0., 0., 1.],
-            shadows: None,
+            shadows: DirectionalShadows::Disabled,
             output: Some(output),
             samples: SampleCount::X1,
             depth_prepass: false,
@@ -139,6 +141,11 @@ impl<'a> PbrDrawInput<'a> {
         casters: &'a [Draw],
         defaults: DefaultViews,
     ) -> Result<Self, GraphError> {
+        if view.virtual_input.is_some() {
+            return Err(GraphError::invalid_input(
+                "supply virtual sun via with_sun_shadows",
+            ));
+        }
         if view.shadow_matrices().is_some() {
             Ok(Self::with_cascades(
                 view,

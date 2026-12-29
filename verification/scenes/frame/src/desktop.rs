@@ -282,7 +282,7 @@ fn open(
     };
     let mut config = StandardConfig::new(extent);
     config.fxaa = options.fxaa;
-    config.shadows = Some(ShadowSettings {
+    config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
         resolution: if env { 512 } else { 64 },
         distance: if env { 50. } else { 2. },
         ..Default::default()

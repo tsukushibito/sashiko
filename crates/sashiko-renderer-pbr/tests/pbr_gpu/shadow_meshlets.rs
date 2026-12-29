@@ -14,18 +14,29 @@ use sashiko_renderer_pbr::{
 use std::{path::Path, time::Duration};
 
 fn check(api: RuntimeConfig) -> PipelineResult<()> {
-    let dedicated = render(api, false, false)?;
-    for compact in [false, true] {
-        let shared = render(api, true, compact)?;
+    let dedicated = render(api, false, false, false)?;
+    for (shared, compact, skinned) in [
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+        (true, true, true),
+        (false, true, true),
+    ] {
+        let result = render(api, shared, compact, skinned)?;
         assert!(
-            shared == dedicated,
-            "receiver depth or fallback changed visibility"
+            result == dedicated,
+            "receiver depth changed visibility with shared={shared}, compact={compact}, skinned={skinned}"
         );
     }
     Ok(())
 }
 
-fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec<u8>> {
+fn render(
+    api: RuntimeConfig,
+    shared: bool,
+    compact: bool,
+    skinned: bool,
+) -> PipelineResult<Vec<u8>> {
     let view = CameraView {
         id: ViewId(0),
         extent: [64, 32],
@@ -48,10 +59,10 @@ fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec
     let face = [0, 1, 2, 0, 2, 3];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
     let format = api.shader_format();
-    // In the compact run the bind pose is completely outside the view.
+    // In skinned runs the bind pose is completely outside the view.
     // Camera depth, VSM requests and colour must use the same posed stream
-    // and produce the same result as the two rigid reference runs.
-    let receiver = if compact {
+    // and produce the same result as the rigid reference.
+    let receiver = if skinned {
         let bytes = std::fs::read(
             root.join(format.asset_directory())
                 .join(format!("skin.comp.{}", format.extension())),
@@ -99,7 +110,7 @@ fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec
     let matte = materials.create_pbr(params, &[])?;
     let mut objects = [receiver, whole, grouped, grouped].map(|id| RenderObject::new(id, matte));
     objects[0].casts_shadow = false;
-    if compact {
+    if skinned {
         let pose = meshes.create_pose(receiver)?;
         meshes.set_joint_transforms(
             pose,
@@ -116,7 +127,7 @@ fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec
         pbr::Transform::new([[0.25, 0., 0., 0.15], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
     let mut config = StandardConfig::new(view.extent)
         .with_shader_assets(super::procedural::load(format, &root)?);
-    config.shadows = Some(pbr::ShadowSettings {
+    let settings = pbr::ShadowSettings {
         distance: 2.,
         virtual_fallback: if compact {
             pbr::VirtualFallback::Compact
@@ -124,32 +135,46 @@ fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec
             Default::default()
         },
         ..Default::default()
-    });
+    };
     config.shadow_front_to_back = true;
     config.depth_prepass = shared;
-    config.virtual_shadows = Some(VirtualShadowPrograms::import(
-        format,
-        false,
-        Some(MeshletOptions {
-            max_groups: 2,
-            cull: true,
-            sort: true,
-        }),
-        |name| -> PipelineResult<_> {
-            Ok(std::fs::read(
-                root.join(format.asset_directory())
-                    .join(format!("{name}.{}", format.extension())),
-            )?)
-        },
-    )?);
-    let setup = RendererSetup::new(CameraGroup::standard(
-        view,
-        GeometryPrograms::Standard,
-        config,
-    ));
+    config.shadows = pbr::DirectionalShadows::virtual_map(
+        settings,
+        VirtualShadowPrograms::import(
+            format,
+            false,
+            Some(MeshletOptions {
+                max_groups: 2,
+                cull: true,
+                sort: true,
+            }),
+            |name| -> PipelineResult<_> {
+                Ok(std::fs::read(
+                    root.join(format.asset_directory())
+                        .join(format!("{name}.{}", format.extension())),
+                )?)
+            },
+        )?,
+    );
+    let mut group = CameraGroup::standard(view, GeometryPrograms::Standard, config);
+    // An otherwise identical second camera sees the receiver without any
+    // casters. Sharing atlas storage or invalidating both views on a cut
+    // would contaminate its image or discard its ownership table.
+    let second = (shared && compact && !skinned).then_some(CameraView {
+        id: ViewId(1),
+        ..view
+    });
+    if let Some(other) = second {
+        group.add_view(other)?;
+    }
+    let setup = RendererSetup::new(group);
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     plan.reserve_readback("lighting", ImageDesc::rgba16_float(64, 32))?;
+    if second.is_some() {
+        plan.reserve_readback("other lighting", ImageDesc::rgba16_float(64, 32))?;
+    }
     let mut renderer = plan.build(api)?;
+    let mut other_lit = None;
     let mut draw = |active: &[usize], cut: bool| -> PipelineResult<_> {
         if cut {
             renderer.camera_cut(view.id)?;
@@ -164,17 +189,50 @@ fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec
                 [1.; 3],
                 std::f32::consts::PI,
             )?);
+        if let Some(other) = second
+            && cut
+        {
+            // Drop an unsubmitted frame with an incompatible sun. Neither
+            // view may publish its speculative atlas or retain a CPU lease.
+            let mut abandoned = renderer.begin_frame()?;
+            let changed = input.with_sun(pbr::Sun::OFF);
+            let bound = abandoned.bind_for_view(view.id, changed)?;
+            abandoned.draw_view(bound, &view)?;
+            abandoned.draw_view(bound, &other)?;
+        }
         let mut frame = renderer.begin_frame()?;
         let bound = frame.bind_for_view(view.id, input)?;
         let color = frame.draw_view(bound, &view)?.color;
         let read = frame.graph().readback_image("lighting", color)?;
+        let other_read = if let Some(other) = second {
+            let mut other_input = input;
+            other_input.objects = &objects[..1];
+            let bound = frame.bind_for_view(other.id, other_input)?;
+            let image = frame.draw_view(bound, &other)?.color;
+            let other_output = frame
+                .update::<sashiko_renderer_pbr::pipeline::StandardPipeline>(other.id)
+                .unwrap();
+            assert_eq!(other_output.virtual_page_reuse(), Some(other_lit.is_some()));
+            Some(frame.graph().readback_image("other lighting", image)?)
+        } else {
+            None
+        };
         let id = frame.submit()?.id();
         let mut data = vec![0; 64 * 32 * 8];
-        renderer
+        let mut finished = renderer
             .runtime()
             .wait_for_frame(id, Duration::from_secs(30))?
-            .ok_or("shadow readback timed out")?
-            .readback_into(read, &mut data)?;
+            .ok_or("shadow readback timed out")?;
+        finished.readback_into(read, &mut data)?;
+        if let Some(other_read) = other_read {
+            let mut other = vec![0; data.len()];
+            finished.readback_into(other_read, &mut other)?;
+            let lit = other_lit.get_or_insert_with(|| data.clone());
+            assert!(
+                *lit == other,
+                "second camera acquired the first camera's shadows"
+            );
+        }
         Ok(data)
     };
     let lit = draw(&[], false)?;

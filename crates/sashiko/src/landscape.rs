@@ -23,7 +23,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[cfg(all(windows, feature = "terrain-rendering"))]
 pub mod render;
 #[cfg(all(windows, feature = "terrain-rendering"))]
-pub use render::{TerrainRenderer, TerrainSettings};
+pub use render::{ShadowQuality, TerrainRenderer, TerrainSettings};
 
 #[cfg(feature = "physics")]
 mod collision;

@@ -7,8 +7,7 @@ use crate::{
 };
 
 #[test]
-fn repeated_receivers_respect_material_pose_visibility_and_page_boundaries()
--> Result<(), GraphError> {
+fn repeated_receivers_respect_material_pose_and_page_boundaries() -> Result<(), GraphError> {
     let programs = VirtualShadowPrograms::metadata();
     let mut prep = Preparation::new(std::num::NonZeroUsize::MIN);
     let mut instances = Instances::prepare(&mut prep, &programs, MODELS + 3)?;
@@ -34,31 +33,34 @@ fn repeated_receivers_respect_material_pose_visibility_and_page_boundaries()
         .map(|i| Surface {
             pose: Transform::new([[1., 0., 0., i as f32], [0., 1., 0., 0.], [0., 0., 1., 0.]])
                 .unwrap(),
-            visible: i != 3,
-            material_slot: usize::from((4..7).contains(&i)),
-            material,
+            material_slot: usize::from((3..7).contains(&i)),
             mesh,
-            meshlets: None,
-            casts: false,
         })
         .collect();
     surfaces[7].mesh.first_index = 3;
     surfaces[8].pose = Transform::new([[-1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
     let mut draws = Vec::new();
-    instances.append(&mut graph, &programs, camera, &surfaces, &mut draws)?;
+    instances.append(
+        &mut graph,
+        &programs,
+        camera,
+        &surfaces,
+        &[material; 2],
+        &mut draws,
+    )?;
     assert_eq!(
         draws
             .iter()
             .map(|d| d.draw.instance_count)
             .collect::<Vec<_>>(),
-        [3, 3, 1, 1, MODELS as u32 - 9, 3]
+        [3, 4, 1, 1, MODELS as u32 - 9, 3]
     );
     let offsets = draws
         .iter()
         .filter(|d| d.draw.instance_count > 1)
         .map(|d| d.draw.parameters.words())
         .collect::<Vec<_>>();
-    assert_eq!(offsets, [[0, 0], [3, 0], [6, 0], [0, 0]]);
+    assert_eq!(offsets, [[0, 0], [3, 0], [7, 0], [0, 0]]);
     assert_eq!(draws[2].draw.first_index, 3);
     assert_eq!(draws[3].draw.parameters.words()[12], 1);
     // The final partial page is restarted at zero and its padding is initialized.
@@ -71,8 +73,15 @@ fn repeated_receivers_respect_material_pose_visibility_and_page_boundaries()
     );
     draws.clear();
     let mut unbatched = Instances::prepare(&mut prep, &programs, 0)?;
-    unbatched.append(&mut graph, &programs, camera, &surfaces[..10], &mut draws)?;
-    assert_eq!(draws.len(), 9);
+    unbatched.append(
+        &mut graph,
+        &programs,
+        camera,
+        &surfaces[..10],
+        &[material; 2],
+        &mut draws,
+    )?;
+    assert_eq!(draws.len(), 10);
     assert!(draws.iter().all(|d| d.draw.instance_count == 1));
     Ok(())
 }

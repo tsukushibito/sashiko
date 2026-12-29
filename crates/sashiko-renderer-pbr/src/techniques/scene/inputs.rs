@@ -82,7 +82,7 @@ impl PreparedScene {
             Ok(())
         };
         match (self.config.shadows, frame.sun_shadows) {
-            (Some(_), SunShadows::Virtual(sun)) => {
+            (crate::pbr::DirectionalShadows::Virtual { .. }, SunShadows::Virtual(sun)) => {
                 if self.config.camera_storage == CameraStorage::PreUploaded {
                     return Err(GraphError::invalid_input(
                         "virtual shadow lighting requires a recipe-uploaded camera",
@@ -91,7 +91,7 @@ impl PreparedScene {
                 graph.image_desc(sun.atlas.image())?;
                 graph.image_desc(sun.table.image())?;
             }
-            (Some(settings), SunShadows::Cascades(sources)) => {
+            (crate::pbr::DirectionalShadows::Cascades(settings), SunShadows::Cascades(sources)) => {
                 validate_shadow_sources(graph, sources, shadow_desc(settings))?;
                 for (cascade, source) in sources.into_iter().enumerate() {
                     if let ShadowSource::Render { casters, .. } = source {
@@ -99,7 +99,7 @@ impl PreparedScene {
                     }
                 }
             }
-            (None, SunShadows::Disabled(placeholder)) => {
+            (crate::pbr::DirectionalShadows::Disabled, SunShadows::Disabled(placeholder)) => {
                 graph.image_desc(placeholder.view().image())?;
             }
             _ => {

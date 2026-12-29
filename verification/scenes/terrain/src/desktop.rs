@@ -48,7 +48,7 @@ mod support;
 mod texture_tests;
 use camera::{GrassRoute, Presets};
 use sashiko::landscape::render::{
-    Light, TerrainRenderer, TerrainScene, TerrainSettings, geometry, textures,
+    Light, ShadowQuality, TerrainRenderer, TerrainScene, TerrainSettings, geometry, textures,
 };
 
 const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-validation") {
@@ -61,6 +61,12 @@ const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-valida
 enum Shadows {
     Vsm,
     Off,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum ShadowBudget {
+    Standard,
+    Lightweight,
 }
 
 #[derive(clap::Args)]
@@ -221,7 +227,10 @@ pub(super) struct Options {
     /// Compare real sun shadows under identical lighting. Only for ground surveys.
     #[arg(long, requires = "survey", value_enum)]
     shadows: Option<Shadows>,
-    /// Override the VSM level offset. Zero restores the finest default grid.
+    /// VSM quality. Satoyama defaults to lightweight and other scenes to standard.
+    #[arg(long, value_enum)]
+    shadow_quality: Option<ShadowBudget>,
+    /// Override just the VSM level offset. Zero restores the finest default grid.
     #[arg(long, allow_negative_numbers = true, value_parser = clap::value_parser!(i8).range(-7..=7))]
     virtual_lod_bias: Option<i8>,
     /// Capture a settled dry frame or one frame after two seconds of steady weather.
@@ -665,7 +674,14 @@ fn open(
         ground_source_cache: options.ground_source_cache.clone(),
         extent,
         light,
-        virtual_shadows: options.shadows != Some(Shadows::Off),
+        shadow_quality: (options.shadows != Some(Shadows::Off)).then_some(
+            match options.shadow_quality {
+                Some(ShadowBudget::Lightweight) => ShadowQuality::Lightweight,
+                Some(ShadowBudget::Standard) => ShadowQuality::Standard,
+                None if options.satoyama.is_some() => ShadowQuality::Lightweight,
+                None => ShadowQuality::Standard,
+            },
+        ),
         virtual_lod_bias: options.virtual_lod_bias,
         automatic_exposure: !options.sky_exposure
             && (options.survey.is_none() || options.auto_exposure),

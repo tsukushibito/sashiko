@@ -66,7 +66,7 @@ impl ViewInput {
     }
 }
 use crate::geometry::Bounds;
-pub use shadow::{ShadowSettings, VirtualFallback};
+pub use shadow::{DirectionalShadows, ShadowSettings, VirtualFallback};
 
 impl ViewInput {
     /// The same conservative frustum and cascade clips used during drawing.
@@ -201,7 +201,7 @@ pub(super) fn prepare(
     view: ViewInput,
     sun: Sun,
     bounds: impl Into<Option<Bounds>>,
-    settings: Option<ShadowSettings>,
+    settings: DirectionalShadows,
     environment: [f32; 3],
 ) -> Result<ViewData, GraphError> {
     if environment.into_iter().any(|value| !value.is_finite())
@@ -212,7 +212,7 @@ pub(super) fn prepare(
             "invalid PBR environment parameters",
         ));
     }
-    let shadow = match settings {
+    let shadow = match settings.cascades() {
         Some(settings) => {
             let bounds = bounds.into().ok_or_else(|| {
                 GraphError::invalid_input("directional shadows require scene bounds")
@@ -238,7 +238,7 @@ pub(super) fn prepare(
         -view.pre_exposure
     };
     camera_words[12..15].copy_from_slice(&environment);
-    camera_words[15] = if shadow.is_some() { 1.0 } else { 0.0 };
+    camera_words[15] = if settings.enabled() { 1.0 } else { 0.0 };
     Ok(ViewData {
         matrix: view.clip_matrix(),
         camera_words,
@@ -288,7 +288,7 @@ mod tests {
                 view,
                 Sun::from_rgb_lux([0.3, 0.9, 0.1], [1.; 3]).unwrap(),
                 Bounds::new([-100.; 3], [100.; 3]).unwrap(),
-                Some(ShadowSettings::default()),
+                DirectionalShadows::Cascades(ShadowSettings::default()),
                 [0.; 3],
             )
             .unwrap()
@@ -316,7 +316,7 @@ mod tests {
             input,
             reused,
             Bounds::new([-1.0; 3], [1.0; 3]).unwrap(),
-            Some(ShadowSettings::default()),
+            DirectionalShadows::Cascades(ShadowSettings::default()),
             [0.7, -0.2, 3.0],
         )
         .unwrap();
@@ -370,10 +370,36 @@ mod tests {
         let input = test_perspective([200.0, 500.0]);
         let sun = Sun::from_lux([0.0, 1.0, 0.0], [1.; 3], 1.0).unwrap();
         let bounds = Bounds::new([0.0; 3], [0.0; 3]).unwrap();
-        let view = prepare(input, sun, bounds, None, [0.0; 3]).unwrap();
+        let view = prepare(input, sun, bounds, DirectionalShadows::Disabled, [0.0; 3]).unwrap();
         assert!(view.shadow_matrices().is_none());
         // The disabled shadow flag and all unused cascade fields are zero.
         assert!(view.uniform_bytes()[124..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn virtual_sun_enables_lighting_without_building_cascade_transforms() {
+        let input = test_perspective([1., 500.]);
+        let settings = ShadowSettings {
+            resolution: 1,
+            split_lambda: -1.,
+            ..Default::default()
+        };
+        assert!(settings.validate_cascades().is_err());
+        assert!(settings.validate_virtual().is_ok());
+        let view = prepare(
+            input,
+            Sun::OFF,
+            None,
+            DirectionalShadows::Virtual {
+                settings,
+                programs: (),
+            },
+            [0.; 3],
+        )
+        .unwrap();
+        assert!(view.shadow_matrices().is_none());
+        assert_eq!(view.camera_words[15], 1.);
+        assert!(view.uniform_bytes()[128..].iter().all(|byte| *byte == 0));
     }
 
     #[test]
@@ -385,7 +411,7 @@ mod tests {
                 resolution: 4,
                 ..Default::default()
             }
-            .validate()
+            .validate_cascades()
             .is_err()
         );
     }
@@ -411,7 +437,7 @@ mod tests {
             input,
             sun,
             bounds,
-            Some(ShadowSettings::default()),
+            DirectionalShadows::Cascades(ShadowSettings::default()),
             [0.0; 3],
         )
         .unwrap();
@@ -419,7 +445,7 @@ mod tests {
         let words = bytes.as_chunks::<4>().0;
         assert_eq!(f32::from_le_bytes(words[27]), 1.0);
         assert_eq!(words[108..111], [0.0_f32, -1.0, 0.0].map(f32::to_le_bytes));
-        let disabled = prepare(input, sun, bounds, None, [0.0; 3]).unwrap();
+        let disabled = prepare(input, sun, bounds, DirectionalShadows::Disabled, [0.0; 3]).unwrap();
         assert_eq!(disabled.uniform_bytes()[432..444], bytes[432..444]);
         let first_cascade = data.shadow_matrices().unwrap()[0];
         for [x, z] in [[-2.0, -2.0], [-2.0, 2.0], [2.0, -2.0], [2.0, 2.0]] {

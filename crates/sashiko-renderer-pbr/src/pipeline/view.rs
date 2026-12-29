@@ -107,6 +107,11 @@ impl StandardViewOutput {
     pub fn reused_rectangle_shadows(&self) -> Option<bool> {
         self.rect_updates.as_ref().map(|u| u.rendered_faces() == 0)
     }
+    /// Whether virtual page assignment could consult this view's previous
+    /// ownership table. Dirty tiles can still be redrawn individually.
+    pub fn virtual_page_reuse(&self) -> Option<bool> {
+        self.virtual_updates.as_ref().map(|update| update.reuse)
+    }
     pub fn reused_shadows(&self) -> Option<[bool; pbr::CASCADE_COUNT]> {
         self.updates.as_ref().map(ShadowUpdates::reused)
     }
@@ -276,16 +281,11 @@ impl StandardPipeline {
             ..Default::default()
         };
         aggregate.add_graph_requirements(imports)?;
-        // Runtime registrations for meshes, materials and defaults are shared.
-        // Only transient targets and view Graph declarations repeat per camera.
         for _ in 1..count.get() {
             aggregate.add_graph_requirements(imports)?;
-            if let Some(work) = &self.occlusion {
-                aggregate.add_working_set(work.preparation.working_set())?;
-            }
             aggregate.add_requirements(
-                self.preparation().graph_requirements(),
-                self.recipe.preparation().working_set(),
+                self.per_view.graph_requirements(),
+                self.per_view.working_set(),
             )?;
         }
         preparation.add_alternatives(&[&aggregate])
@@ -464,7 +464,7 @@ impl StandardPipeline {
             &self.connected,
             input.materials,
             &prepared,
-            self.config.shadows.is_some() && self.virtual_shadows.is_none(),
+            self.config.shadows.cascades().is_some(),
             input.lights,
             allow_jobs || self.explicit_scene_jobs,
         )?;
@@ -645,11 +645,13 @@ impl ViewPipeline for StandardPipeline {
         let mut state = StandardViewState::new(
             self.config
                 .shadows
-                .filter(|_| self.virtual_shadows.is_none())
+                .cascades()
                 .map(|_| self.limits.max_shadow_casters),
             self.limits.max_shadowed_rect_lights,
             self.limits.max_shadow_casters,
-            self.virtual_shadows.as_ref().map(|_| self.limits.max_draws),
+            self.virtual_shadows
+                .as_ref()
+                .map(|_| self.limits.max_shadow_casters.min(self.limits.max_draws)),
         );
         state.occlusion = self.occlusion.as_ref().map(|_| Box::default());
         Ok(state)
