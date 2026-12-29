@@ -515,8 +515,7 @@ impl Grove {
 }
 
 struct View {
-    camera: outcrops::Camera,
-    focal: f32,
+    camera: Camera,
     wet: usize,
     seconds: f32,
     wind: Vec2,
@@ -550,8 +549,7 @@ impl Grove {
             return Ok(());
         };
         let view = View {
-            camera: outcrops::Camera::new(lens, extent, sun, None),
-            focal: 0.5 * FOCAL * extent[1] as f32,
+            camera: Camera::new(lens, extent, sun),
             wet: (wet.clamp(0., 1.) * (WET - 1) as f32).round() as usize,
             wind: environment.background.wind,
             seconds: (environment.time.wind as f64 / crate::environment::SECOND as f64) as f32,
@@ -563,7 +561,7 @@ impl Grove {
 
         g.batches.clear();
         let range = |site: &Site| stem_range(site.root, site.tip, view.camera.eye) / site.scale;
-        let close = |site: &Site| range(site) < 0.0045 * view.focal;
+        let close = |site: &Site| range(site) < 0.0045 * view.camera.focal;
         let near = g.sites.iter().filter(|p| close(p)).count();
         let budget = PATCH_LIMIT / near.max(1);
         // Preserve stable motion IDs even when the nearest crown changes.
@@ -611,7 +609,7 @@ impl Grove {
             let depth = distance.min((delta.length() / site.scale).max(0.1));
             let selection = site.history.select(
                 [0.0037, 0.0235 * depth / distance.max(0.001)],
-                view.focal,
+                view.camera.focal,
                 depth,
                 1.,
             );
@@ -704,7 +702,7 @@ impl View {
         let range = (p - self.camera.eye).length() - r;
         // 2.4 mm is the approximate thickness of a typical plate. Keep
         // it fully opaque near the lens and fade it below one pixel.
-        let pixels = 0.0024 * site.scale * self.focal / range.max(0.075);
+        let pixels = 0.0024 * site.scale * self.camera.focal / range.max(0.075);
         ((pixels - 0.78) * 15. / 0.52).clamp(0., 15.).round() as u8 * 17
     }
 }

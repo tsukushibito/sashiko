@@ -1,6 +1,8 @@
 //! Per-instance controls for the standard material and lighting models.
 use crate::{
+    core::graph::GraphError,
     geometry::Transform,
+    instance::MotionId,
     mesh::{MeshHandle, SkinPoseId},
 };
 
@@ -33,17 +35,69 @@ pub enum ShadowUpdate {
     InterleaveFoliage,
 }
 
+/// Stable motion identity for clipped ranges of one rigid mesh at one transform.
+/// Reserve successive instance IDs starting at `first`, including a range at
+/// index zero each frame. Increase the generation when reusing the group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RigidMotion {
+    first: MotionId,
+}
+
+impl RigidMotion {
+    pub fn new(first: MotionId) -> Self {
+        Self { first }
+    }
+
+    /// Give the range a unique draw ID and share the first range's previous
+    /// model. Posed meshes need per-draw motion IDs and exact index ranges.
+    pub fn part(self, mut draw: RenderObject, index: u32) -> Result<RenderObject, GraphError> {
+        if draw.pose.is_some() {
+            return Err(GraphError::invalid_input(
+                "rigid motion requires an unposed mesh",
+            ));
+        }
+        let instance = self
+            .first
+            .instance
+            .checked_add(u64::from(index))
+            .ok_or_else(|| GraphError::invalid_input("motion instance id overflow"))?;
+        draw.surface.rigid_motion = Some(RigidPart {
+            instance,
+            generation: self.first.generation,
+            index,
+        });
+        Ok(draw.with_motion(MotionId {
+            instance,
+            ..self.first
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RigidPart {
+    instance: u64,
+    generation: u32,
+    index: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SurfaceInstance {
     pub character: crate::material::CharacterControls,
     pub lightmap: Option<StaticPlacement>,
     pub indirect_shadow_source: IndirectShadowSource,
-    /// Stable draw sharing this rigid instance's mesh and transform.
-    /// Use for camera-clipped ranges of one object when the cut changes
-    /// each frame. Every draw still needs its own unique motion id. The
-    /// anchor must also point to itself. Posed meshes keep exact ranges.
-    pub motion_anchor: Option<crate::instance::MotionId>,
+    rigid_motion: Option<RigidPart>,
     pub shadow_update: ShadowUpdate,
+}
+
+impl SurfaceInstance {
+    pub(crate) fn rigid_group(&self, id: MotionId) -> Option<MotionId> {
+        // Reassigning a generic instance's motion ID detaches the part.
+        let part = self.rigid_motion?;
+        (part.instance == id.instance && part.generation == id.generation).then_some(MotionId {
+            instance: part.instance - u64::from(part.index),
+            ..id
+        })
+    }
 }
 
 pub type RenderObject = crate::instance::Instance<SurfaceInstance>;

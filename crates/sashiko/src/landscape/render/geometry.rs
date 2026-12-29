@@ -4,6 +4,8 @@ use super::*;
 use crate::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer_pbr::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
+mod camera;
+pub(super) use camera::Camera;
 mod cover;
 mod current;
 mod sediment;
@@ -16,13 +18,15 @@ pub(super) use structures::{structures, surround};
 pub(super) use woodland::Source as WoodlandSource;
 pub use woodland::{Woodland, WoodlandCounts};
 mod outcrops;
-pub(super) use outcrops::Camera;
 mod region;
 pub use outcrops::{Outcrops, RockDraws};
 pub use region::AtlasStats;
 pub(super) use region::{Region, RegionOptions};
 pub(super) mod mineral;
 pub use cover::{Cover, Models};
+
+/// Shared by the indirect meadow and instanced crowns in the foliage light pass.
+pub(super) const FOLIAGE_FILL_NITS: [f32; 3] = [0.045, 0.055, 0.066];
 
 /// Group compatible instances without allocating or disturbing the
 /// depth order inside one mesh and material.
