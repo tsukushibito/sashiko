@@ -89,6 +89,13 @@ Graph ごとに一度だけ `begin(graph.graph_id())` を呼ぶ。`Geometry::wit
 露出の読み戻し情報を `T` に保持する。転送や別のビューの結果は消費しない。
 画像の提示待ちと提示側が保持する画像の寿命は描画の完了と別に扱う。
 
+Windows の Vulkan と D3D12 では `WindowPresenter` と PBR の `WindowRenderer` に
+`set_frame_pacing(Some(timeout))` を指定すると、描画の提出後に前の提示の返却を待つ。
+描画の並行数は維持する。期限切れは `NotReady` で画像を保持するので、イベントを処理してから同じ画像の提示を再試行する。
+`Duration::ZERO` は完了確認だけを行う。既定の `None` は追加の待ちを行わない。
+`WindowPresenter::last_pacing_wait` は直近の `present_frame` 1 回の待ち時間を返す。
+直接の `Runtime::present` には適用しない。[固定更新と表示時刻](game-engine.md#固定更新と表示時刻)も参照。
+
 ### WebGPU の Canvas
 
 [`frames::browser`](../../crates/sashiko-renderer/src/frames/browser.rs) は

@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU32, time::Duration};
 
+mod clock;
+pub use clock::FrameClock;
+
 /// Window presentation is independent of update numbers. A host advances this
 /// driver once per update batch and may retry presenting the resulting state.
 pub struct App<G> {
@@ -19,6 +22,12 @@ impl<G> App<G> {
             remainder: 0,
             updates: 0,
         }
+    }
+
+    /// Create an independent clock for interpolated frames at this update rate.
+    /// Use its counts with [Self::advance] in place of [Self::elapsed_ticks].
+    pub fn frame_clock(&self, max_ticks: NonZeroU32) -> FrameClock {
+        FrameClock::new(self.rate, max_ticks)
     }
 
     /// Carry fractional updates without rounding the duration of one tick.

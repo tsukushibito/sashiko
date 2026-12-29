@@ -25,6 +25,9 @@ pub enum WindowReadiness {
 pub struct WindowPresenter {
     inner: WindowPresenterInner,
     pending_image: Option<super::ManagedImage>,
+    present_attempted: bool,
+    pacing_budget: Option<Duration>,
+    pacing_wait: Duration,
     runtime_id: u64,
     closed: bool,
 }
@@ -162,6 +165,9 @@ impl WindowPresenter {
         Self {
             inner,
             pending_image: None,
+            present_attempted: false,
+            pacing_budget: None,
+            pacing_wait: Duration::ZERO,
             runtime_id: runtime.image_releases.runtime_id,
             closed: false,
         }

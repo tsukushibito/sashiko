@@ -546,6 +546,10 @@ cargo xtask test --release -p sashiko-renderer-core --test host_windows --no-def
 cargo xtask test --release -p sashiko-renderer-core --test host_windows --no-default-features --features vulkan,d3d12,presentation -- --ignored --test-threads=1
 ```
 
+提示間隔の試験は同じコマンドの `--test host_windows` を `--test frame_pacing` に替え、`--ignored` の後に `--nocapture` を加えます。
+描画 2 枠のまま、既定・待ち時間ゼロ・期限付きの順に切り替え、再試行中の画像の保持と各 GPU 提出の一度だけの回収を確認します。
+DXGI が非表示の窓への提示を受理しない場合も、未受理の要求を取り消して回収を検査します。表示可能なデスクトップでは各 API の `presents accepted` も全件であることを確認します。
+
 既存のVulkan WSI受入も保持します。同じsourceの再present、取得後取消、旧世代の保持、
 複数pendingと保持readback、全owner返却を通常frameのメモリ窓まで確認する試験です。
 

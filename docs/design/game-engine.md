@@ -365,6 +365,26 @@ host.run();
 [Watercolor Lab の組み込み例](../../verification/scenes/watercolor/web/lab.js)では、
 アプリが再生時刻、カメラ、画材の設定と UI を受け持つ。
 
+### 固定更新と表示時刻
+
+経過した整数回だけ進めるホストは従来どおり `App::elapsed_ticks` を使う。
+直近の 2 状態を補間して表示する場合は、同じ更新頻度で独立した時計を一つ作る。
+
+```rust
+let mut clock = app.frame_clock(max_ticks); // NonZeroU32、1 枚で追いつく上限
+clock.set_refresh(refresh_millihertz); // Option<u32>、画面の変更時にも設定する
+presenter.set_frame_pacing(clock.presentation_budget());
+// 新しい画像ごとに、休止中を除く前回の開始からの時間を渡す。
+let count = clock.advance(elapsed);
+app.advance(count, next_input, update);
+let previous_weight = clock.previous_weight();
+```
+
+更新頻度との差がその 1/120 以内なら画面の 1 周期ずつ進め、通常は実時間からの遅れを 1 tick、先行を 1.25 tick までに抑える。
+不明な周期や範囲外では実時間を使う。長い停止で上限を超えた分は次の画像以降に繰り越す。
+更新回数は描画時刻まで切り上げ、直前の状態を `previous_weight`、最新の状態を `1 - previous_weight` の割合で描く。整数 tick では最新だけを使う。
+提示を再試行するときは時計も入力も進めない。次の新しい画像で再試行中の時間も含める。
+
 <a id="fixed-input"></a>
 
 ### 固定更新の入力

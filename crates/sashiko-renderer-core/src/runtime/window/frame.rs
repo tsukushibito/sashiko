@@ -5,6 +5,7 @@ use crate::{
     graph::{CompiledGraph, ImageDesc, ImageHandle, ResourceDesc, SampleCount},
     runtime::{ExecutionError, FrameSubmission, Runtime},
 };
+use std::time::{Duration, Instant};
 
 fn check_display(desc: ImageDesc) -> Result<(), ExecutionError> {
     if desc.format != ImageFormat::Rgba8Unorm
@@ -90,6 +91,22 @@ impl WindowPresenter {
     /// Runtime maintenance; an imported target retains its caller ownership.
     pub fn discard_frame(&mut self) {
         self.pending_image = None;
+        self.present_attempted = false;
+    }
+
+    /// Limit queued frame presentation to one outstanding present. Each
+    /// [Self::present_frame] attempt waits up to this budget for the preceding
+    /// presentation to retire, after submitting the new graph. Zero polls once.
+    /// None (default) uses the configured presentation capacity without waiting.
+    /// Direct [Runtime::present] calls are unaffected.
+    pub fn set_frame_pacing(&mut self, budget: Option<Duration>) {
+        self.pacing_budget = budget;
+    }
+
+    /// Time spent waiting for the previous presentation on the most recent
+    /// [Self::present_frame] attempt, including a timed-out attempt.
+    pub fn last_pacing_wait(&self) -> Duration {
+        self.pacing_wait
     }
 
     /// Present a queued image. NotReady (including temporary GPU backpressure)
@@ -100,12 +117,26 @@ impl WindowPresenter {
         &mut self,
         runtime: &mut Runtime,
     ) -> Result<PresentOutcome, ExecutionError> {
+        self.pacing_wait = Duration::ZERO;
         let image = self
             .pending_image
             .as_ref()
             .ok_or_else(|| ExecutionError::invalid("no queued display image"))?
             .snapshot()
             .clone();
+        // Once we reach the backend it may own a blit for this very image.
+        // Waiting for idle again would cancel DXGI's unaccepted retry.
+        if !self.present_attempted
+            && let Some(budget) = self.pacing_budget
+        {
+            let start = Instant::now();
+            let ready = self.wait_idle(budget)?;
+            self.pacing_wait = start.elapsed();
+            if !ready {
+                return Ok(PresentOutcome::NotReady);
+            }
+        }
+        self.present_attempted = true;
         let outcome = match runtime.present(self, &image) {
             Err(error)
                 if error

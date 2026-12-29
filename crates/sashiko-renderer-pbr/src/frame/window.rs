@@ -732,6 +732,12 @@ impl WindowRenderer {
         self.presenter.take_profile()
     }
 
+    /// Optionally wait for the previous presentation after graph submission.
+    /// On timeout the next draw retries the pending image without rebuilding it.
+    pub fn set_frame_pacing(&mut self, budget: Option<Duration>) {
+        self.presenter.set_frame_pacing(budget);
+    }
+
     /// Requested mode, including a change pending preparation.
     pub fn present_mode(&self) -> Option<PresentMode> {
         self.presenter.present_mode()
