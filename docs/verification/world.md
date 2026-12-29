@@ -2077,6 +2077,15 @@ Vulkan の同期なしでは雨天と雨天 DDGI で超過が増えた。前後�
 全 131,072 ビットを CPU で求めた範囲と照合した。レベル境界の直前と一致、最大の正の LOD バイアス、
 親への割り当て、距離外も確認した。`virtual_page_requests` と `shadow_meshlets` は
 両 API の release ビルドで `development-validation` の有無にかかわらず合格した。
+[渓流の受光深度の変更](vegetation.md#rain-stream-budget)に合わせ、
+[ページ要求の実機試験](../../crates/sashiko-renderer-pbr/tests/virtual_shadow.rs)では
+バイアス −2 と −7 で格子外になる画素、原点のスナップ前後、法線オフセットだけが境界をまたぐ画素を追加した。
+全段要求と軽量要求を別々に CPU の期待マスクと照合する。軽量でも最終段への短絡は
+オフセットを含めて収まる段を見つけてから行う。
+[影用メッシュレットの実機試験](../../crates/sashiko-renderer-pbr/tests/pbr_gpu/shadow_meshlets.rs)では
+深度の共有、軽量要求、GPU スキニングをそれぞれ切り替え、同じ受光面の色を比較する。
+同じ解像度の 2 台目には影を落とす物体を渡さず、1 台目だけのカットや投影物の増減を経ても
+2 台目が自分のページを再利用し、色が変化しないことを検査する。
 
 前後を `--shots` で撮影し、旧版も再撮影した。晴天は `--scene terrain-rain --dry`、
 雨天 DDGI は `--scene terrain-rain-gi` とし、ともに `--grass-route --all-frames` を使用。
