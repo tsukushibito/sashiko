@@ -132,6 +132,7 @@ struct BrdfInputs {
     float3 view;
     float3 f0;
     float3 diffuse_color;
+    float material_visibility;
 };
 
 BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
@@ -145,7 +146,20 @@ BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
     result.f0 = lerp(0.04, surface.base_color, surface.metallic);
 #endif
     result.diffuse_color = surface.base_color * (1.0 - surface.metallic);
+    result.material_visibility = surface.occlusion;
     return result;
+}
+
+// Local cavities block grazing reflections more than normal ones. Approximate
+// their opening with a linear ramp in projected solid angle (sin² elevation).
+// Its cosine-weighted mean is the material visibility. Broad lobes approach
+// that mean. A perturbed normal on a solid must not see through its horizon.
+float specular_visibility(float opening, float elevation, float roughness) {
+    float a = saturate(opening);
+    float h = saturate(elevation);
+    float slope = a * (1. - a) * (1. - roughness * roughness);
+    float horizon = saturate(1. + elevation);
+    return (a + slope * (2. * h * h - 1.)) * horizon * horizon;
 }
 
 #ifdef POST_SURFACE
@@ -193,7 +207,8 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 l = unit_or(camera.light_direction.xyz, n);
     float3 h = unit_or(v + l, n);
     float nl = max(dot(n, l), 0.0);
-    float nv = max(dot(n, v), 0.0);
+    float signed_nv = dot(n, v);
+    float nv = max(signed_nv, 0.0);
     float nh = max(dot(n, h), 0.0);
     float vh = max(dot(v, h), 0.0);
     float3 f0 = brdf_inputs.f0;
@@ -229,12 +244,12 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     bool blade = surface.grass_kind != 0u;
     bool plume = surface.grass_kind == GRASS_PLUME;
     if (surface.woodland != 0u) {
-        // Average projected area over a lobe of leaf inclinations. A
-        // canopy normal can be beyond the silhouette of the visible
-        // leaf. Its N.V must not create an unbounded grazing highlight.
+        // A two-sided spray keeps its outward normal for transmission.
+        // Integrate its unsigned viewing cosine over the leaf inclinations.
+        // Clamping before squaring makes every reverse face grazing.
         bool clump = surface.woodland == 2u;
         float cone = clump ? .47 : .36;
-        nv = sqrt(lerp(cone * cone, 1., saturate(nv * nv)));
+        nv = sqrt(lerp(cone * cone, 1., saturate(signed_nv * signed_nv)));
         float cosine = dot(n, l);
         nl = .5 * (cosine + sqrt(cosine * cosine + cone * cone));
         diffuse_color *= 1. - .24 * surface.transmission;
@@ -245,8 +260,8 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         // Fresnel tends to unity on a smooth sheet at grazing
         // incidence. Only a fraction of a spray can reflect in that
         // direction. Wet individual leaves keep the sharper response.
-        f90 = lerp(1., clump ? .12 : .22, smoothstep(.28,.73,roughness));
-        f0 *= (clump ? .51 : .79) * lerp(.47, 1., surface.occlusion);
+        f90 = lerp(clump ? .36 : .78, clump ? .12 : .22, smoothstep(.31,.73,roughness));
+        f0 *= clump ? .51 : .79;
     }
     if (blade) {
         // A waxy blade transmits part of its diffuse response. A panicle
@@ -315,9 +330,15 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
 #else
         float3 split_sum = f0 * brdf.x + f90 * brdf.y;
 #endif
+        // Keep the same receiver response for environment, probes and SSR.
+        // Thin clusters see both sides; their raster plane only biases shadows.
+        float elevation = surface.leaf_cluster ? nv : dot(surface.geometric_normal, reflected);
+        float access = specular_visibility(brdf_inputs.material_visibility, elevation, roughness);
 #ifdef SASHIKO_LEAF_CARDS
-        if (blade) split_sum *= 1. - .36 * surface.overhead;
+        // The blade model already accounts for its unresolved neighbours.
+        if (blade) access = 1. - .36 * surface.overhead;
 #endif
+        split_sum *= access;
         if (camera.shadow_bias.w == 17.0)
             return indirect_diffuse + scene_reflection.rgb * split_sum;
         float3 reflection_fallback = prefiltered * environment_strength * (1.0-scene_reflection.a) + scene_reflection.rgb;

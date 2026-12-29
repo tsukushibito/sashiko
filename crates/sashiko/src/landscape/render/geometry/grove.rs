@@ -14,6 +14,9 @@ use sashiko_renderer_pbr::{
 };
 
 const PARTS: usize = 4;
+// Root, bole, limb, raised plate and exposed wood. Only the needle
+// clusters use a masked foliage material.
+const BARK_SURFACES: usize = 5;
 const LEVELS: usize = 3;
 const WET: usize = 3;
 const PATCH_LIMIT: usize = TREE_LIMIT;
@@ -258,19 +261,6 @@ fn descriptions(skin: &Skin) -> Result<[ImageDesc; 3]> {
     Ok([color, linear, linear].map(|d| d.with_mip_levels(mips)))
 }
 
-// Reuse the stem AO material for plates. Linear sampling between the two
-// texel centres decodes their interpolated vertex visibility in alpha.
-const PLATE_RAMP: [u8; 8] = [128, 128, 0, 0, 128, 128, 0, 255];
-
-fn contact_mesh(mesh: &crate::vegetation::Mesh, chart: &[[f32; 2]]) -> Result<MeshData> {
-    let vertices = mesh
-        .vertices
-        .iter()
-        .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(MeshData::surface_uv1(&vertices, chart, &mesh.indices)?)
-}
-
 impl Grove {
     pub(in crate::landscape::render) fn begin_plan(&mut self, previous: Option<u64>, current: u64) {
         if let Some(p) = &mut self.prepared {
@@ -287,7 +277,7 @@ impl Grove {
     pub(in crate::landscape::render) fn reserve_contact(
         materials: &mut Materials,
         graph: &ir::MaterialGraph,
-    ) -> Result<[[MaterialHandle; WET]; 4]> {
+    ) -> Result<[[MaterialHandle; WET]; BARK_SURFACES]> {
         let mut row = || -> Result<_> {
             Ok([
                 materials.reserve_pbr(graph.clone())?,
@@ -295,7 +285,7 @@ impl Grove {
                 materials.reserve_pbr(graph.clone())?,
             ])
         };
-        Ok([row()?, row()?, row()?, row()?])
+        Ok([row()?, row()?, row()?, row()?, row()?])
     }
     pub(in crate::landscape::render) const MESHES: usize = PARTS * LEVELS + 4;
     pub(in crate::landscape::render) fn prepare(
@@ -305,7 +295,7 @@ impl Grove {
         materials: &mut Materials,
         rocks: &Outcrops,
         opaque: MaterialHandle,
-        contact: [[MaterialHandle; WET]; 4],
+        contact: [[MaterialHandle; WET]; BARK_SURFACES],
     ) -> Result<Self> {
         let Source {
             mut tree,
@@ -335,7 +325,7 @@ impl Grove {
         for skin in &detail.skins {
             images.extend(descriptions(skin)?);
         }
-        let ramp = ImageDesc::rgba8(2, 1);
+        let ramp = bark::ramp();
         let bed = descriptions(&detail.skins[1])?[1];
         images.extend([ramp, bed]);
         if r.replace_asset_reservations("grove", &[], &images, &[Default::default()])?
@@ -344,10 +334,11 @@ impl Grove {
             return Err("tree upload requires an idle renderer".into());
         }
         let mut owners = vec![
-            textures::upload_group(r, ramp, &PLATE_RAMP, "grove")?,
+            textures::upload_group(r, ramp, &bark::RAMP, "grove")?,
             textures::upload_group(r, bed, &detail.stem_visibility, "grove")?,
         ];
         let mut levels: Vec<Vec<Piece>> = Vec::new();
+        let hull = bark::Hull::new(&tree.canopy)?;
         let mut bark = None;
         let mut wood = None;
         for (i, skin) in detail.skins.iter().enumerate() {
@@ -359,11 +350,11 @@ impl Grove {
                 let [a, b, c] = [&owners[first], &owners[first + 1], &owners[first + 2]];
                 // Baked root and stem store the opening fraction for AO
                 // in the alpha channel of the normal map.
-                if !(2..PARTS).contains(&i) {
-                    let (row, opening) = if i < 2 {
-                        (i, b)
-                    } else {
-                        (2 + i - PARTS, &owners[i - PARTS])
+                if i != 3 {
+                    let (row, opening) = match i {
+                        0 | 1 => (i, b),
+                        2 => (i, &owners[0]),
+                        _ => (i - 1, &owners[i - PARTS]),
                     };
                     let h = contact[row][wet];
                     materials.bind_pbr(
@@ -388,7 +379,7 @@ impl Grove {
                         h,
                         ir::Scope::Instance,
                         "rough",
-                        &[1. - 0.66 * film],
+                        &[1. - 0.66 * bark::FILM * film],
                     )?;
                     materials.set_parameter(
                         h,
@@ -401,23 +392,12 @@ impl Grove {
                 let mut layer = LeafCluster::new(
                     textures::fixed(a)?,
                     textures::fixed(b)?,
-                    if i == 3 {
-                        crate::vegetation::cooked::ALPHA_CUTOFF as f32
-                    } else {
-                        0.5
-                    },
+                    crate::vegetation::cooked::ALPHA_CUTOFF as f32,
                 );
                 layer.fill_nits = [0.04, 0.05, 0.06];
-                if i == 3 {
-                    let darken = 1. - 0.13 * wet as f32;
-                    layer.tint = [darken, darken, darken, 1.];
-                    return Ok(materials.insert_pbr(layer.needles(textures::fixed(c)?)?));
-                }
-                Ok(materials.insert_pbr(layer.blade(
-                    textures::fixed(c)?,
-                    wet as f32 / (WET - 1) as f32,
-                    0,
-                )?))
+                let darken = 1. - 0.13 * wet as f32;
+                layer.tint = [darken, darken, darken, 1.];
+                Ok(materials.insert_pbr(layer.needles(textures::fixed(c)?)?))
             };
             let mut make = make;
             let surfaces = [make(0)?, make(1)?, make(2)?];
@@ -426,7 +406,7 @@ impl Grove {
                     Ok(Piece {
                         mesh: meshes.create(match uv1 {
                             None => m.render_mesh()?,
-                            Some(chart) => contact_mesh(m, chart)?,
+                            Some(chart) => bark::surface(m, chart)?,
                         })?,
                         triangles: m.indices.len() / 3,
                         surfaces,
@@ -438,6 +418,8 @@ impl Grove {
                     if i < 2 {
                         let chart: Vec<_> = m.vertices.iter().map(|v| v.uv).collect();
                         group.push(piece(m, Some(&chart))?);
+                    } else if i == 2 {
+                        group.push(piece(m, Some(&bark::under_canopy(m, &hull)))?);
                     } else {
                         group.push(piece(m, None)?);
                     }
@@ -452,7 +434,7 @@ impl Grove {
                 let chart: Vec<_> = detail
                     .plate_visibility
                     .iter()
-                    .map(|&v| [0.25 + v as f32 / 510., 0.5])
+                    .map(|&v| bark::uv(f32::from(v) / 255.))
                     .collect();
                 bark = Some(piece(&detail.bark.mesh, Some(&chart))?);
             }

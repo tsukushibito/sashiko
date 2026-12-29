@@ -1,6 +1,6 @@
-//! A tree's local skyline in world space. For the far field only, fade
-//! this in where VSM stops resolving adjoining trees. A fixed world
-//! direction never enters the atlas or the material textures.
+//! A tree's local skyline in world space. Sky exposure affects water and
+//! ambient light at every distance. Only the direct beam takes over from
+//! VSM in the far field.
 use super::{BTreeMap, SHADOW_DISTANCE, Site, Vec3};
 use std::f32::consts::TAU;
 
@@ -128,7 +128,7 @@ impl Horizon {
         // Project a range of shoot heights, not a binary sun test.
         let sun = smooth(0.53 + (h - beam.elevation) * 2.49) * smooth(h * 4.);
         [
-            (f32::from(self.sky) * weight * 0.86).round() as u8,
+            (f32::from(self.sky) * 0.86).round() as u8,
             (255. * weight * sun).round() as u8,
         ]
     }
@@ -165,7 +165,8 @@ mod tests {
         let shade = forest.cover(&toward, 200.);
         assert!(shade[0] > 0 && shade[1] > 225);
         assert_eq!(forest.cover(&gap, 200.), [shade[0], 0]);
-        assert_eq!(forest.cover(&toward, 10.), [0, 0]);
+        assert_eq!(forest.cover(&toward, 10.), [shade[0], 0]);
+        assert_eq!(forest.cover(&gap, 0.), [shade[0], 0]);
         assert!(forest.cover(&toward, 64.)[1] < shade[1]);
         assert!(forest.cover(&Beam::new(Some(Vec3::Y)), 200.)[1] < shade[1]);
     }

@@ -313,31 +313,20 @@ pub struct Woodland {
     pub counts: WoodlandCounts,
 }
 
-/// Bark uses its original UV chart for both texture channels. Only the
-/// LOD 2 branches are large enough to benefit from partitioning for VSM.
+/// Only the LOD 2 branches are large enough to benefit from partitioning for VSM.
 /// Cull the small stem and light-facing crown as whole instances.
-enum Surface {
-    Bark,
-    BranchShadow,
-}
-fn surface(mesh: &Mesh, kind: Surface) -> Result<MeshData> {
+fn branch_shadow(mesh: &Mesh) -> Result<MeshData> {
     use sashiko_renderer_pbr::mesh::ShadowPartition::Labels;
     let vertices = mesh
         .vertices
         .iter()
         .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(match kind {
-        Surface::Bark => {
-            let chart: Vec<_> = mesh.vertices.iter().map(|v| v.uv).collect();
-            MeshData::surface_uv1(&vertices, &chart, &mesh.indices)?
-        }
-        Surface::BranchShadow => MeshData::surface_with_shadow_meshlets(
-            &vertices,
-            &mesh.indices,
-            Labels(&pages::branch_groups(mesh)),
-        )?,
-    })
+    Ok(MeshData::surface_with_shadow_meshlets(
+        &vertices,
+        &mesh.indices,
+        Labels(&pages::branch_groups(mesh)),
+    )?)
 }
 
 impl Woodland {
@@ -371,6 +360,7 @@ impl Woodland {
             return Ok(Self::default());
         };
         let mut images = TreeMap::ALL.map(TreeMap::description).repeat(banks.len());
+        images.push(bark::ramp());
         images.extend(Canopy::descriptions().repeat(models.len()));
         if renderer
             .replace_asset_reservations("woodland", &[], &images, &[Default::default()])?
@@ -379,6 +369,12 @@ impl Woodland {
             return Err("woodland upload requires an idle renderer".into());
         }
         let mut owners = Vec::with_capacity(images.len());
+        owners.push(textures::upload_group(
+            renderer,
+            bark::ramp(),
+            &bark::RAMP,
+            "woodland",
+        )?);
         let mut atlas = Vec::new();
         for (bytes, handles) in banks.into_iter().zip(handles.bark) {
             let first = owners.len();
@@ -392,15 +388,13 @@ impl Woodland {
             }
             let texture = |map: TreeMap| owners[first + map as usize].snapshot().clone().into();
             let mut make = |bark: MaterialHandle, wet: f32| -> Result<_> {
-                // The branching design has no separate bark plates. Use
-                // the full opening in normal.a for the shared AO curve.
                 materials.bind_pbr(
                     bark,
                     &[
                         ("grain", texture(TreeMap::Bark)),
                         ("normal", texture(TreeMap::BarkNormal)),
                         ("orm", texture(TreeMap::BarkOrm)),
-                        ("contact", texture(TreeMap::BarkNormal)),
+                        ("contact", textures::fixed(&owners[0])?),
                     ],
                 )?;
                 materials.set_parameter(
@@ -415,11 +409,14 @@ impl Woodland {
                     "relief",
                     &[0.65 - 0.12 * wet],
                 )?;
-                materials.set_parameter(bark, ir::Scope::Instance, "rough", &[1. - 0.55 * wet])?;
+                materials.set_parameter(
+                    bark,
+                    ir::Scope::Instance,
+                    "rough",
+                    &[1. - 0.55 * bark::FILM * wet],
+                )?;
                 let mut leaf = recipe::foliage_material(TreeMap::FOLIAGE.map(texture));
                 leaf.fill_nits = FOLIAGE_FILL_NITS;
-                let k = 1. - 0.22 * wet;
-                leaf.tint = [k, k, k, 1.];
                 Ok(materials.insert_pbr(leaf.sprays(wet)?))
             };
             let leaves = [
@@ -472,12 +469,14 @@ impl Woodland {
                 pages::Pages::bark(&volumes.wood),
             ]);
             let mut group = Vec::new();
+            let hull = bark::Hull::new(&m.canopy)?;
+            let covered = |mesh: &Mesh| bark::surface(mesh, &bark::under_canopy(mesh, &hull));
             for lod in 0..3 {
                 for (i, part) in m.parts.iter().enumerate() {
                     let mesh = &part.levels[lod];
                     let vertex = match (i, lod) {
-                        (0, _) => surface(mesh, Surface::Bark)?,
-                        (1, 2) => surface(mesh, Surface::BranchShadow)?,
+                        (0, _) => covered(mesh)?,
+                        (1, 2) => branch_shadow(mesh)?,
                         _ => mesh.render_mesh()?,
                     };
                     group.push(Piece {
@@ -500,8 +499,6 @@ impl Woodland {
                     textures::fixed(&owners[first])?,
                     textures::fixed(&owners[first + 1])?,
                 ]);
-                let k = 1. - 0.22 * wet;
-                leaf.tint = [k, k, k, 1.];
                 leaf.fill_nits = FOLIAGE_FILL_NITS;
                 Ok(materials.insert_pbr(leaf.crown_view(wet)?))
             };
@@ -512,7 +509,7 @@ impl Woodland {
                 m.canopy.height(),
             ));
             group.push(Piece {
-                mesh: meshes.create(surface(&volumes.wood, Surface::Bark)?)?,
+                mesh: meshes.create(covered(&volumes.wood)?)?,
                 triangles: volumes.wood.indices.len() / 3,
                 materials: atlas[key][0],
             });
@@ -525,7 +522,7 @@ impl Woodland {
             }
             let stem = facets::stem(&m.parts[0].levels[2]);
             group.push(Piece {
-                mesh: meshes.create(surface(&stem, Surface::Bark)?)?,
+                mesh: meshes.create(covered(&stem)?)?,
                 triangles: stem.indices.len() / 3,
                 materials: atlas[key][0],
             });

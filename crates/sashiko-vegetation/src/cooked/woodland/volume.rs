@@ -5,7 +5,7 @@ use super::facets;
 use crate::{Error, Mesh, Vec3, Vertex, grass::blade::tangent_frame, model::Canopy};
 mod hull;
 mod tips;
-use hull::Hull;
+pub use hull::Hull;
 
 /// Append a single broadleaf or its replacement shoot. Keep the vertices
 /// in petiole/right/left order for later reductions. Select the front of

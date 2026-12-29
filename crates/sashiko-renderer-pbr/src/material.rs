@@ -231,7 +231,9 @@ impl LeafCluster {
     }
     /// Broadleaf or cedar sprays. The lower half contains compound
     /// shoots with straight, area-filtered alpha. Both halves use the
-    /// outward canopy normal on either side and a water film on wet leaves.
+    /// outward canopy normal on either side. Supply dry colour and tint.
+    /// `film` is the exposed wetness (0..=1). The shader adjusts it for
+    /// inclination, local cavities and neighbouring crowns.
     pub fn sprays(self, film: f32) -> Result<PbrMaterial, GraphError> {
         if !(0.0..=1.0).contains(&film) {
             return Err(GraphError::invalid_input("invalid spray wetness"));
@@ -240,6 +242,8 @@ impl LeafCluster {
     }
     /// A depth-fitted, area-filtered view of the complete crown. Its
     /// coverage has the same meaning on every tile and at every mip.
+    /// Uses the dry tint and exposed wetness convention of [Self::sprays]
+    /// with a mean inclination independent of the selected view.
     pub fn crown_view(self, film: f32) -> Result<PbrMaterial, GraphError> {
         if !(0.0..=1.0).contains(&film) {
             return Err(GraphError::invalid_input("invalid crown wetness"));

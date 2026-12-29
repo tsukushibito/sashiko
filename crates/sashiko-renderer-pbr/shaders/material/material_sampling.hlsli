@@ -136,8 +136,15 @@ void sample_terrain(float2 uv, float2 dx, float2 dy,
     roughness = saturate(roughness * inv);
 }
 
+// The two independent losses share the instance word with LOD and parity.
+// Protruding tips see more of the sky above an adjoining crown.
+float2 crown_cover(uint flags, float cavity) {
+    float2 blocked = float2((flags >> 11u) & 127u, (flags >> 18u) & 127u) / 127.;
+    return blocked * (1. - .62 * smoothstep(.61, 1., cavity));
+}
+
 MaterialSample sample_material(
-    float3 world_normal, float4 world_tangent, float2 texcoord, bool front_facing
+    float3 world_normal, float4 world_tangent, float2 texcoord, bool front_facing, uint flags
 #ifdef SASHIKO_COMPUTE_MATERIAL
     , float2 dx, float2 dy
 #endif
@@ -190,6 +197,7 @@ MaterialSample sample_material(
     float3 mapped;
     result.surface.leaf_cluster = leaf;
     result.surface.transmission = 0.0;
+    MaterialFrame frame = material_frame(world_normal, world_tangent, true);
     [branch]
     if (result.surface.leaf_cluster) {
         // The canopy recipe needs only the two leaf textures.
@@ -208,13 +216,23 @@ MaterialSample sample_material(
             result.surface.needle = float4(axes.xyz*2.-1.,axes.w);
             result.surface.roughness = .68;
         } else if (SASHIKO_LEAF_MODE == BRANCH_CARD || SASHIKO_LEAF_MODE == CROWN_VIEW) {
-            float film = material.metallic_roughness_occlusion_cutoff.x;
             bool stand = SASHIKO_LEAF_MODE == CROWN_VIEW;
             result.surface.woodland = stand ? 2u : 1u;
+            // Use the dry, outward normal. Neither the camera-facing side
+            // nor today's sun direction determines which leaves catch rain.
+            // A whole-crown view represents a distribution of inclinations.
+            float up = frame.t.y * mapped.x + frame.b.y * mapped.y + frame.n.y * mapped.z;
+            float catchment = stand ? .65 : saturate(.6 + .7 * up);
+            float cavity = result.surface.occlusion;
+            float sky = (1. - crown_cover(flags, cavity).x) * smoothstep(.32, .92, cavity);
+            // Some water reaches the underside by runoff and wind.
+            float film = material.metallic_roughness_occlusion_cutoff.x
+                       * lerp(.32, 1., catchment * lerp(.35, 1., sky));
+            result.surface.base_color *= 1. - .22 * film;
             // Lignified stems transmit almost no light. Their rougher
             // rind retains more relief under a water film than a leaf.
             float leafiness = smoothstep(.016, .092, detail.w);
-            float spray = lerp(lerp(.88, .60, film), lerp(.73, .34, film), leafiness);
+            float spray = lerp(lerp(.88, .60, film), lerp(.73, .38, film), leafiness);
             result.surface.roughness = stand ? lerp(.84, .60, film) : spray;
             mapped.xy *= 1.0 - (stand ? .07 : .17) * film;
         } else if (SASHIKO_LEAF_MODE != LEAF_CLUSTER) {
@@ -233,7 +251,6 @@ MaterialSample sample_material(
         result.surface.emissive = 0.0;
     }
     result.surface.diffuse_roughness = result.surface.roughness;
-    MaterialFrame frame = material_frame(world_normal, world_tangent, true);
     result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
     float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides.

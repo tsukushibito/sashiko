@@ -4,6 +4,7 @@ use super::*;
 use crate::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer_pbr::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
+mod bark;
 mod camera;
 pub(super) use camera::Camera;
 mod cover;

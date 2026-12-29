@@ -4,6 +4,8 @@
 mod display;
 #[path = "../../../sashiko-renderer/examples/support/output_assets.rs"]
 mod output_assets;
+#[path = "meadow/reflection.rs"]
+mod reflection;
 
 use sashiko_renderer_core::{
     graph::{ImageDesc, SampleCount},
@@ -142,6 +144,7 @@ enum Probe {
         blocked: bool,
     },
     Crown(MaterialHandle),
+    Reflection(MaterialHandle, Transform),
     Proxy {
         shear: f32,
         update: ShadowUpdate,
@@ -377,7 +380,8 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
         })?;
     renderer.set_exposure_mode(ExposureMode::Fixed(0.))?;
     renderer.prepare_texture("plot", TABLE, 2)?;
-    renderer.prepare_texture("plot", TEXEL, 3)?;
+    let reflections = matches!(case, Case::Shared | Case::Separate);
+    renderer.prepare_texture("plot", TEXEL, if reflections { 5 } else { 3 })?;
     let tables = plot(&mut renderer)?;
     let color = upload(&mut renderer, TEXEL, &[20, 180, 24, 255])?;
     let detail = upload(&mut renderer, TEXEL, &[128, 128, 255, 160])?;
@@ -412,7 +416,15 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
     } else {
         None
     };
+    let swatches = reflections
+        .then(|| reflection::Swatches::new(&mut renderer, &mut materials, &color, &detail))
+        .transpose()?;
     let mut scene = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&light);
+    if let Some(samples) = &swatches {
+        for material in samples.cards {
+            scene.preload_pair(objects[0].mesh, material);
+        }
+    }
     for crown in crowns.into_iter().flatten() {
         scene.preload_pair(objects[0].mesh, crown);
     }
@@ -451,6 +463,9 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
             // Blades must be drawable without any ordinary instance table.
             if let Probe::Crown(material) = probe {
                 scene[0].material = material;
+            } else if let Probe::Reflection(material, pose) = probe {
+                scene[0].material = material;
+                scene[0].transform = pose;
             } else {
                 scene[0].camera_visible = panel || point;
             }
@@ -461,7 +476,10 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
             } else {
                 scene[1].casts_shadow = matches!(probe, Probe::Sun { blocked: true });
             }
-            if matches!(probe, Probe::Still | Probe::Sun { .. } | Probe::Crown(_)) {
+            if matches!(
+                probe,
+                Probe::Still | Probe::Sun { .. } | Probe::Crown(_) | Probe::Reflection(..)
+            ) {
                 renderer.cut_camera(camera.camera)?;
                 last = None;
             }
@@ -482,14 +500,15 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
                 blades,
                 Crowns::default(),
             )?;
-            frame.draw_scene(
-                SceneInput::new(&meshes, &materials, &scene[..2 + usize::from(panel)])
-                    .with_bounds(bounds)
-                    .with_sun(if probe.lit() { sun } else { Sun::OFF })
-                    .with_lights(if point { &light } else { &[] })
-                    .with_meadow(draw),
-                1.,
-            )?;
+            let mut input = SceneInput::new(&meshes, &materials, &scene[..2 + usize::from(panel)])
+                .with_bounds(bounds)
+                .with_sun(if probe.lit() { sun } else { Sun::OFF })
+                .with_lights(if point { &light } else { &[] })
+                .with_meadow(draw);
+            if matches!(probe, Probe::Reflection(..)) {
+                input.environment = Some(&swatches.as_ref().unwrap().environment);
+            }
+            frame.draw_scene(input, 1.)?;
             #[cfg(feature = "frame-profiling")]
             {
                 let recorded = trace.finish();
@@ -605,6 +624,11 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
                 "grass inherited the crown fill"
             );
         }
+        if let Some(samples) = &swatches
+            && index == 0
+        {
+            samples.check(|probe| capture(probe, settings))?;
+        }
         if case == Case::Msaa && index == 0 {
             shadow_recovery(|probe| capture(probe, settings))?;
         }
@@ -620,7 +644,7 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
     let mut runtime = renderer.into_runtime()?;
     meshes.release_gpu(&mut runtime)?;
     materials.clear(&mut runtime)?;
-    drop((tables, color, detail, orm));
+    drop((tables, color, detail, orm, swatches));
     super::runtime::check_validation(runtime)
 }
 

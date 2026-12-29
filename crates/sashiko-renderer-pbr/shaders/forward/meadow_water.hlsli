@@ -2,13 +2,9 @@
 // Preserve the original material channels in the editor's inspection modes.
 void meadow_surface(inout Surface s, uint flags, float2 uv) {
     if (s.woodland != 0u) {
-        // Ordinary tree instances carry two independent visibility losses.
-        // The crown cavity already describes self-occlusion. A protruding
-        // lobe still sees light across the top of a neighbouring tree.
-        float2 cover=float2((flags>>11u)&127u,(flags>>18u)&127u)/127.;
-        float interior = 1. - .62 * smoothstep(.61,1.,s.occlusion);
-        s.overhead=cover.y * interior;
-        s.occlusion*=1. - .59 * cover.x * interior;
+        float2 cover = crown_cover(flags, s.occlusion);
+        s.overhead = cover.y;
+        s.occlusion *= 1. - .59 * cover.x;
         return;
     }
     // 10 in the upper pair is reserved for conifer shoots. Grass

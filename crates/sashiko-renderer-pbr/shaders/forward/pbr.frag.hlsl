@@ -137,8 +137,12 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
 #endif
 #else
+    uint instance_flags = 0u;
+#if defined(BISTRO_TRANSFORMED_DIRECTIONS) && !defined(SASHIKO_COMPUTE_MATERIAL)
+    instance_flags = input.mirrored;
+#endif
     MaterialSample sampled = sample_material(
-        input.world_normal, input.world_tangent, input.texcoord, input.front_facing
+        input.world_normal, input.world_tangent, input.texcoord, input.front_facing, instance_flags
 #ifdef SASHIKO_COMPUTE_MATERIAL
         ,grad.primary.xy,grad.primary.zw
 #endif
@@ -176,6 +180,9 @@ float4 main(PixelInput input) : SV_Target0 {
     float3 color = surface.base_color * surface.occlusion + surface.emissive
         + 0.01 * (abs(surface.normal) + surface.roughness + material_projection().f0);
 #else
+    // A baked receiver clears diffuse occlusion after adding its lightmap.
+    // Preserve the material's own opening for indirect reflections.
+    BrdfInputs brdf = make_brdf_inputs(input.world_position, surface);
     apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, lightmap_grad, input.world_position
 #ifdef INDIRECT_SHADOW
         , input.pixel.xyz
@@ -184,7 +191,6 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
 #endif
     );
-    BrdfInputs brdf = make_brdf_inputs(input.world_position, surface);
     float3 color = evaluate_lighting(input.world_position, surface, brdf, receiver_plane);
 #if defined(BISTRO_LOCAL_LIGHTS)
 #if BISTRO_LOCAL_LIGHTS == 2

@@ -67,7 +67,7 @@ Sample main(Input i) {
     // Derivatives belong to this triangle, even at a subpixel silhouette.
     float3 plane = unit_or(cross(ddx(i.position), ddy(i.position)), float3(0, 0, 0));
     bool front = i.front != ((i.flags & 1u) != 0u);
-    Surface s = sample_material(i.normal, i.tangent, i.uv, front).surface;
+    Surface s = sample_material(i.normal, i.tangent, i.uv, front, i.flags).surface;
     float cavity = s.occlusion;
     apply_lod_coverage(i.flags & 1023u, i.pixel.xy);
     // Crown instances also carry sky and sun losses from nearby trees.
