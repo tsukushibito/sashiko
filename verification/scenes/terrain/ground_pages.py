@@ -5,7 +5,8 @@ from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 
-from terrain_passes import AO_PASSES, ATLAS, MARK, SSR_PASSES, foliage_path, frame_passes, raster_time
+from terrain_passes import (AO_PASSES, ATLAS, FOLIAGE_PREFIX, MARK, SSR_PASSES,
+                            foliage_paths, frame_passes, raster_time)
 
 
 def samples(path, warmup, through=None):
@@ -24,11 +25,9 @@ def samples(path, warmup, through=None):
                 raise ValueError(f"{path}: expected one presented graph at {index}")
             draw = draws[0]
             opaque = sum(t["ns"] for label, t in draw["passes"] if label == "scene_opaque")
+            # Match per-path counts even when views have identical pass labels.
             counters = {k.removeprefix("ground_vt."): v for k, v in row["counters"].items()
-                        if k.startswith("ground_vt.")}
-            # Compare the actual path, even if the pass labels happen to match.
-            if route := foliage_path(row):
-                counters[f"foliage.path.{route}"] = 1
+                        if k.startswith(("ground_vt.", FOLIAGE_PREFIX))}
             requested = counters.get("requests", 0)
             if not (0 <= counters.get("hits", 0) <= requested
                     and 0 <= counters.get("blocked_requests", 0) <= requested):
@@ -160,10 +159,9 @@ def summarize(paths, warmup, through=None):
                     max=round(values[-1], 6), mean=round(mean(values), 7))
 
     requests = totals["requests"]
-    routes = {key.removeprefix("foliage.path."): totals.pop(key)
-              for key in list(totals) if key.startswith("foliage.path.")}
-    return dict(frames=count * len(paths), over_60hz=over_60hz, counters=dict(totals), events=events,
-                foliage_paths=routes,
+    counters = {k: v for k, v in totals.items() if not k.startswith(FOLIAGE_PREFIX)}
+    return dict(frames=count * len(paths), over_60hz=over_60hz, counters=counters, events=events,
+                foliage_paths=foliage_paths(totals),
                 hit_rate=totals["hits"] / requests if requests else None,
                 ms={key: report(values) for key, values in intervals.items()})
 

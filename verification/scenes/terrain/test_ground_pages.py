@@ -7,6 +7,7 @@ import unittest
 from ground_pages import breakdown, compare, summarize
 from report import PRESETS, ground_times, measure
 from sector_report import snapshot, vt_counters
+from terrain_passes import frame_passes
 
 
 def frame(index, opaque=4, vfx=(), interval=6):
@@ -20,6 +21,23 @@ def frame(index, opaque=4, vfx=(), interval=6):
 
 
 class ReportTests(unittest.TestCase):
+    def test_only_receiver_projection_is_charged_to_depth(self):
+        feedback = [("camera projection", 13), ("virtual texture feedback", 11)]
+        shadow = [("mark virtual shadow receivers", 3), ("update virtual shadow atlas", 4),
+                  ("pack virtual shadow table", 2)]
+        transforms = [("virtual shadow receiver transforms", 3)] * 2
+        for receivers, depth, projections in [
+            ([("receiver camera", 2), ("shared receiver depth", 7)], 9, 13),
+            ([("camera projection", 2), ("virtual shadow receivers", 7)], 9, 15),
+            ([("camera projection", 2), *transforms, ("virtual shadow receivers", 7)], 15, 15),
+        ]:
+            passes = feedback + receivers + shadow + [("scene_depth", 1), ("scene_opaque", 8)]
+            groups, raw = frame_passes(iter(passes))
+            self.assertEqual(raw["camera projection"], projections)
+            self.assertEqual((groups["depth"], groups["other"]), (depth + 1, 24))
+            self.assertEqual(sum(groups.values()), sum(raw.values()))
+            self.assertEqual(ground_times(passes)["raster"], depth + 1 + 9 + 8)
+
     def test_shared_receivers_are_charged_once_with_optional_cover(self):
         shadow = [("mark virtual shadow receivers", 3), ("update virtual shadow atlas", 4),
                   ("pack virtual shadow table", 2)]
@@ -145,7 +163,10 @@ class CompareTests(unittest.TestCase):
         for i in range(2, 243):
             early = i % 2 == 0
             row = frame(i)
-            row["counters"]["foliage.path"] = 1 if early else 3
+            if early:
+                row["counters"].update({"foliage.path.early": 2, "foliage.path.split_late": 1})
+            else:
+                row["counters"]["foliage.path.forward_local"] = 1
             row["spans"] = {key: {"ns": 0} for key in
                             ("terrain_water", "terrain_water_maps", "terrain_drops")}
             labels = [("shared receiver depth", 1000 if early else 7000),
@@ -170,13 +191,29 @@ class CompareTests(unittest.TestCase):
         rain = measure(root, job)
         ground = summarize([self.a], 1)
         self.assertEqual(ground["frames"], 241)
-        self.assertEqual(ground["foliage_paths"], {"early": 121, "forward_local": 120})
+        self.assertEqual(ground["foliage_paths"], {"early": 242, "split_late": 121, "forward_local": 120})
         self.assertEqual(ground["foliage_paths"], rain["foliage_paths"])
         self.assertEqual(ground["ms"]["foliage"]["mean"], round(.006 * 121 / 241, 7))
         self.assertEqual(ground["ms"]["meadow_motion"]["p95"], .003)
         self.assertEqual(ground["ms"]["shadow_atlas"]["p95"], .003)
         self.assertEqual(ground["ms"]["raster"]["p95"], .018)
         self.assertEqual(ground["ms"]["raster"]["p95"], rain["raster_p95_ms"])
+
+    def test_path_counts_across_views_are_matched_and_summarized(self):
+        left, right = frame(2), frame(2)
+        paths = {"forward_fill": 1, "forward_other": 2, "visibility": 3}
+        for row in (left, right):
+            row["counters"].update({"foliage.path." + key: n for key, n in paths.items()})
+            draw = row["submissions"][0]
+            draw["passes"] *= sum(paths.values())
+            draw["gpu"]["ns"] *= sum(paths.values())
+        right["counters"]["foliage.path.visibility"] += 1
+        with self.assertRaisesRegex(ValueError, "different work at frame 2"):
+            self.run_pair([frame(1), left], [frame(1), right])
+        self.assertEqual(summarize([self.a], 0, 1)["foliage_paths"], {})
+        result = summarize([self.a], 0)
+        self.assertEqual(result["foliage_paths"], paths)
+        self.assertEqual(result["counters"], {"submissions": 2})
 
     def test_combined_gpu_budget_uses_the_exact_60hz_period(self):
         rows = [frame(1), frame(2), frame(3)]
@@ -253,7 +290,7 @@ class CompareTests(unittest.TestCase):
             elif key == "passes":
                 draw["passes"].reverse()
             elif key == "foliage":
-                changed["counters"]["foliage.path"] = 4
+                changed["counters"]["foliage.path.forward_fill"] = 1
             else:
                 changed["counters"]["ground_vt.generated"] = 1
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "frame 2"):
