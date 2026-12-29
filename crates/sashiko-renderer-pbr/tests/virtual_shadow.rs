@@ -233,8 +233,12 @@ fn check_requests(mut config: RuntimeConfig) {
                     continue;
                 }
                 let scale = 25. / (1 << level) as f64;
-                let page = 64. + f64::from(x) * scale - (f64::from(eye_x) * scale).floor();
-                let halo = 1. / virtual_shadow::PAGE_TEXELS as f64;
+                // Origins are snapped on the host, but the GPU projects to
+                // single-precision texels before expanding the normal halo.
+                // At 2.58 m L6 rounds exactly to one texel beyond a page.
+                let origin = (f64::from(eye_x) * scale).floor() as f32;
+                let page = x * scale as f32 + (64. - origin);
+                let halo = 1. / virtual_shadow::PAGE_TEXELS as f32;
                 let lo = (page - halo).floor() as usize;
                 let hi = ((page + halo).floor() as usize).min(PAGES_PER_AXIS - 1);
                 for y in [63, 64] {

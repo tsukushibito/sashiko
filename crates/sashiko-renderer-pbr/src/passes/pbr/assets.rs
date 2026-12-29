@@ -47,13 +47,15 @@ impl std::fmt::Debug for PbrShaderAssets {
     }
 }
 impl PbrShaderAssets {
-    pub(crate) fn check_character_support(&self) -> Result<(), GraphError> {
-        if self
-            .library
+    // Native-only programs can also be prepared as metadata without a library.
+    pub(crate) fn supports_native_stages(&self) -> bool {
+        self.library
             .as_ref()
-            .is_some_and(|lib| lib.stages.format() == ShaderFormat::Wgsl)
-            || self.surfaces != 0
-        {
+            .is_none_or(|lib| lib.stages.format() != ShaderFormat::Wgsl)
+    }
+
+    pub(crate) fn check_character_support(&self) -> Result<(), GraphError> {
+        if !self.supports_native_stages() || self.surfaces != 0 {
             return Err(GraphError::invalid_input(
                 "character materials require native HDR color without auxiliary surface outputs",
             ));

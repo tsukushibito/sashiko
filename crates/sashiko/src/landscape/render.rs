@@ -31,7 +31,10 @@ use sashiko_renderer_pbr::{
         virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
         water::{WaterOptics, WaterPrograms, WaterSurface, WaterView},
     },
-    pbr::{Bounds, DdgiView, DirectionalShadows, ShadowSettings, Sun, Transform, VirtualFallback},
+    pbr::{
+        Bounds, DdgiView, DirectionalShadows, LocalLight, ShadowSettings, Sun, Transform,
+        VirtualFallback,
+    },
     pipeline::{SceneAssets, SceneInput, StandardConfig},
     scene::{MotionId, RenderObject},
     view::{CameraView, ViewId},
@@ -162,6 +165,9 @@ pub struct TerrainSettings {
     pub light: Light,
     /// None disables directional shadows. Terrain uses virtual pages.
     pub shadow_quality: Option<ShadowQuality>,
+    /// Initial emitters and their preparation budget. Positions, radiance
+    /// and active count may change within this capacity after startup.
+    pub local_lights: Vec<LocalLight>,
     /// Override only the level offset, retaining the selected fallback policy.
     pub virtual_lod_bias: Option<i8>,
     pub screen_reflections: bool,
@@ -182,6 +188,7 @@ impl Default for TerrainSettings {
             extent: [1280, 720],
             light: Light::Ibl,
             shadow_quality: Some(ShadowQuality::Standard),
+            local_lights: Vec::new(),
             virtual_lod_bias: None,
             screen_reflections: true,
             moonlit: true,
@@ -219,6 +226,8 @@ pub struct TerrainRenderer {
     pub stone_normals: textures::Texture,
     pub bounds: Bounds,
     pub sun: Sun,
+    /// Active lights, bounded by the initial light and shadowed-rectangle counts.
+    pub local_lights: Vec<LocalLight>,
     pub light: Light,
     pub probes: Option<WindowProbes>,
     pub gi_groups: Vec<usize>,
@@ -312,6 +321,7 @@ impl TerrainRenderer {
             extent,
             light,
             shadow_quality,
+            local_lights,
             virtual_lod_bias,
             screen_reflections,
             moonlit,
@@ -702,6 +712,7 @@ impl TerrainRenderer {
             None
         };
         let mut scene_assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
+            .with_lights(&local_lights)
             .with_pbr_shaders(pbr)
             .with_output_programs(programs)
             .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
@@ -835,7 +846,8 @@ impl TerrainRenderer {
             &mut materials,
             grove.draw_capacity(&rocks),
         )?;
-        let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
+        let mut ready =
+            SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&local_lights);
         let trees = grove.register(&mut ready);
         let crowns = woodland.register(&mut ready);
         rocks.register_with(&mut ready, &grass, trees, crowns);
@@ -887,6 +899,7 @@ impl TerrainRenderer {
                 sky.direct_lux,
             )?,
             light,
+            local_lights,
             probes: None,
             gi_groups: Vec::new(),
             indirect,
@@ -910,7 +923,8 @@ impl TerrainRenderer {
         if let Some(r) = &mut self.region {
             r.build_scene(renderer, &self.meshes, self.lens.eye)?;
         }
-        let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects)
+            .with_lights(&self.local_lights);
         let trees = self.grove.register(&mut assets);
         let crowns = self.woodland.register(&mut assets);
         self.rocks
@@ -1209,6 +1223,7 @@ impl TerrainRenderer {
         ))]
         drop(assemble);
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
+            .with_lights(&self.local_lights)
             .with_sun(self.sun)
             .with_bounds(self.bounds);
         if let Some(draw) = meadow {

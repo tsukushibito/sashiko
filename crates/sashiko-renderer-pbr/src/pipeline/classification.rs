@@ -1,6 +1,7 @@
 //! Pure per-object camera and shadow decisions, shared by history and drawing.
 use super::*;
 use crate::core::jobs::SharedJobs;
+use crate::scene::ObjectLighting;
 use std::{num::NonZeroUsize, sync::Mutex};
 
 #[derive(Clone, Copy, Default)]
@@ -58,7 +59,27 @@ impl Classify<'_> {
     }
 }
 
-pub(crate) fn material_casts_shadow(
+/// Preflight scene setup, replacement and late registration at the same
+/// boundary. A skinned mesh using an ordinary PBR material is not a character
+/// material and can use either directional shadow path.
+pub(crate) fn check_object_material(
+    object: &RenderObject,
+    material: &MaterialInstance,
+    virtual_sun: bool,
+) -> Result<bool, GraphError> {
+    let character = matches!(material, MaterialInstance::Pbr(p) if p.is_character());
+    if character && (virtual_sun || object.placement().is_some()) {
+        return Err(GraphError::invalid_input(
+            "character materials require dynamic lighting and cascaded or disabled sun shadows",
+        ));
+    }
+    if virtual_sun && object.casts_shadow {
+        material_casts_shadow(material, true)?;
+    }
+    Ok(character)
+}
+
+fn material_casts_shadow(
     instance: &MaterialInstance,
     virtual_sun: bool,
 ) -> Result<bool, GraphError> {

@@ -67,6 +67,30 @@ impl<P> DirectionalShadows<P> {
     }
 }
 
+impl DirectionalShadows {
+    /// Only fields consumed by the selected algorithm identify a prepared view.
+    /// Unused, possibly non-finite cascade parameters never affect a virtual sun.
+    pub(crate) fn view_key(self) -> Self {
+        match self {
+            Self::Virtual {
+                mut settings,
+                programs,
+            } => {
+                settings.resolution = 0;
+                settings.split_lambda = 0.;
+                settings.blend_fraction = 0.;
+                Self::Virtual { settings, programs }
+            }
+            Self::Cascades(mut settings) => {
+                settings.virtual_lod_bias = 0;
+                settings.virtual_fallback = VirtualFallback::Full;
+                Self::Cascades(settings)
+            }
+            Self::Disabled => Self::Disabled,
+        }
+    }
+}
+
 /// Directional shadow settings. Depth bias and receiver normal offset are
 /// measured in world-space texels at the selected cascade or virtual level.
 #[derive(Clone, Copy, Debug, PartialEq)]

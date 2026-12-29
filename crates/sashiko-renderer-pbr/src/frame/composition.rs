@@ -310,6 +310,10 @@ impl<'a> Frame<'a> {
         } else {
             (images.color, None)
         };
+        #[cfg(feature = "quality-capture")]
+        {
+            self.velocity = velocity;
+        }
         Ok((images, hdr, velocity))
     }
 

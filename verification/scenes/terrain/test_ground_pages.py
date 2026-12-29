@@ -4,8 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ground_pages import compare, summarize
-from report import ground_times
+from ground_pages import breakdown, compare, summarize
+from report import PRESETS, ground_times, measure
 from sector_report import snapshot, vt_counters
 
 
@@ -33,11 +33,36 @@ class ReportTests(unittest.TestCase):
             stages = ground_times(passes + surface)
             self.assertEqual((stages["scene_depth"], stages["foliage"], stages["shadow"]), (7, 6, 9))
         separate = [("virtual shadow receivers", 7), *shadow]
-        old = ground_times(separate + [("scene_depth", 5)] + surface)
-        self.assertEqual((old["scene_depth"], old["shadow"]), (5, 16))
-        for missing in (separate, shared[:2] + shared[3:], shadow, separate + shared):
+        dedicated = ground_times(separate + [("scene_depth", 5)] + surface)
+        self.assertEqual(dedicated, extra)
+        for missing in (separate, shared[:2] + shared[3:], shadow, separate + shared,
+                        shared[:1] + list(reversed(shadow)), shared + shared):
             with self.assertRaises(ValueError):
                 ground_times(missing + surface)
+
+    def test_both_reports_respect_indirect_upload_order_and_repeated_marks(self):
+        passes = [("upload indirect templates", 17), ("virtual shadow receivers", 7),
+                  ("meadow receiver depth", 2), ("mark virtual shadow receivers", 3),
+                  ("mark virtual shadow receivers", 6), ("upload indirect templates", 1),
+                  ("update virtual shadow atlas", 4), ("pack virtual shadow table", 2),
+                  ("scene_depth", 5), ("scene_depth_recovered", 1), ("meadow surfaces", 6),
+                  ("scene_opaque", 10), ("meadow motion", 2), ("temporal motion", 3),
+                  ("water motion", 4), ("upload indirect templates", 8)]
+        stages = ground_times(passes)
+        self.assertEqual(stages["mark virtual shadow receivers"], 9)
+        self.assertEqual(stages["raster"], 15 + 16 + 6 + 10)
+        times = dict(graph=sum(ns for _, ns in passes), ground_vt=1, terrain_stream=2, present=3)
+        times["combined_gpu"] = sum(times.values())
+        groups, raw = breakdown(times, {"passes": [(key, {"ns": ns}) for key, ns in passes]})
+        for key, report_key, expected in [
+            ("depth", "scene_depth", 15), ("shadows", "shadow", 16), ("foliage", "foliage", 6),
+            ("scene_opaque", "scene_opaque", 10), ("temporal", "temporal", 5),
+            ("water_layer", "water_layer", 4),
+        ]:
+            self.assertEqual((groups[key], stages[report_key]), (expected, expected))
+        self.assertEqual(raw["upload indirect templates"], 26)
+        self.assertEqual(groups["other"], 25)
+        self.assertEqual(groups.pop("combined_gpu"), sum(groups.values()))
 
     def test_physical_evictions_are_separate_from_input_replacement(self):
         values = vt_counters("stream: StreamStats { evicted: 20, failed: 0 }, "
@@ -113,6 +138,54 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(timing["ao_ssr"]["median"], .008)
         self.assertEqual(timing["ao_ssr"]["p95"], .010)
 
+    def test_raster_is_a_per_frame_sum_in_both_reports(self):
+        job = dict(preset="terrain-rain", game_args=PRESETS["terrain-rain"],
+                   mode="frame", memory=False, vsync=False, stall_at=None, frames=242, warmup=1)
+        rows = [frame(1)]
+        for i in range(2, 243):
+            early = i % 2 == 0
+            row = frame(i)
+            row["counters"]["foliage.path"] = 1 if early else 3
+            row["spans"] = {key: {"ns": 0} for key in
+                            ("terrain_water", "terrain_water_maps", "terrain_drops")}
+            labels = [("shared receiver depth", 1000 if early else 7000),
+                      ("meadow surfaces", 6000) if early else ("meadow receiver depth", 1000),
+                      ("mark virtual shadow receivers", 2000),
+                      ("update virtual shadow atlas", 3000), ("pack virtual shadow table", 1000),
+                      ("scene_opaque", 4000)]
+            if not early:
+                labels.append(("meadow motion", 3000))
+            draw = row["submissions"][0]
+            draw["passes"] = [(name, {"ns": ns}) for name, ns in labels]
+            draw["gpu"]["ns"] = sum(ns for _, ns in labels)
+            rows.append(row)
+        root = self.a.parent
+        self.a = root / "frames.ndjson"
+        self.run_pair(rows, rows)
+        stages = ("graph_build", "compile", "native.prepare", "native.record",
+                  "native.submit", "native.retire", "update")
+        summary = dict(aligned=241, cpu_ms={key: dict(n=241, p95=0) for key in stages},
+                       fps=60, interval_ms={"p95": 0}, gpu_ms={"p95": 0}, over_budget=0)
+        (root / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        rain = measure(root, job)
+        ground = summarize([self.a], 1)
+        self.assertEqual(ground["frames"], 241)
+        self.assertEqual(ground["foliage_paths"], {"early": 121, "forward_local": 120})
+        self.assertEqual(ground["foliage_paths"], rain["foliage_paths"])
+        self.assertEqual(ground["ms"]["foliage"]["mean"], round(.006 * 121 / 241, 7))
+        self.assertEqual(ground["ms"]["meadow_motion"]["p95"], .003)
+        self.assertEqual(ground["ms"]["shadow_atlas"]["p95"], .003)
+        self.assertEqual(ground["ms"]["raster"]["p95"], .018)
+        self.assertEqual(ground["ms"]["raster"]["p95"], rain["raster_p95_ms"])
+
+    def test_combined_gpu_budget_uses_the_exact_60hz_period(self):
+        rows = [frame(1), frame(2), frame(3)]
+        for i, row in enumerate(rows):
+            # Includes 3 us of ground transfers and 2 us of presentation.
+            row["submissions"][0]["gpu"]["ns"] = 16_666_666 - 5000 + (i != 1)
+        self.run_pair(rows, rows)
+        self.assertEqual(summarize([self.a], 1)["over_60hz"], 1)
+
     def test_source_transfer_requires_a_timed_submission(self):
         row = frame(1)
         row["counters"]["ground_vt.source_bytes"] = 256
@@ -172,13 +245,15 @@ class CompareTests(unittest.TestCase):
                 self.run_pair([row], [row])
 
     def test_mismatched_work_is_rejected_even_on_slow_frames(self):
-        for key in ("draws", "passes", "vt"):
+        for key in ("draws", "passes", "vt", "foliage"):
             changed = frame(2, vfx=(2,), interval=12)
             draw = changed["submissions"][0]
             if key == "draws":
                 draw["draws"] += 1
             elif key == "passes":
                 draw["passes"].reverse()
+            elif key == "foliage":
+                changed["counters"]["foliage.path"] = 4
             else:
                 changed["counters"]["ground_vt.generated"] = 1
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "frame 2"):

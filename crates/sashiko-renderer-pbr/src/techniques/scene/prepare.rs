@@ -451,6 +451,11 @@ impl PreparedScene {
                 preparation.reserve_image(shadow_desc(settings), CASCADE_COUNT)?;
             }
             crate::pbr::DirectionalShadows::Virtual { settings, .. } => {
+                if config.camera_storage == CameraStorage::PreUploaded {
+                    return Err(GraphError::invalid_input(
+                        "virtual shadow lighting requires a recipe-uploaded camera",
+                    ));
+                }
                 settings.validate_virtual()?
             }
             crate::pbr::DirectionalShadows::Disabled => {}

@@ -248,7 +248,7 @@ impl PreparedView {
         Ok(self)
     }
     pub(crate) fn matches(&self, extent: [u32; 2], shadows: DirectionalShadows) -> bool {
-        self.extent == extent && self.shadows == shadows
+        self.extent == extent && self.shadows.view_key() == shadows.view_key()
     }
 
     pub(crate) fn environment(&self) -> Environment {

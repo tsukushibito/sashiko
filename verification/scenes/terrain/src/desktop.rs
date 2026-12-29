@@ -7,6 +7,7 @@ use sashiko_renderer_pbr::{
         output::{OutputFragment, SdrOutput},
         water::WaterView,
     },
+    pbr::{LocalLight, PointLight},
     pipeline::SceneAssets,
 };
 #[cfg(test)]
@@ -230,6 +231,9 @@ pub(super) struct Options {
     /// VSM quality. Satoyama defaults to lightweight and other scenes to standard.
     #[arg(long, value_enum)]
     shadow_quality: Option<ShadowBudget>,
+    /// Follow the camera with a warm point light for foliage and shadow QA.
+    #[arg(long)]
+    local_light: bool,
     /// Override just the VSM level offset. Zero restores the finest default grid.
     #[arg(long, allow_negative_numbers = true, value_parser = clap::value_parser!(i8).range(-7..=7))]
     virtual_lod_bias: Option<i8>,
@@ -427,6 +431,17 @@ impl From<WaterChannel> for WaterView {
 }
 #[cfg(test)]
 const MAX_EXPOSURE_EV: f32 = 4.;
+
+fn lantern(lens: Lens) -> Result<LocalLight> {
+    let [right, _, forward] = lens.axes();
+    let at = lens.eye + right * 0.34 + forward * 0.32 - Vec3::new(0., 0.18, 0.);
+    Ok(LocalLight::Point(PointLight::from_candela(
+        at.to_array(),
+        5.,
+        [1., 0.48, 0.18],
+        80.,
+    )?))
+}
 
 struct Stage {
     rt: TerrainRenderer,
@@ -683,6 +698,11 @@ fn open(
             },
         ),
         virtual_lod_bias: options.virtual_lod_bias,
+        local_lights: if options.local_light {
+            vec![lantern(lens)?]
+        } else {
+            Vec::new()
+        },
         automatic_exposure: !options.sky_exposure
             && (options.survey.is_none() || options.auto_exposure),
         screen_reflections: !options.no_ssr,
@@ -955,6 +975,9 @@ impl Stage {
         self.simulate(renderer, true)
     }
     fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
+        if let Some(light) = self.rt.local_lights.first_mut() {
+            *light = lantern(self.rt.lens)?;
+        }
         self.rt.draw(frame)?;
         if let Some(panel) = &mut self.panel {
             panel.draw(frame, self.rt.maps.swatches())?;

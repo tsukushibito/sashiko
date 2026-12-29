@@ -172,7 +172,11 @@ impl<'a> SceneAssets<'a> {
     }
 
     pub(crate) fn caster_count(&self, base: usize) -> PipelineResult<usize> {
-        Ok(self.instance_count(base)? - self.camera_only)
+        // The GPU meadow pages consume transform slots, but only their
+        // separately registered proxies participate in shadow history.
+        base.checked_add(self.instances)
+            .map(|n| n - self.camera_only)
+            .ok_or_else(|| "shadow caster count overflow".into())
     }
 
     pub(crate) fn reserve_poses(&self, preparation: &mut Preparation) -> Result<(), GraphError> {
@@ -504,14 +508,9 @@ impl RendererSetup {
                 return Err("submesh exceeds the staged index buffer".into());
             }
             let instance = assets.materials.get(object.material)?;
-            if let MaterialInstance::Pbr(material) = instance {
+            characters += usize::from(check_object_material(object, instance, virtual_sun)?);
+            if let MaterialInstance::Pbr(_) = instance {
                 pbr_objects += 1;
-                if material.is_character() {
-                    if virtual_sun || object.placement().is_some() {
-                        return Err("character materials require dynamic lighting and cascaded or disabled sun shadows".into());
-                    }
-                    characters += 1;
-                }
                 if object.placement().is_some() {
                     if geometry.secondary_byte_len() == 0 {
                         return Err("static placement requires a mesh with lightmap UVs".into());
@@ -519,12 +518,7 @@ impl RendererSetup {
                     mapped += 1;
                 }
             }
-            if object.casts_shadow {
-                if virtual_sun {
-                    super::classification::material_casts_shadow(instance, true)?;
-                }
-                casters += 1;
-            }
+            casters += usize::from(object.casts_shadow);
         }
         for mesh in assets
             .objects

@@ -25,6 +25,7 @@ pub(crate) struct ViewHistory {
     clouds: Option<(CloudLayer, [f32; 2])>,
     view: Option<ViewInput>,
     index: u64,
+    pub(super) accepted_graph: Option<u64>,
     pending: Option<ViewInput>,
 }
 
@@ -62,6 +63,7 @@ impl ViewHistory {
         self.displayed_sky = None;
         self.pending = None;
         self.index = 0;
+        self.accepted_graph = None;
     }
 
     pub(crate) fn cut(&mut self) {
@@ -99,6 +101,7 @@ impl ViewHistory {
                 t.accept(submission, self.index)?;
             }
             self.view = Some(view);
+            self.accepted_graph = Some(submission.graph_id());
             self.displayed_sky = self.sky.map(|p| p.0);
             self.index = self.index.wrapping_add(1);
         }

@@ -216,6 +216,20 @@ fn inputs(recipe: &Prepared, graph: &mut Graph) -> (PreparedView, GraphMaterial,
 }
 
 #[test]
+fn virtual_lighting_requires_ownership_of_the_camera_upload_at_preparation() {
+    let mut cfg = config();
+    cfg.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Virtual {
+        settings: ShadowSettings::default(),
+        programs: (),
+    };
+    cfg.camera_storage = CameraStorage::PreUploaded;
+    let err = prepare(cfg.clone(), limits()).err().unwrap();
+    assert!(err.to_string().contains("recipe-uploaded camera"));
+    cfg.camera_storage = CameraStorage::External;
+    assert!(prepare(cfg, limits()).is_ok());
+}
+
+#[test]
 fn disabled_shadows_omit_maps_and_reject_cascade_inputs() {
     let mut recipe = prepare(
         PbrConfig {

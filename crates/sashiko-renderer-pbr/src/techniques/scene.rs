@@ -256,7 +256,7 @@ impl PreparedScene {
         }
         .plan(layer.shared_fill);
         #[cfg(feature = "frame-profiling")]
-        crate::core::profiling::trace::count("foliage.path", plan.path as u64);
+        crate::core::profiling::trace::count(plan.path.counter(), 1);
         Some(plan)
     }
 

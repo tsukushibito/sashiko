@@ -200,6 +200,7 @@ impl StandardPipeline {
         obj: &RenderObject,
     ) -> Result<(), GraphError> {
         let instance = input.materials.get(obj.material)?;
+        check_object_material(obj, instance, self.virtual_shadows.is_some())?;
         if let MaterialInstance::Custom(material) = instance
             && !self.definitions.contains(material.definition())
         {

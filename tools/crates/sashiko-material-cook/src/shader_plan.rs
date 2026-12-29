@@ -16,7 +16,7 @@ use sashiko_renderer_pbr::{
         visibility::VisibilityProgram,
         vt::FeedbackProgram,
     },
-    pbr::{SceneLimits, ShadowSettings},
+    pbr::{DirectionalShadows, SceneLimits, ShadowSettings},
     shader_assets::{FROXEL_VFX_MODULES, ShaderFormat, VFX_MODULES, reviewed_digest},
     techniques::{CameraStorage, GeometryPipeline, GeometryPrograms, PbrConfig, Technique},
     world::WorldPrograms,
@@ -94,7 +94,13 @@ impl GeometrySettings {
                     extent: [16, 16],
                     clear_color: [0.; 4],
                     output: None,
-                    shadows: self.shadows.then(ShadowSettings::default),
+                    // This profile flag requests the four-map raster programs.
+                    // Virtual page programs are enumerated separately below.
+                    shadows: if self.shadows {
+                        DirectionalShadows::Cascades(ShadowSettings::default())
+                    } else {
+                        DirectionalShadows::Disabled
+                    },
                     samples: SampleCount::X1,
                     depth_prepass: self.depth_prepass,
                     camera_storage: CameraStorage::Transient,

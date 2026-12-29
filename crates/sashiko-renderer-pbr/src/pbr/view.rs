@@ -160,7 +160,7 @@ pub(super) struct ViewData {
     pub(super) matrix: ClipMatrix,
     camera_words: [f32; 16],
     shadow: Option<shadow::ShadowData>,
-    unshadowed_forward: [f32; 3],
+    camera_forward: [f32; 3],
 }
 
 impl ViewData {
@@ -184,11 +184,11 @@ impl ViewData {
             *out = value.to_le_bytes();
         }
         if self.shadow.is_none() {
-            // Orthographic lighting needs a constant view direction even
-            // without the cascades that otherwise supply these words.
+            // Both projected leaf width and orthographic shading need the
+            // camera direction even when cascades do not supply these words.
             for (out, value) in bytes.as_chunks_mut::<4>().0[108..111]
                 .iter_mut()
-                .zip(self.unshadowed_forward)
+                .zip(self.camera_forward)
             {
                 *out = value.to_le_bytes();
             }
@@ -243,11 +243,7 @@ pub(super) fn prepare(
         matrix: view.clip_matrix(),
         camera_words,
         shadow,
-        unshadowed_forward: if orthographic {
-            view.forward().map(|coordinate| coordinate as f32)
-        } else {
-            [0.0; 3]
-        },
+        camera_forward: view.forward().map(|coordinate| coordinate as f32),
     })
 }
 
@@ -373,7 +369,8 @@ mod tests {
         let view = prepare(input, sun, bounds, DirectionalShadows::Disabled, [0.0; 3]).unwrap();
         assert!(view.shadow_matrices().is_none());
         // The disabled shadow flag and all unused cascade fields are zero.
-        assert!(view.uniform_bytes()[124..].iter().all(|byte| *byte == 0));
+        assert_eq!(view.camera_words[15], 0.);
+        assert_perspective_direction_without_cascades(&view);
     }
 
     #[test]
@@ -399,7 +396,45 @@ mod tests {
         .unwrap();
         assert!(view.shadow_matrices().is_none());
         assert_eq!(view.camera_words[15], 1.);
-        assert!(view.uniform_bytes()[128..].iter().all(|byte| *byte == 0));
+        assert_perspective_direction_without_cascades(&view);
+    }
+
+    fn assert_perspective_direction_without_cascades(view: &ViewData) {
+        let bytes = view.uniform_bytes();
+        assert!(bytes[128..432].iter().chain(&bytes[444..]).all(|b| *b == 0));
+        assert_eq!(
+            bytes[432..444],
+            [0_f32, 0., -1.].map(f32::to_le_bytes).as_flattened()[..]
+        );
+    }
+
+    #[test]
+    fn shadow_compatibility_considers_only_parameters_that_are_used() {
+        let virtual_sun = |settings| {
+            DirectionalShadows::Virtual {
+                settings,
+                programs: (),
+            }
+            .view_key()
+        };
+        let base = ShadowSettings::default();
+        let virtual_only = ShadowSettings {
+            resolution: 1,
+            split_lambda: f32::NAN,
+            blend_fraction: f32::NAN,
+            ..base
+        };
+        let cascades_only = ShadowSettings {
+            virtual_lod_bias: -3,
+            virtual_fallback: VirtualFallback::Compact,
+            ..base
+        };
+        assert_eq!(virtual_sun(virtual_only), virtual_sun(base));
+        assert_ne!(virtual_sun(base), virtual_sun(cascades_only));
+        assert_eq!(
+            DirectionalShadows::Cascades(base).view_key(),
+            DirectionalShadows::Cascades(cascades_only).view_key()
+        );
     }
 
     #[test]

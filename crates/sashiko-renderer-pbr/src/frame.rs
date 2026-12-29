@@ -333,6 +333,7 @@ impl Renderer {
         config.shader_assets.world = programs.world.is_some();
         config.shader_assets.meadow = programs.meadow.is_some();
         config.shader_assets.meadow_motion = programs.meadow.is_some()
+            && config.shader_assets.supports_native_stages()
             && config.samples == crate::core::graph::SampleCount::X1
             && programs.temporal.is_some()
             && programs.needs_motion_pass();
@@ -463,6 +464,21 @@ impl Renderer {
         })?;
         match destination {
             FrameDestination::Capture(_) => {
+                #[cfg(feature = "quality-capture")]
+                let readback_size = if programs.temporal.is_some() && programs.needs_motion_pass() {
+                    // Motion replaces the usual RGBA8 or D32 readback. Reserve
+                    // a single slot for the largest of the three image planes.
+                    let mv = ImageDesc::rgba16_float(depth.width, depth.height);
+                    if crate::pipeline::transfer_footprint(mv)?
+                        > crate::pipeline::transfer_footprint(readback_size)?
+                    {
+                        mv
+                    } else {
+                        readback_size
+                    }
+                } else {
+                    readback_size
+                };
                 plan.reserve_readback(READBACK, readback_size)?;
             }
             // Each outstanding present may still lease its source after the render
@@ -732,13 +748,16 @@ impl Renderer {
         let mut uniforms = crate::material::MaterialReservations::default();
         let mut transforms = 0;
         let mut casters = assets.preloaded_pairs;
+        let mut characters = 0;
         let mut new_program = false;
         for object in assets.objects.iter() {
             meshes.insert(object.mesh);
             let material = assets.materials.get(object.material)?;
-            if self.config.shadows.is_virtual() && object.casts_shadow {
-                crate::pipeline::material_casts_shadow(material, true)?;
-            }
+            characters += usize::from(crate::pipeline::check_object_material(
+                object,
+                material,
+                self.config.shadows.is_virtual(),
+            )?);
             casters += usize::from(object.casts_shadow);
             transforms += usize::from(matches!(material, MaterialInstance::Pbr(_)));
         }
@@ -784,6 +803,9 @@ impl Renderer {
                 transforms.min(assets.draws),
                 self.config.shadows.is_virtual() && limits.max_shadowed_rect_lights == 0,
             )? > limits.max_transforms
+            || (characters > 0
+                && assets.instance_count(characters.min(assets.draws))?
+                    > limits.max_character_draws)
             || assets.caster_count(casters.min(assets.draws))? > limits.max_shadow_casters
             || assets.lights.as_slice().len() > limits.max_local_lights
             || assets.lights.shadowed_rect_count() > limits.max_shadowed_rect_lights
@@ -859,6 +881,8 @@ impl Renderer {
             scene_scale: None,
             #[cfg(feature = "window-capture")]
             depth: None,
+            #[cfg(feature = "quality-capture")]
+            velocity: None,
         })
     }
 
@@ -1016,6 +1040,8 @@ pub struct Frame<'a> {
     scene_scale: Option<f32>,
     #[cfg(feature = "window-capture")]
     depth: Option<ImageHandle>,
+    #[cfg(feature = "quality-capture")]
+    velocity: Option<ImageHandle>,
     recording: SceneFrame<'a>,
     captures: &'a mut [CaptureSlot],
     camera: CameraView,
@@ -1188,6 +1214,13 @@ impl Frame<'_> {
     pub fn scene_view(&self) -> &CameraView {
         &self.camera
     }
+    /// Graph that last advanced this camera's temporal or fog history.
+    /// None on the first frame, after a cut or without view history. A
+    /// rejected recording or film capture never advances this identifier.
+    pub fn previous_scene_graph(&self) -> Option<u64> {
+        self.history.as_ref().and_then(|h| h.accepted_graph)
+    }
+
     pub fn graph(&mut self) -> &mut Graph {
         self.recording.graph()
     }
@@ -1446,6 +1479,17 @@ impl Frame<'_> {
         let extent = self.camera.extent;
         self.submit_capture(image, extent, 4, None)
     }
+    /// Read the temporal motion plane in headless QA. RGBA16F holds the
+    /// current-to-previous pixel offset and the previous/current depth.
+    #[cfg(feature = "quality-capture")]
+    pub fn capture_motion(self) -> PipelineResult<Capture> {
+        let image = self
+            .velocity
+            .ok_or("scene did not record temporal motion")?;
+        let extent = self.camera.extent;
+        self.submit_capture(image, extent, 8, None)
+    }
+
     /// Capture the composed linear film as tightly packed RGBA16F, before
     /// display clipping and encoding. Prepared by headless physical-film views.
     pub fn capture_linear(self) -> PipelineResult<Capture> {

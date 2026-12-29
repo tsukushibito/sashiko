@@ -37,7 +37,7 @@ mod transfer;
 mod view;
 mod virtual_history;
 
-pub(crate) use classification::material_casts_shadow;
+pub(crate) use classification::check_object_material;
 use sashiko_renderer::pipeline as shared;
 pub use shared::ViewSubmitError;
 pub use shared::{GeometryScene, MaterialBindings, PreparedScene, ViewPipeline, ViewScene};

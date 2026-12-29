@@ -37,18 +37,33 @@ pub(super) struct Lighting<'a> {
     pub(super) motion: ImageHandle,
 }
 
-/// Stable codes for the optional per-frame profiler. Only a split pass
-/// can replace forward crown draws. Its depth and colour queues must agree.
+/// Only a split pass can replace forward crown draws. Its depth and
+/// colour queues must agree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub(super) enum Path {
-    Early = 1,
-    Late = 2,
-    LocalLights = 3,
-    PerMaterial = 4,
-    Forward = 5,
-    Visibility = 6,
+    Early,
+    Late,
+    LocalLights,
+    PerMaterial,
+    Forward,
+    Visibility,
 }
+
+#[cfg(feature = "frame-profiling")]
+impl Path {
+    /// The trace aggregates counters across views and retries.
+    pub(super) fn counter(self) -> &'static str {
+        match self {
+            Self::Early => "foliage.path.early",
+            Self::Late => "foliage.path.split_late",
+            Self::LocalLights => "foliage.path.forward_local",
+            Self::PerMaterial => "foliage.path.forward_fill",
+            Self::Forward => "foliage.path.forward_other",
+            Self::Visibility => "foliage.path.visibility",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Plan {
     pub(super) path: Path,
@@ -134,6 +149,7 @@ impl Deferred {
     ) -> Result<Option<Self>, GraphError> {
         let assets = &cfg.shader_assets;
         if !assets.meadow
+            || !assets.supports_native_stages()
             || assets.surfaces != 3
             || !cfg.depth_prepass
             || cfg.samples != SampleCount::X1

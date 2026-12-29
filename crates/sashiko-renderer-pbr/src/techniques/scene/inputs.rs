@@ -83,11 +83,6 @@ impl PreparedScene {
         };
         match (self.config.shadows, frame.sun_shadows) {
             (crate::pbr::DirectionalShadows::Virtual { .. }, SunShadows::Virtual(sun)) => {
-                if self.config.camera_storage == CameraStorage::PreUploaded {
-                    return Err(GraphError::invalid_input(
-                        "virtual shadow lighting requires a recipe-uploaded camera",
-                    ));
-                }
                 graph.image_desc(sun.atlas.image())?;
                 graph.image_desc(sun.table.image())?;
             }
