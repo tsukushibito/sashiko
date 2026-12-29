@@ -5,8 +5,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 
-AO_PASSES = ("post_horizon.comp", "post_occlude.comp")
-SSR_PASSES = ("post_zpair.comp", "post_zreduce.comp", "post_trace.comp", "post_reflect.comp")
+from terrain_passes import AO_PASSES, ATLAS, MARK, SSR_PASSES, foliage_path, frame_passes, raster_time
 
 
 def samples(path, warmup, through=None):
@@ -27,6 +26,9 @@ def samples(path, warmup, through=None):
             opaque = sum(t["ns"] for label, t in draw["passes"] if label == "scene_opaque")
             counters = {k.removeprefix("ground_vt."): v for k, v in row["counters"].items()
                         if k.startswith("ground_vt.")}
+            # Compare the actual path, even if the pass labels happen to match.
+            if route := foliage_path(row):
+                counters[f"foliage.path.{route}"] = 1
             requested = counters.get("requests", 0)
             if not (0 <= counters.get("hits", 0) <= requested
                     and 0 <= counters.get("blocked_requests", 0) <= requested):
@@ -63,36 +65,11 @@ def samples(path, warmup, through=None):
         raise ValueError(f"{path}: missing requested end frame {through}")
 
 
-def pass_group(name):
-    if name == "scene_opaque":
-        return name
-    if name in ("scene_depth", "virtual shadow receivers", "shared receiver depth"):
-        return "depth"
-    if "DDGI" in name:
-        return "ddgi"
-    if "shadow" in name:
-        return "shadows"
-    if "froxel" in name or name == "fog volumes":
-        return "fog"
-    if "motion" in name.lower() or "temporal" in name.lower():
-        return "temporal"
-    if name in AO_PASSES or name in SSR_PASSES:
-        return "ao_ssr"
-    if "particle" in name or "vfx" in name.lower():
-        return "vfx"
-    return "other"
-
-
 def breakdown(times, draw):
-    # Repeated pass names are separate intervals of the same frame.
-    passes = Counter()
-    for label, interval in draw["passes"]:
-        passes[label] += interval["ns"]
-    groups = Counter(ground_vt=times["ground_vt"], terrain_stream=times["terrain_stream"],
-                     present=times["present"],
-                     other=times["graph"] - sum(passes.values()))
-    for label, ns in passes.items():
-        groups[pass_group(label)] += ns
+    groups, passes = frame_passes((label, interval["ns"]) for label, interval in draw["passes"])
+    groups["other"] += times["graph"] - sum(passes.values())
+    for field in ("ground_vt", "terrain_stream", "present"):
+        groups[field] = times[field]
     groups["combined_gpu"] = times["combined_gpu"]
     return groups, passes
 
@@ -139,14 +116,21 @@ def compare(left, right, warmup, limit, through=None):
 
 def summarize(paths, warmup, through=None):
     intervals, totals, events = {}, Counter(), {}
+    over_60hz = 0
     count = None
     for path in paths:
         n = 0
         for times, counters, draw in samples(path, warmup, through):
             # Sum repeated reductions before taking percentiles. A disabled
             # effect contributes zero to that frame, including in the total.
-            _, passes = breakdown(times, draw)
-            times["shadow_requests"] = passes["mark virtual shadow receivers"]
+            groups, passes = breakdown(times, draw)
+            for key in ("depth", "foliage", "shadows", "temporal", "water_layer"):
+                times[key] = groups[key]
+            times["raster"] = raster_time(groups)
+            times["shadow_requests"] = passes[MARK]
+            times["shadow_atlas"] = passes[ATLAS]
+            times["meadow_motion"] = passes["meadow motion"]
+            over_60hz += times["combined_gpu"] * 60 > 1_000_000_000
             times["ao"] = sum(passes[name] for name in AO_PASSES)
             times["ssr"] = sum(passes[name] for name in SSR_PASSES)
             times["ao_ssr"] = times["ao"] + times["ssr"]
@@ -176,7 +160,10 @@ def summarize(paths, warmup, through=None):
                     max=round(values[-1], 6), mean=round(mean(values), 7))
 
     requests = totals["requests"]
-    return dict(frames=count * len(paths), counters=dict(totals), events=events,
+    routes = {key.removeprefix("foliage.path."): totals.pop(key)
+              for key in list(totals) if key.startswith("foliage.path.")}
+    return dict(frames=count * len(paths), over_60hz=over_60hz, counters=dict(totals), events=events,
+                foliage_paths=routes,
                 hit_rate=totals["hits"] / requests if requests else None,
                 ms={key: report(values) for key, values in intervals.items()})
 
