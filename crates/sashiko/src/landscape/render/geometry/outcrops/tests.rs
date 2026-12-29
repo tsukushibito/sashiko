@@ -156,51 +156,6 @@ fn horizon_and_instance_agree_on_wicking_and_gravel_age() {
 }
 
 #[test]
-fn only_wholly_visible_trees_can_skip_branch_clipping() {
-    let lens = Lens::look([0.; 3], [0., 0., -1.]);
-    let view = Camera::new(lens, [1920, 1080], None, None);
-    let depth = 10.;
-    let center = -Vec3::Z * depth;
-    assert!(view.contains_sphere(center, 1.));
-    for i in 0..2 {
-        for sign in [-1., 1.] {
-            let edge = center + view.axes[i] * (sign * view.slopes[i] * depth);
-            assert!(view.depth(edge, 1.).is_some());
-            assert!(!view.contains_sphere(edge, 1.));
-        }
-    }
-    assert!(!view.contains_sphere(-Vec3::Z, 1.));
-    assert!(!view.contains_sphere(-Vec3::Z * view.far, 1.));
-}
-
-#[test]
-fn swept_caster_keeps_occluders_behind_the_eye_and_rejects_unrelated_rocks() {
-    let lens = Lens::look([0.; 3], [0., 0., -1.]);
-    for sun in [
-        Vec3::Z,
-        Vec3::X,
-        Vec3::Y,
-        Vec3::new(-1., 0.4, -0.3).normalize_or_zero(),
-    ] {
-        let view = Camera::new(lens, [1920, 1080], Some(sun), None);
-        for d in [1., 10., 48.] {
-            for p in [Vec3::new(0., 0., -d), Vec3::new(-0.87 * d, 0.36 * d, -d)] {
-                assert!(view.depth(p, 0.001).is_some());
-                for t in [0., 30., 150.] {
-                    assert!(view.casts(p + sun * t, 0.001));
-                }
-            }
-        }
-        assert!(!view.casts(-sun * 110., 2.));
-    }
-    let camera = Camera::new(lens, [1920, 1080], Some(Vec3::Z), None);
-    assert!(camera.depth(Vec3::Z * 4., 1.).is_none());
-    assert!(camera.casts(Vec3::Z * 4., 1.));
-    assert!(!camera.casts(Vec3::X * 99., 2.));
-    assert!(camera.depth(Vec3::Z, 3.).is_some());
-}
-
-#[test]
 fn three_meshes_cover_four_placements_and_one_shadow_per_transition() -> Result<()> {
     let f = field();
     f.library.validate()?;

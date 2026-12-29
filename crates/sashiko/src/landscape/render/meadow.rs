@@ -203,7 +203,7 @@ impl Grass {
                 set.has_shoots = true;
                 let tex = |i: usize| textures::fixed(&set.owners[i]);
                 let mut leaf = LeafCluster::new(tex(0)?, tex(1)?, 0.);
-                leaf.fill_nits = [0.045, 0.055, 0.066];
+                leaf.fill_nits = geometry::FOLIAGE_FILL_NITS;
                 set.materials
                     .push(a.insert_pbr(leaf.blade(tex(2)?, 0., 0)?));
             }
@@ -245,7 +245,7 @@ impl Grass {
             tex(1)?,
             crate::vegetation::cooked::ALPHA_CUTOFF as f32,
         );
-        blade.fill_nits = [0.045, 0.055, 0.066];
+        blade.fill_nits = geometry::FOLIAGE_FILL_NITS;
         let fine = a.insert_pbr(blade.blade(tex(2)?, 0., 0)?);
         self.materials.push(fine);
         let casters = shadow::Casters::build(&proto, fine, m, &mut self.meshes)?;
@@ -314,7 +314,7 @@ impl Grass {
             self.cast(
                 field,
                 ground,
-                geometry::Camera::new(lens, extent, sun, None),
+                geometry::Camera::new(lens, extent, sun),
                 env,
                 seconds,
             )?;

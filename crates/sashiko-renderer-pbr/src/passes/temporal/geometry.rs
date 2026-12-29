@@ -247,11 +247,17 @@ impl GeometryProgram {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum MotionRange {
+    Exact(Option<MeshIndexRange>),
+    Rigid(MotionId),
+}
+
 #[derive(Clone, Copy)]
 struct Sample {
     mesh: MeshHandle,
     revision: Option<u64>,
-    range: Option<MeshIndexRange>,
+    range: MotionRange,
     pose: Option<SkinPoseId>,
     model: Transform,
 }
@@ -264,17 +270,18 @@ impl Sample {
     ) -> (MotionId, Self) {
         // Every visible range gets its own velocity draw, but the ranges
         // of one rigid object can all refer to a stable previous model.
-        let anchor = o.surface.motion_anchor.filter(|_| o.pose.is_none());
+        // A previous whole draw or another group may have used the same
+        // numeric ID. Keep the group identity in the correspondence test.
+        let (previous, range) = match o.surface.rigid_group(id) {
+            Some(root) if o.pose.is_none() => (root, MotionRange::Rigid(root)),
+            _ => (id, MotionRange::Exact(o.index_range)),
+        };
         (
-            anchor.unwrap_or(id),
+            previous,
             Self {
                 mesh: o.mesh,
                 revision,
-                range: if anchor.is_some() {
-                    None
-                } else {
-                    o.index_range
-                },
+                range,
                 pose: o.pose,
                 model: o.transform,
             },
@@ -658,8 +665,8 @@ mod tests {
     fn rigid_clipping_can_share_a_prior_model_but_never_a_stale_revision() {
         use crate::{
             material::{Materials, graph::Material},
-            mesh::{MeshCapacity, MeshData, Meshes},
-            scene::RenderObject,
+            mesh::{JointWeights, MeshCapacity, MeshData, Meshes},
+            scene::{RenderObject, RigidMotion},
         };
         let mut meshes = Meshes::new(MeshCapacity {
             meshes: 1,
@@ -667,8 +674,14 @@ mod tests {
         })
         .unwrap();
         let v = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2]).unwrap();
+        let weights = JointWeights {
+            joints: [0; 4],
+            weights: [1., 0., 0., 0.],
+        };
         let mesh = meshes
-            .create(MeshData::surface(&[v; 6], &[0, 1, 2, 3, 4, 5]).unwrap())
+            .create(
+                MeshData::skinned_surface(&[v; 6], &[0, 1, 2, 3, 4, 5], 1, &[weights; 6]).unwrap(),
+            )
             .unwrap();
         let mat = Materials::default()
             .create_pbr(Material::dielectric(), &[])
@@ -677,23 +690,55 @@ mod tests {
             instance: 11,
             generation: 4,
         };
-        let split = MotionId {
-            instance: 12,
-            ..root
-        };
-        let mut a = RenderObject::new(mesh, mat).with_index_range(0..3).unwrap();
-        let mut b = a.with_index_range(3..6).unwrap();
+        let whole = RenderObject::new(mesh, mat);
+        let a = whole.with_index_range(0..3).unwrap();
+        let b = whole.with_index_range(3..6).unwrap();
         let (_, exact) = Sample::capture(&a, root, Some(7));
         assert!(!Sample::capture(&b, root, Some(7)).1.matches(&exact));
-        a.surface.motion_anchor = Some(root);
-        b.surface.motion_anchor = Some(root);
-        let (_, prior) = Sample::capture(&a, root, Some(7));
-        let (id, range) = Sample::capture(&b, split, Some(7));
+        let group = RigidMotion::new(root);
+        let a = group.part(a, 0).unwrap();
+        let b = group.part(b, 1).unwrap();
+        let capture = |o: &RenderObject, revision| Sample::capture(o, o.motion.unwrap(), revision);
+        assert_eq!(a.motion, Some(root));
+        assert_eq!(
+            b.motion,
+            Some(MotionId {
+                instance: 12,
+                ..root
+            })
+        );
+        let (_, prior) = capture(&a, Some(7));
+        let (id, range) = capture(&b, Some(7));
         assert_eq!(id, root);
         assert!(range.matches(&prior));
         for revision in [Some(8), None] {
-            assert!(!Sample::capture(&b, split, revision).1.matches(&prior));
+            assert!(!capture(&b, revision).1.matches(&prior));
         }
+        assert!(!range.matches(&capture(&whole.with_motion(root), Some(7)).1));
+        let reassigned = b.with_motion(root);
+        assert!(!range.matches(&capture(&reassigned, Some(7)).1));
+        // The first range of another tree could use a previous part's ID.
+        for other in [
+            b.motion.unwrap(),
+            MotionId {
+                generation: 5,
+                ..root
+            },
+        ] {
+            let next = RigidMotion::new(other).part(whole, 0).unwrap();
+            assert!(!range.matches(&capture(&next, Some(7)).1));
+        }
+        let overflow = RigidMotion::new(MotionId {
+            instance: u64::MAX,
+            ..root
+        });
+        assert!(overflow.part(whole, 1).is_err());
+        let mut posed = b;
+        posed.pose = Some(meshes.create_pose(mesh).unwrap());
+        assert!(group.part(posed, 1).is_err());
+        let (current, other) = capture(&posed, Some(7));
+        assert_eq!(current, b.motion.unwrap());
+        assert!(!other.matches(&prior));
     }
 
     #[test]

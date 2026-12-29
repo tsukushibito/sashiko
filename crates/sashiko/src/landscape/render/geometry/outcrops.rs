@@ -88,99 +88,6 @@ impl Site {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::landscape::render) struct Camera {
-    pub(in crate::landscape::render) eye: Vec3,
-    axes: [Vec3; 3],
-    slopes: [f32; 2],
-    norms: [f32; 2],
-    far: f32,
-    focal: f32,
-    sun: Option<Vec3>,
-    fixed: Option<usize>,
-}
-impl Camera {
-    pub(in crate::landscape::render) fn new(
-        lens: Lens,
-        [width, height]: [u32; 2],
-        sun: Option<Vec3>,
-        fixed: Option<usize>,
-    ) -> Self {
-        let focal = 0.5 * FOCAL * height as f32;
-        // Include temporal jitter and raster sample positions at the edge.
-        let slopes = [width, height].map(|n| (0.5 * n as f32 + 2.) / focal);
-        Self {
-            eye: lens.eye,
-            axes: lens.axes(),
-            slopes,
-            norms: slopes.map(|s| s.hypot(1.)),
-            far: lens.far_m,
-            focal,
-            sun,
-            fixed,
-        }
-    }
-    pub(super) fn depth(&self, p: Vec3, radius: f32) -> Option<f32> {
-        let v = p - self.eye;
-        let depth = v.dot(self.axes[2]);
-        if depth + radius < 0.075
-            || depth - radius > self.far
-            || (0..2).any(|i| {
-                v.dot(self.axes[i]).abs() > self.slopes[i] * depth + self.norms[i] * radius
-            })
-        {
-            return None;
-        }
-        Some(depth - radius)
-    }
-    /// Shrink the same five side/near planes and far plane by the sphere
-    /// radius. Even the outermost point must lie inside the padded view.
-    pub(super) fn contains_sphere(&self, center: Vec3, radius: f32) -> bool {
-        self.depth(center, -radius).is_some()
-    }
-    // VSM requests come from visible depths within SHADOW_DISTANCE of
-    // the eye. Sweep the caster toward those receivers along the sunlight.
-    // First intersect the range sphere, then clip that interval against
-    // each frustum half-space expanded by the caster and filter footprint.
-    pub(in crate::landscape::render) fn casts(&self, p: Vec3, radius: f32) -> bool {
-        let Some(sun) = self.sun else {
-            return false;
-        };
-        let radius = radius + 1.;
-        let v = p - self.eye;
-        let closest = v.dot(sun);
-        let q = v - sun * closest;
-        let d = (SHADOW_DISTANCE + radius).powi(2) - q.dot(q);
-        if d < 0. {
-            return false;
-        }
-        let mut enter = (closest - d.sqrt()).max(0.);
-        let mut leave = closest + d.sqrt();
-        if leave < enter {
-            return false;
-        }
-        let f = self.axes[2];
-        let mut clip = |normal: Vec3, pad: f32| {
-            let origin = v.dot(normal) + pad;
-            let k = sun.dot(normal);
-            if k > 0. {
-                leave = leave.min(origin / k);
-            } else if k < 0. {
-                enter = enter.max(origin / k);
-            } else if origin < 0. {
-                return false;
-            }
-            leave >= enter
-        };
-        clip(f, radius)
-            && (0..2).all(|i| {
-                let a = f * self.slopes[i];
-                let pad = radius * self.norms[i];
-                clip(a + self.axes[i], pad) && clip(a - self.axes[i], pad)
-            })
-    }
-}
-
 /// All counts refer to this view. A transition emits both camera meshes but
 /// never a second shadow draw. Visibility and GPU page culling run afterwards.
 #[derive(Debug, Default, Clone, Copy)]
@@ -308,6 +215,7 @@ impl Draws {
 
 struct Selection<'a> {
     camera: Camera,
+    fixed: Option<usize>,
     counts: &'a mut RockDraws,
     output: &'a mut Draws,
 }
@@ -318,7 +226,7 @@ impl Selection<'_> {
         let center = s.center + Vec3::Y * lift;
         counts.instances += 1;
         let screen = camera.depth(center, s.radius);
-        if screen.is_none() || camera.fixed.is_some() {
+        if screen.is_none() || self.fixed.is_some() {
             s.history = LodFade::default();
         }
         let casts = fade >= 128
@@ -350,7 +258,7 @@ impl Selection<'_> {
         } else {
             fade
         };
-        let selection = if camera.fixed.is_some() {
+        let selection = if self.fixed.is_some() {
             LodSelection::FINEST
         } else {
             s.history.select(s.errors, camera.focal, depth, PIXEL_ERROR)
@@ -362,7 +270,7 @@ impl Selection<'_> {
             if fade < 255 && !layer.casts_shadow {
                 continue;
             }
-            let lod = camera.fixed.unwrap_or(layer.level);
+            let lod = self.fixed.unwrap_or(layer.level);
             let level = &levels[lod];
             let t = if fade < 255 {
                 transform.with_lod_coverage(coverage, false)
@@ -634,10 +542,10 @@ impl Outcrops {
         self.visible.clear();
         self.visible.extend_from_slice(base);
         self.counts = RockDraws::default();
-        let camera = Camera::new(lens, extent, sun, self.fixed);
         self.output.clear();
         let mut select = Selection {
-            camera,
+            camera: Camera::new(lens, extent, sun),
+            fixed: self.fixed,
             counts: &mut self.counts,
             output: &mut self.output,
         };
@@ -662,9 +570,10 @@ impl Outcrops {
         self.visible.extend_from_slice(base);
         self.counts = RockDraws::default();
         self.output.clear();
-        let camera = Camera::new(lens, extent, sun, self.fixed);
+        let camera = Camera::new(lens, extent, sun);
         let mut select = Selection {
             camera,
+            fixed: self.fixed,
             counts: &mut self.counts,
             output: &mut self.output,
         };

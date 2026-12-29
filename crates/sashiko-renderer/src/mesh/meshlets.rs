@@ -29,6 +29,16 @@ pub struct ShadowMeshlet {
     pub index_count: u32,
 }
 
+impl ShadowMeshlet {
+    /// Maximum number of triangles that always fit in one labelled group,
+    /// even when they share no vertices.
+    pub const DISCONNECTED_TRIANGLES: usize = if VERTICES / 3 < TRIANGLES {
+        VERTICES / 3
+    } else {
+        TRIANGLES
+    };
+}
+
 fn morton(bounds: Bounds, p: [f64; 3]) -> u32 {
     let mut key = 0;
     for (axis, x) in p.into_iter().enumerate() {

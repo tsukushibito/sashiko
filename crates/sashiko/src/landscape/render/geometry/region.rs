@@ -600,7 +600,7 @@ impl Region {
 
     pub(super) fn render(
         &mut self,
-        camera: outcrops::Camera,
+        camera: Camera,
         draws: &mut Vec<RenderObject>,
         mut rocks: impl FnMut(&mut outcrops::Sites, [u8; 4], u8),
     ) -> Result<()> {

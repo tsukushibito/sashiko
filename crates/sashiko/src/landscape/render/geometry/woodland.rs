@@ -8,6 +8,7 @@ mod district;
 mod floor;
 mod horizon;
 mod pages;
+mod plan;
 mod reflections;
 mod ridge;
 use crate::vegetation::{
@@ -15,13 +16,15 @@ use crate::vegetation::{
     cooked::{TreeMap, renderer as recipe, woodland as bank},
     model::{Canopy, CookedTree},
 };
-use budget::ShadowBudget;
+use budget::{CameraBudget, ShadowBudget};
 pub(in crate::landscape::render) use district::Index;
 pub(super) use district::Page;
 use pages::needles;
 use sashiko_renderer_pbr::{
-    core::runtime::ManagedImage, model::LodFade, pipeline::AssetPreparation,
-    scene::IndirectShadowSource,
+    core::runtime::ManagedImage,
+    model::LodFade,
+    pipeline::AssetPreparation,
+    scene::{IndirectShadowSource, RigidMotion, ShadowUpdate},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -42,13 +45,6 @@ const RUNS: usize = MESHES + 1;
 // Each distant placement may show two volumes in a fade. Nearby trees
 // can also need a separate bark draw on each side of a transition.
 const DETAILED: usize = 1024;
-fn cameras(sites: usize) -> usize {
-    let nearby = sites.min(DETAILED);
-    2 * PARTS * nearby + 2 * (sites - nearby) + sites.min(pages::LIMIT) * pages::EXTRA
-}
-fn capacity(sites: usize, casters: usize) -> usize {
-    cameras(sites) + casters + 2 * casters.min(DETAILED)
-}
 
 struct Prototype {
     bank: usize,
@@ -57,6 +53,7 @@ struct Prototype {
     volumes: bank::volume::Volumes,
 }
 pub(in crate::landscape::render) struct Source {
+    budget: CameraBudget,
     models: Vec<Prototype>,
     banks: Vec<Arc<[u8]>>,
     sites: Vec<Site>,
@@ -204,6 +201,7 @@ impl Source {
         }
         horizon::Horizon::prepare(&mut sites);
         Ok(Some(Self {
+            budget: CameraBudget::new(sites.len(), models.iter().any(|m| m.needles.is_some())),
             models,
             banks,
             sites,
@@ -219,13 +217,7 @@ impl Source {
                 .sum::<usize>()
     }
     pub(in crate::landscape::render) fn motion_slots(&self) -> usize {
-        self.sites.len().min(NEAR_MOTION) * 4
-            + self.sites.len().min(pages::LIMIT) * pages::EXTRA
-            + if self.models.iter().any(|m| m.needles.is_some()) {
-                needles::RESERVE
-            } else {
-                0
-            }
+        self.budget.motion
     }
     pub(in crate::landscape::render) fn rays(&self, rays: &mut Rays) {
         let p = rays.probes;
@@ -308,9 +300,9 @@ struct Prepared {
     foliage: Vec<[pages::Pages; 4]>,
     bark: Vec<[pages::Pages; 4]>,
     sprigs: Vec<Option<needles::Sprigs>>,
-    extra: usize,
+    budget: CameraBudget,
     sites: Vec<Site>,
-    order: Vec<(f32, usize, bool, bool)>,
+    order: Vec<plan::Candidate>,
     batches: Draws,
     visible: Vec<RenderObject>,
 }
@@ -366,6 +358,7 @@ impl Woodland {
     ) -> Result<Self> {
         let Some((
             Source {
+                budget,
                 models,
                 banks,
                 sites,
@@ -422,7 +415,7 @@ impl Woodland {
                 )?;
                 materials.set_parameter(bark, ir::Scope::Instance, "rough", &[1. - 0.55 * wet])?;
                 let mut leaf = recipe::foliage_material(TreeMap::FOLIAGE.map(texture));
-                leaf.fill_nits = [0.045, 0.055, 0.066];
+                leaf.fill_nits = FOLIAGE_FILL_NITS;
                 let k = 1. - 0.22 * wet;
                 leaf.tint = [k, k, k, 1.];
                 Ok(materials.insert_pbr(leaf.sprays(wet)?))
@@ -440,7 +433,6 @@ impl Woodland {
         let mut crowns = Vec::with_capacity(models.len());
         let mut buckets = models.len() * RUNS;
         let mut sprigs = Vec::with_capacity(models.len());
-        let mut extra = 0;
         for Prototype {
             bank: key,
             tree: mut m,
@@ -458,7 +450,6 @@ impl Woodland {
                     atlas[key][1],
                     &mut buckets,
                 )?;
-                extra = needles::RESERVE;
                 sprigs.push(Some(shoots));
                 pages
             } else {
@@ -509,7 +500,7 @@ impl Woodland {
                 ]);
                 let k = 1. - 0.22 * wet;
                 leaf.tint = [k, k, k, 1.];
-                leaf.fill_nits = [0.045, 0.055, 0.066];
+                leaf.fill_nits = FOLIAGE_FILL_NITS;
                 Ok(materials.insert_pbr(leaf.crown_view(wet)?))
             };
             let distant = [far(0.)?, far(0.5)?, far(1.)?];
@@ -547,13 +538,13 @@ impl Woodland {
             groups.push(group);
         }
         let shadows = ShadowBudget::new(sites.iter().map(|s| (s.center, s.radius)));
-        let limit = capacity(sites.len(), shadows.limit) + extra;
+        let limit = budget.draws + shadows.draws();
         let prepared = Prepared {
             shadows,
             ridge: ridge::Ridge::default(),
             crowns,
             sprigs,
-            extra,
+            budget,
             _images: owners,
             order: Vec::with_capacity(sites.len()),
             sites,
@@ -588,11 +579,7 @@ impl Woodland {
         for s in g.sprigs.iter().flatten() {
             s.register(scene);
         }
-        let n = g.sites.len();
-        [
-            cameras(n) + g.extra,
-            capacity(n, g.shadows.limit) - cameras(n),
-        ]
+        [g.budget.draws, g.shadows.draws()]
     }
     pub(in crate::landscape::render) fn plan(
         &mut self,
@@ -606,314 +593,7 @@ impl Woodland {
         let Some(p) = &mut self.prepared else {
             return Ok(());
         };
-        let camera = outcrops::Camera::new(lens, extent, sun, None);
-        let focal = 0.5 * FOCAL * extent[1] as f32;
-        let wet = (wet.clamp(0., 1.) * 2.).round() as usize;
-        let seconds = (env.time.wind as f64 / crate::environment::SECOND as f64) as f32;
-        let wind = env.background.wind;
-        let wind = wind * (0.0115 / wind.dot(wind).max(36.).sqrt());
-        let mut counts = WoodlandCounts {
-            total: p.sites.len(),
-            caster_limit: p.shadows.limit,
-            ..Default::default()
-        };
-        if let Some(region) = region {
-            for s in &mut p.sites {
-                s.lift = s.parent;
-                s.detail = 0.;
-            }
-            region.forest(camera.eye, |page, weights| {
-                counts.resident += page.seat(weights, &mut p.sites);
-            });
-        } else {
-            counts.resident = counts.total;
-        }
-        p.batches.clear();
-        p.order.clear();
-        let beam = horizon::Beam::new(sun);
-        let strip = sun.map(|dir| p.shadows.strip(camera.eye, dir));
-        let mut budget = detail::Budget::default();
-        let mut available = BRANCH_SHADOWS;
-        let mut requests = BRANCH_SHADOWS;
-        let forward = lens.axes()[2];
-        p.ridge.update(region, camera.eye, forward, extent);
-        for (i, s) in p.sites.iter_mut().enumerate() {
-            let center = s.center + Vec3::Y * s.lift;
-            if s.detail > 0. {
-                counts.grounded += 1;
-            }
-            let visible = camera.depth(center, s.radius).is_some();
-            if !visible {
-                s.history = Default::default();
-            }
-            let casts = strip.as_ref().is_some_and(|b| b.covers(center, s.radius))
-                && camera.casts(center, s.radius);
-            if !casts {
-                s.light = Default::default();
-                s.shadow_lean = [0.; 2];
-            } else if s.light.branches() {
-                available -= 1;
-            }
-            if visible || casts {
-                let v = center - camera.eye;
-                let d2 = v.dot(v);
-                if visible {
-                    let linear = d2.sqrt().max(0.01);
-                    let depth = facets::distance(linear, v.y(), s.height);
-                    // Allow a crown at the edge to merge slightly
-                    // earlier than one under the crosshair. The bound
-                    // also covers an eye inside a tall tree's crown.
-                    let weight = (v.dot(forward) / linear + 0.12).clamp(0.45, 1.);
-                    s.importance = weight + (1. - weight) * (1. - depth / 4.).clamp(0., 1.);
-                    let scale = s.detail * s.importance * focal / depth;
-                    budget.observe(s.errors[0] * scale);
-                    let tree = &p.models[s.key];
-                    budget.count(s.errors[2] * scale, tree[2 * PARTS + 1].triangles);
-                }
-                p.order.push((d2, i, visible, casts));
-            }
-        }
-        p.order
-            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let reach = budget.reach();
-        let mut tips = detail::Tips::default();
-        for (rank, &(d2, i, visible, _)) in p.order.iter().take(pages::LIMIT).enumerate() {
-            let s = &p.sites[i];
-            if !visible || p.sprigs[s.key].is_some() || s.detail <= 0. {
-                continue;
-            }
-            // The stem can be far off axis while its nearest leaves
-            // cover the screen. At twice the usual projected error the
-            // two most exposed broadleaf crowns can hold on to LOD 1.
-            let range = s.errors[1] * focal * s.detail / 2.;
-            if d2 < (range * 1.25 + s.radius).powi(2) {
-                let pose = s
-                    .pose
-                    .with_translation((s.root + Vec3::Y * s.lift).to_array())?;
-                let near = p.foliage[s.key][1].nearest(lens, extent, pose);
-                tips.offer(rank, range / near);
-            }
-        }
-        let mut budget_runs = p.sites.len().min(pages::LIMIT) * pages::EXTRA;
-        for (rank, &(d2, i, visible, casts)) in p.order.iter().enumerate() {
-            let site = &mut p.sites[i];
-            let detailed = rank < DETAILED;
-            let root = site.root + Vec3::Y * site.lift;
-            let rest = site.pose.with_translation(root.to_array())?;
-            let depth = d2.sqrt().max(0.01);
-            let group = &p.models[site.key];
-            let keys = |j: usize| j * p.models.len() + site.key;
-            let activity = ((26. - depth) / 14.).clamp(0., 1.) * site.detail;
-            let moving = activity > 0. && rank < NEAR_MOTION;
-            let bend = if moving {
-                let t = seconds * 1.3 + site.phase;
-                let wave = 0.5 + 0.29 * t.sin() + 0.21 * (1.73 * t + site.phase).cos();
-                (wind * (activity * wave)).to_array()
-            } else {
-                [0.; 2]
-            };
-            let pose = if moving {
-                rest.shear_xz(root.y(), bend)?
-            } else {
-                rest
-            };
-            let [s, c] = site.turn;
-            let local = |v: Vec3| Vec3::new(c * v.x() + s * v.z(), v.y(), -s * v.x() + c * v.z());
-            if let Some(direction) = sun.filter(|_| casts) {
-                // Keep the bole attached to the receiver, including under
-                // overhead light. The light-space crown can change
-                // representation without disturbing this static caster.
-                if detailed && site.detail > 0. {
-                    let wood = &group[STEM];
-                    p.batches.push(keys(STEM), wood.draw(0, rest, true));
-                    counts.shadow_triangles += wood.triangles;
-                }
-                // Hold the light-space transform until the displacement
-                // at the very top exceeds a fraction of a leaf. A small
-                // movement of the crown should not invalidate the bole's
-                // pages. Colour and motion still follow every wind sample.
-                let error = (bend[0] - site.shadow_lean[0]).hypot(bend[1] - site.shadow_lean[1])
-                    * site.height;
-                if !moving || error > (0.005 + depth * 0.0009).min(0.022) {
-                    site.shadow_lean = bend;
-                }
-                let pose = if moving {
-                    rest.shear_xz(root.y(), site.shadow_lean)?
-                } else {
-                    rest
-                };
-                // A wide crown can fill the view well before the eye
-                // reaches the trunk. Switch independently of colour LOD.
-                let nearby = detailed
-                    && site.detail > 0.
-                    && site
-                        .light
-                        .request_branches(depth, site.height, site.width, &mut requests);
-                let layers = site
-                    .light
-                    .update(local(direction), detailed, nearby, &mut available);
-                for (k, (shape, weight)) in layers.into_iter().enumerate() {
-                    if weight == 0 {
-                        continue;
-                    }
-                    let t = if weight == 255 {
-                        pose
-                    } else if k == 0 {
-                        pose.with_virtual_shadow_coverage(weight, false)
-                    } else {
-                        pose.with_virtual_shadow_coverage(255 - weight, true)
-                    };
-                    let (key, part) = match shape {
-                        facets::Shadow::Branches => {
-                            counts.branch_shadows += 1;
-                            (MESHES, &group[LEAF_SHADOW])
-                        }
-                        facets::Shadow::Projection(view) => {
-                            let i = STEM + usize::from(view) + 1;
-                            (i, &group[i])
-                        }
-                    };
-                    let mut shade = part.draw(0, t, true);
-                    if weight < 255 || moving {
-                        shade.surface.shadow_update =
-                            sashiko_renderer_pbr::scene::ShadowUpdate::InterleaveFoliage;
-                    }
-                    p.batches.push(keys(key), shade);
-                    counts.shadow_triangles += part.triangles;
-                }
-                counts.casters += 1;
-            }
-            if !visible {
-                continue;
-            }
-            // A whole tree inside the view needs no per-branch tests.
-            // Reuse local planes for both materials and both sides of a fade.
-            let clips = (rank < pages::CLIP_LIMIT
-                && !camera.contains_sphere(site.center + Vec3::Y * site.lift, site.radius))
-            .then(|| pages::Frustum::new(lens, extent, pose));
-            let [sky, direct] = site.horizon.cover(&beam, depth);
-            // Graph bark stages consume the entire LOD word. Keep the
-            // neighbouring-canopy payload on the typed leaf passes only.
-            let canopy = pose.with_foliage_occlusion(sky, direct);
-            let distance = facets::distance(
-                depth,
-                site.center.y() + site.lift - camera.eye.y(),
-                site.height,
-            );
-            let errors = if detailed {
-                let mut errors = budget.balance(
-                    std::array::from_fn(|j| site.errors[j] * site.detail * site.importance),
-                    group[PARTS + 1].triangles,
-                    reach,
-                );
-                tips.keep(rank, distance / focal, &mut errors);
-                errors
-            } else {
-                // Do not carry a two-part mesh into a single-part budget.
-                // Keep the history of the outer pair between frames.
-                if site.had_bark {
-                    site.history = Default::default();
-                }
-                [0.; 4]
-            };
-            let outer = site.errors[4] * site.importance;
-            let errors = [errors[0], errors[1], errors[2], errors[3], outer];
-            let selection = site.history.select(errors, focal, distance, 1.);
-            site.had_bark = false;
-            for layer in selection.layers(255) {
-                let level = layer.level;
-                site.had_bark |= level < 4;
-                if level >= 4
-                    && !moving
-                    && p.ridge
-                        .hides(root - camera.eye, site.height, p.crowns[site.key])
-                {
-                    counts.behind_ridge += 1;
-                    continue;
-                }
-                counts.levels[level] += 1;
-                if layer.coverage() < 255 {
-                    counts.transitions += 1;
-                }
-                let transform = layer.transform(canopy);
-                let (start, end) = if level >= 4 {
-                    let index = DISTANT + (level - 4);
-                    (index, index + 1)
-                } else {
-                    (PARTS * level, PARTS * (level + 1))
-                };
-                for (j, part) in group.iter().enumerate().take(end).skip(start) {
-                    let surface = if level < 4 && j == start {
-                        layer.transform(pose)
-                    } else {
-                        transform
-                    };
-                    let emit = |draw: RenderObject, index: usize| {
-                        if !moving {
-                            return draw;
-                        }
-                        // Distinct ranges may share the same transform. Keep
-                        // motion tied to their bud, even as neighbours enter.
-                        let slot = MOTION_BASE + (((i * MESHES + j) as u64) << 25);
-                        let mut draw = draw;
-                        if level < 4 && (level >= 2 || j == start) {
-                            draw.surface.motion_anchor = Some(MotionId {
-                                instance: slot,
-                                generation: 0,
-                            });
-                        }
-                        draw.with_motion(MotionId {
-                            instance: slot + index as u64,
-                            generation: 0,
-                        })
-                    };
-                    let draw = part.draw(wet, surface, false);
-                    let leaf = j == start + 1;
-                    // Preserve the near leaf ranges used for shoot selection
-                    // even when other parts have spent the split budget.
-                    let near_leaf = leaf && level < 2 && rank < pages::LIMIT;
-                    let split = clips.as_ref().filter(|_| budget_runs >= pages::RUNS - 1);
-                    if level < 4 && (near_leaf || split.is_some()) {
-                        let pages = if leaf {
-                            &p.foliage[site.key][level]
-                        } else {
-                            &p.bark[site.key][level]
-                        };
-                        let ranges = split.map_or_else(
-                            || pages::Ranges::full((part.triangles * 3) as u32),
-                            |frustum| pages.ranges(frustum),
-                        );
-                        budget_runs -= ranges.extra_draws();
-                        if leaf
-                            && level == 0
-                            && rank < pages::LIMIT
-                            && layer.coverage() == 255
-                            && counts.shoots < needles::BUDGET
-                            && let Some(sprigs) = &p.sprigs[site.key]
-                        {
-                            let view = needles::View {
-                                pose,
-                                eye: camera.eye,
-                                focal,
-                                light: [sky, direct],
-                                surface: keys(j),
-                                wet,
-                            };
-                            sprigs.draw(view, part, &mut p.batches, &ranges, &mut counts, emit)?;
-                            continue;
-                        }
-                        for (k, indices) in ranges.iter().enumerate() {
-                            counts.triangles += indices.len() / 3;
-                            p.batches
-                                .push(keys(j), emit(draw.with_index_range(indices)?, k));
-                        }
-                    } else {
-                        p.batches.push(keys(j), emit(draw, 0));
-                        counts.triangles += part.triangles;
-                    }
-                }
-            }
-        }
+        let counts = plan::build(p, lens, extent, sun, env, wet, region)?;
         #[cfg(feature = "frame-profiling")]
         if let Some(row) = sashiko_renderer_pbr::core::profiling::trace::FrameCounters::current() {
             for (k, v) in [

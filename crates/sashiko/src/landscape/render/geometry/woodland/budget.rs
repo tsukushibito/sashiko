@@ -1,8 +1,32 @@
 //! The shadow of an arbitrarily tall forest can stretch to the horizon.
 //! In plan view all possible casters still lie in a strip along the sun.
 //! Bound its population once when the immutable placements are prepared.
-use super::{SHADOW_DISTANCE, Vec3};
+use super::{DETAILED, NEAR_MOTION, PARTS, SHADOW_DISTANCE, Vec3, needles, pages};
 use std::f64::consts::PI;
+
+/// An LOD fade can double the number of visible meshes, while range
+/// splitting and pine shoot replacement share fixed frame-wide limits.
+pub(super) struct CameraBudget {
+    pub(super) draws: usize,
+    pub(super) motion: usize,
+    pub(super) splits: usize,
+}
+
+impl CameraBudget {
+    pub(super) fn new(sites: usize, has_needles: bool) -> Self {
+        let splits = sites.min(pages::LIMIT) * pages::EXTRA;
+        let extra = splits + if has_needles { needles::RESERVE } else { 0 };
+        let draws = |count: usize| {
+            let nearby = count.min(DETAILED);
+            2 * (PARTS * nearby + count - nearby) + extra
+        };
+        Self {
+            draws: draws(sites),
+            motion: draws(sites.min(NEAR_MOTION)),
+            splits,
+        }
+    }
+}
 
 const STEPS: usize = 32;
 const DELTA: f64 = 0.5 * PI / STEPS as f64;
@@ -46,6 +70,12 @@ impl Strip {
 }
 
 impl ShadowBudget {
+    /// Each caster needs a crown. Detailed casters can also emit a stem
+    /// and the outgoing projection of a transitioning crown.
+    pub(super) fn draws(&self) -> usize {
+        self.limit + 2 * self.limit.min(DETAILED)
+    }
+
     pub(super) fn new(centers: impl Iterator<Item = (Vec3, f32)> + Clone) -> Self {
         let (min, max) = centers.clone().fold(
             ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
@@ -130,6 +160,36 @@ impl ShadowBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_limits_cover_clipped_fades_and_individual_shoots() {
+        let empty = CameraBudget::new(0, false);
+        assert_eq!([empty.draws, empty.motion, empty.splits], [0; 3]);
+        for n in [
+            1,
+            pages::LIMIT - 1,
+            pages::LIMIT,
+            pages::LIMIT + 1,
+            NEAR_MOTION,
+            NEAR_MOTION + 1,
+            DETAILED,
+            DETAILED + 1,
+        ] {
+            let base = CameraBudget::new(n, false);
+            let pine = CameraBudget::new(n, true);
+            // One draw per side of each material fade plus a finite pool
+            // of additional runs. The same runs can carry motion.
+            let layers = (0..n).map(|i| if i < DETAILED { 4 } else { 2 });
+            let runs = n.min(pages::LIMIT) * 2 * (pages::RUNS - 1);
+            assert_eq!(base.splits, runs);
+            assert_eq!(base.draws, layers.clone().sum::<usize>() + runs);
+            assert_eq!(base.motion, layers.take(NEAR_MOTION).sum::<usize>() + runs);
+            assert_eq!(pine.draws, base.draws + needles::RESERVE);
+            assert_eq!(pine.motion, base.motion + needles::RESERVE);
+            assert_eq!(pine.splits, base.splits);
+        }
+    }
+
     #[test]
     fn any_sun_strip_includes_all_potential_casters_and_fits_its_budget() {
         let points: Vec<_> = (-8_i32..=8)
@@ -175,10 +235,15 @@ mod tests {
     }
     #[test]
     fn coincident_and_empty_placements_are_bounded() {
-        assert_eq!(ShadowBudget::new(std::iter::empty()).limit, 0);
-        assert_eq!(
-            ShadowBudget::new([(Vec3::Y, 1.); 200].into_iter()).limit,
-            200
-        );
+        for n in [0, 200, DETAILED, DETAILED + 1] {
+            let budget = ShadowBudget::new(std::iter::repeat_n((Vec3::Y, 1.), n));
+            assert_eq!(budget.limit, n);
+            assert_eq!(
+                budget.draws(),
+                (0..n)
+                    .map(|i| if i < DETAILED { 3 } else { 1 })
+                    .sum::<usize>()
+            );
+        }
     }
 }

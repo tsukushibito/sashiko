@@ -1,0 +1,154 @@
+use super::*;
+
+fn candidate(index: usize, visible: bool, casts: bool) -> Candidate {
+    Candidate {
+        index,
+        visible,
+        casts,
+        distance_sq: 1.,
+    }
+}
+
+#[test]
+fn camera_and_shadow_ranks_ignore_unrelated_trees() {
+    // Equal distances exercise the stable placement tie-break. The
+    // first block would have used up every colour LOD and clipping slot.
+    let mut order = (0..DETAILED)
+        .rev()
+        .flat_map(|i| {
+            [
+                candidate(i + DETAILED, true, false),
+                candidate(i, false, true),
+            ]
+        })
+        .collect::<Vec<_>>();
+    order.sort_unstable_by(Candidate::compare);
+    let mut ranks = Ranks::new(NEAR_MOTION);
+    for &c in &order[..DETAILED] {
+        assert_eq!(ranks.take(c, true), (None, Some(c.index), false));
+    }
+    for (i, &c) in visible(&order).enumerate() {
+        assert_eq!(c.index, i + DETAILED);
+        assert_eq!(ranks.take(c, true), (Some(i), None, i < NEAR_MOTION));
+    }
+    let both = candidate(2 * DETAILED, true, true);
+    assert_eq!(
+        ranks.take(both, true),
+        (Some(DETAILED), Some(DETAILED), false)
+    );
+}
+
+#[test]
+fn shadow_wind_only_spends_unused_camera_slots() {
+    let mut ranks = Ranks::new(NEAR_MOTION - 1);
+    let shadow = candidate(0, false, true);
+    assert_eq!(ranks.take(shadow, false), (None, Some(0), false));
+    assert_eq!(ranks.take(shadow, true), (None, Some(1), true));
+    assert_eq!(ranks.take(shadow, true), (None, Some(2), false));
+    for i in 0..NEAR_MOTION - 1 {
+        let both = candidate(i + 3, true, true);
+        assert_eq!(ranks.take(both, true), (Some(i), Some(i + 3), true));
+    }
+}
+
+#[test]
+fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<()> {
+    use crate::environment::{Environment, Keyframe, Weather};
+    // The same tiny stand-in geometry suffices for every part. Exercise
+    // classification, the actual LOD histories and both draw lists.
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 0,
+    })?;
+    let v = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
+    let mesh = meshes.create(MeshData::surface(&[v; 3], &[0, 1, 2])?)?;
+    let leaf = Materials::default().create_pbr(ir::Material::dielectric(), &[])?;
+    let group = (0..MESHES)
+        .map(|_| Piece {
+            mesh,
+            materials: [leaf; 3],
+            triangles: 1,
+        })
+        .collect();
+    let sites = (0..=DETAILED)
+        .map(|i| {
+            let root = Vec3::Z * if i == 0 { -6. } else { 2. };
+            Site {
+                key: 0,
+                pose: Transform::IDENTITY,
+                root,
+                center: root,
+                radius: 0.5,
+                height: 1.,
+                width: 0.5,
+                errors: [1.; 5],
+                trunk: 0.1,
+                phase: 0.,
+                horizon: Default::default(),
+                bed: 0.,
+                parent: 0.,
+                lift: 0.,
+                detail: 1.,
+                shadow_lean: [0.; 2],
+                importance: 1.,
+                history: Default::default(),
+                had_bark: false,
+                light: Default::default(),
+                turn: [0., 1.],
+            }
+        })
+        .collect::<Vec<_>>();
+    let budget = CameraBudget::new(sites.len(), false);
+    let shadows = ShadowBudget::new(sites.iter().map(|s| (s.center, s.radius)));
+    let limit = budget.draws + shadows.draws();
+    let mut p = Prepared {
+        shadows,
+        ridge: Default::default(),
+        crowns: vec![ridge::Crown::new(&Mesh::default(), &Mesh::default(), 1.)],
+        _images: vec![],
+        models: vec![group],
+        foliage: vec![Default::default()],
+        bark: vec![Default::default()],
+        sprigs: vec![None],
+        budget,
+        order: Vec::with_capacity(sites.len()),
+        sites,
+        batches: Draws {
+            counts: vec![0; RUNS],
+            draws: Vec::with_capacity(limit),
+        },
+        visible: Vec::with_capacity(limit),
+    };
+    let lens = Lens::look([0.; 3], [0., 0., -1.]);
+    let weather = Weather {
+        wind: Vec2::new(3., 1.),
+        ..Default::default()
+    };
+    let env = Environment::new(Default::default(), [Keyframe { at: 0, weather }])?
+        .snapshot(Default::default());
+    let mut reference = None;
+    for sun in [None, Some(Vec3::Z), None] {
+        let counts = build(&mut p, lens, [1920, 1080], sun, &env, 0., None)?;
+        assert_eq!(
+            counts.casters,
+            if sun.is_some() { p.sites.len() } else { 0 }
+        );
+        assert!(counts.branch_shadows <= BRANCH_SHADOWS);
+        assert_eq!(p.batches.draws.capacity(), limit);
+        let camera: Vec<_> = p
+            .batches
+            .draws
+            .iter()
+            .filter(|(_, d)| d.camera_visible)
+            .map(|(key, d)| (*key, d.motion.unwrap(), d.transform.model_key()))
+            .collect();
+        assert_eq!(camera.len(), PARTS);
+        assert_eq!(counts.levels, [1, 0, 0, 0, 0, 0]);
+        if let Some(expected) = &reference {
+            assert_eq!(&camera, expected);
+        } else {
+            reference = Some(camera);
+        }
+    }
+    Ok(())
+}

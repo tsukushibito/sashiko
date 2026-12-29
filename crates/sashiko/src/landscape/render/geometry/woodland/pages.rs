@@ -23,12 +23,11 @@ struct Page {
 pub(super) struct Frustum([[f32; 4]; 5]);
 
 impl Frustum {
-    pub(super) fn new(lens: Lens, extent: [u32; 2], pose: Transform) -> Self {
-        let [across, up, forward] = lens.axes();
+    pub(super) fn new(camera: &Camera, pose: Transform) -> Self {
         let [x, y, z, base] = pose.columns().map(|[x, y, z, _]| Vec3::new(x, y, z));
-        let origin = base - lens.eye;
-        let [dx, dy] = extent.map(|n| forward * ((n as f32 + 4.) / (extent[1] as f32 * FOCAL)));
-        let planes = [forward, dx + across, dx - across, dy + up, dy - up]
+        let origin = base - camera.eye;
+        let planes = camera
+            .planes()
             .map(|n| [x.dot(n), y.dot(n), z.dot(n), origin.dot(n) + 0.025]);
         Self(planes)
     }
@@ -173,13 +172,13 @@ impl Pages {
     /// A camera can be next to a bough, far from its supporting trunk.
     /// Use the centres of visible leaf groups so a gap in a fork counts
     /// as empty space. Work only from the prepared LOD 1 partition.
-    pub(super) fn nearest(&self, lens: Lens, extent: [u32; 2], pose: Transform) -> f32 {
-        let frustum = Frustum::new(lens, extent, pose);
+    pub(super) fn nearest(&self, camera: &Camera, pose: Transform) -> f32 {
+        let frustum = Frustum::new(camera, pose);
         let mut d2 = f32::INFINITY;
         for page in &self.0 {
             if frustum.visible(page) {
                 let point = Vec3::from(pose.transform_point(page.center.to_array()));
-                let v = point - lens.eye;
+                let v = point - camera.eye;
                 d2 = d2.min(v.dot(v));
             }
         }
@@ -202,8 +201,8 @@ impl Pages {
 // The light-space culler consumes whole meshlets. Foliage in Morton
 // order can still put a single distant branch inside a broad light box.
 // Split along the longest remaining axis at full-meshlet boundaries.
-// Even disconnected triangles then fit the 64-vertex addressing limit.
-const FACES_PER_GROUP: usize = 64 / 3;
+// Even disconnected triangles then fit the renderer's addressing limit.
+const FACES_PER_GROUP: usize = sashiko_renderer_pbr::mesh::ShadowMeshlet::DISCONNECTED_TRIANGLES;
 
 pub(super) fn branch_groups(mesh: &Mesh) -> Vec<u32> {
     let mut points: Vec<_> = mesh
