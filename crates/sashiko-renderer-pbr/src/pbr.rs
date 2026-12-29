@@ -44,7 +44,7 @@ pub use history::{ShadowFrame, ShadowHistory, ShadowKey, ShadowUpdates};
 pub use rect_shadows::{RectShadowFace, RectShadowFrame, RectShadowHistory, RectShadowUpdates};
 pub use unshadowed::UnshadowedView;
 
-pub use view::{Projection, ShadowSettings, Sun, ViewInput};
+pub use view::{Projection, ShadowSettings, Sun, ViewInput, VirtualFallback};
 
 use std::num::NonZeroUsize;
 

@@ -66,7 +66,7 @@ impl ViewInput {
     }
 }
 use crate::geometry::Bounds;
-pub use shadow::ShadowSettings;
+pub use shadow::{ShadowSettings, VirtualFallback};
 
 impl ViewInput {
     /// The same conservative frustum and cascade clips used during drawing.

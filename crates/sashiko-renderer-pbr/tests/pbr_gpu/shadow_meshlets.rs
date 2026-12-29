@@ -118,28 +118,30 @@ fn render(api: RuntimeConfig, shared: bool, compact: bool) -> PipelineResult<Vec
         .with_shader_assets(super::procedural::load(format, &root)?);
     config.shadows = Some(pbr::ShadowSettings {
         distance: 2.,
+        virtual_fallback: if compact {
+            pbr::VirtualFallback::Compact
+        } else {
+            Default::default()
+        },
         ..Default::default()
     });
     config.shadow_front_to_back = true;
     config.depth_prepass = shared;
-    config.virtual_shadows = Some(
-        VirtualShadowPrograms::import(
-            format,
-            false,
-            Some(MeshletOptions {
-                max_groups: 2,
-                cull: true,
-                sort: true,
-            }),
-            |name| -> PipelineResult<_> {
-                Ok(std::fs::read(
-                    root.join(format.asset_directory())
-                        .join(format!("{name}.{}", format.extension())),
-                )?)
-            },
-        )?
-        .with_compact_fallback(compact),
-    );
+    config.virtual_shadows = Some(VirtualShadowPrograms::import(
+        format,
+        false,
+        Some(MeshletOptions {
+            max_groups: 2,
+            cull: true,
+            sort: true,
+        }),
+        |name| -> PipelineResult<_> {
+            Ok(std::fs::read(
+                root.join(format.asset_directory())
+                    .join(format!("{name}.{}", format.extension())),
+            )?)
+        },
+    )?);
     let setup = RendererSetup::new(CameraGroup::standard(
         view,
         GeometryPrograms::Standard,

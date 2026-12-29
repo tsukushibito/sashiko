@@ -23,6 +23,16 @@ pub enum IndirectShadowSource {
     },
 }
 
+/// When a previously rendered shadow may be reused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShadowUpdate {
+    #[default]
+    Immediate,
+    /// For rigid shadow-only leaf proxies. Wind and complementary coverage
+    /// may lag by one accepted submission on the two coarsest virtual levels.
+    InterleaveFoliage,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SurfaceInstance {
     pub character: crate::material::CharacterControls,
@@ -33,9 +43,7 @@ pub struct SurfaceInstance {
     /// each frame. Every draw still needs its own unique motion id. The
     /// anchor must also point to itself. Posed meshes keep exact ranges.
     pub motion_anchor: Option<crate::instance::MotionId>,
-    /// Permit alternate virtual shadow tiles to reflect the previous
-    /// step of a wind or coverage animation for one presented frame.
-    pub interleave_shadow: bool,
+    pub shadow_update: ShadowUpdate,
 }
 
 pub type RenderObject = crate::instance::Instance<SurfaceInstance>;

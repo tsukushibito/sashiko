@@ -774,7 +774,10 @@ impl Woodland {
                         }
                     };
                     let mut shade = part.draw(0, t, true);
-                    shade.surface.interleave_shadow = weight < 255 || moving;
+                    if weight < 255 || moving {
+                        shade.surface.shadow_update =
+                            sashiko_renderer_pbr::scene::ShadowUpdate::InterleaveFoliage;
+                    }
                     p.batches.push(keys(key), shade);
                     counts.shadow_triangles += part.triangles;
                 }

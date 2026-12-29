@@ -82,7 +82,8 @@ impl History {
             bounds.map(|_| {
                 let object = &input.objects[i];
                 let interleaved = !self.cut
-                    && object.surface.interleave_shadow
+                    && object.surface.shadow_update
+                        == crate::scene::ShadowUpdate::InterleaveFoliage
                     && !object.camera_visible
                     && object.pose.is_none()
                     && input

@@ -2,7 +2,8 @@
 mod object;
 pub use crate::instance::{InstanceId, MotionId};
 pub use object::{
-    IndirectShadowSource, ObjectLighting, RenderObject, StaticPlacement, SurfaceInstance,
+    IndirectShadowSource, ObjectLighting, RenderObject, ShadowUpdate, StaticPlacement,
+    SurfaceInstance,
 };
 pub type Scene = crate::instance::Scene<SurfaceInstance>;
 pub type SceneGeometry<'a> =

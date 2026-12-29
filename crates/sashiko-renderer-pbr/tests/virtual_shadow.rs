@@ -147,7 +147,6 @@ fn check_requests(mut config: RuntimeConfig) {
         .into_iter()
         .flat_map(|compact| cases.map(|case| (compact, case)))
     {
-        let programs = programs.clone().with_compact_fallback(compact);
         let mut graph = pool.begin().unwrap();
         let depth = graph.image("depth", depth).unwrap();
         let view = graph.image_view(depth, 0, 0).unwrap();
@@ -175,6 +174,11 @@ fn check_requests(mut config: RuntimeConfig) {
                 bounds,
                 ShadowSettings {
                     virtual_lod_bias: bias,
+                    virtual_fallback: if compact {
+                        sashiko_renderer_pbr::pbr::VirtualFallback::Compact
+                    } else {
+                        Default::default()
+                    },
                     ..settings(distance)
                 },
             )

@@ -438,7 +438,7 @@ impl VirtualShadowPrograms {
             y[0] as f32,
             y[1] as f32,
             y[2] as f32,
-            u8::from(self.compact_fallback) as f32,
+            u8::from(settings.virtual_fallback == crate::pbr::VirtualFallback::Compact) as f32,
         ];
         for (slot, value) in camera[64..].as_chunks_mut::<4>().0.iter_mut().zip(axes) {
             slot.copy_from_slice(&value.to_le_bytes());

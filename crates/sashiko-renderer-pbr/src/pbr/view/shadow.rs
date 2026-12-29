@@ -12,6 +12,17 @@ const PCF_MARGIN_TEXELS: f64 = 2.0;
 
 use crate::geometry::Bounds;
 
+/// Virtual pages to request in addition to the finest addressable level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VirtualFallback {
+    /// Request all ancestors for gradual degradation under atlas pressure.
+    #[default]
+    Full,
+    /// Reserve the final level as a safety net. Other resident parents
+    /// can still be used by shading.
+    Compact,
+}
+
 /// Directional shadow settings. Depth bias and receiver normal offset are
 /// measured in world-space texels at the selected cascade or virtual level.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,6 +30,7 @@ pub struct ShadowSettings {
     pub resolution: u32,
     /// Positive levels request coarser virtual pages at the same distance.
     pub virtual_lod_bias: i8,
+    pub virtual_fallback: VirtualFallback,
     pub distance: f32,
     pub split_lambda: f32,
     pub blend_fraction: f32,
@@ -34,6 +46,7 @@ impl Default for ShadowSettings {
         Self {
             resolution: 2048,
             virtual_lod_bias: 0,
+            virtual_fallback: VirtualFallback::Full,
             distance: 120.0,
             split_lambda: 0.6,
             blend_fraction: 0.1,

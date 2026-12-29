@@ -623,6 +623,11 @@ impl TerrainRenderer {
         config.fxaa = false;
         config.shadows = virtual_shadows.then_some(ShadowSettings {
             distance: SHADOW_DISTANCE,
+            virtual_fallback: if woodland_source.is_some() && ground.scene.meadow.is_some() {
+                sashiko_renderer_pbr::pbr::VirtualFallback::Compact
+            } else {
+                Default::default()
+            },
             virtual_lod_bias: virtual_lod_bias.unwrap_or_else(|| {
                 // A level ends at 1.28 * 2^n metres and covers 3200 /
                 // 2^n texels per metre. At 1080p that resolves 2..4
@@ -652,11 +657,12 @@ impl TerrainRenderer {
                 cull: true,
                 sort: false,
             };
-            let compact = woodland_source.is_some() && ground.scene.meadow.is_some();
-            config.virtual_shadows = Some(
-                VirtualShadowPrograms::import(fmt, false, Some(groups), read)?
-                    .with_compact_fallback(compact),
-            );
+            config.virtual_shadows = Some(VirtualShadowPrograms::import(
+                fmt,
+                false,
+                Some(groups),
+                read,
+            )?);
         }
         let mut wc = WindowRendererConfig::new(2usize.try_into()?);
         wc.capture = capture;

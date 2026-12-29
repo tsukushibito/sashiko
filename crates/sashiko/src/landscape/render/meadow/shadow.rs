@@ -320,7 +320,10 @@ impl Grass {
                     ];
                     let scale = 0.42 + 0.58 * site.fill as f32 / 255.;
                     let mut shade = part.object;
-                    shade.surface.interleave_shadow = down == 0. && distance >= NEAR;
+                    if down == 0. && distance >= NEAR {
+                        shade.surface.shadow_update =
+                            sashiko_renderer_pbr::scene::ShadowUpdate::InterleaveFoliage;
+                    }
                     shade.transform = Transform::new([
                         [cos * scale, bend[0], sin * scale, anchor.x()],
                         [
