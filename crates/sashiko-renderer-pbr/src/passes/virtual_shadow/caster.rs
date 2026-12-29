@@ -185,7 +185,7 @@ impl CasterBatch {
         transform: Transform,
         material: GraphMaterial,
     ) -> Result<(), GraphError> {
-        self.add_surface(requests, mesh, transform, material, &[])
+        self.add_surface(requests, mesh, transform, material, &[], None)
     }
 
     pub(super) fn add_surface(
@@ -195,6 +195,7 @@ impl CasterBatch {
         transform: Transform,
         material: GraphMaterial,
         meshlets: &[ShadowMeshlet],
+        projected: Option<[[f64; 2]; 2]>,
     ) -> Result<(), GraphError> {
         if material.alpha_mode() == AlphaMode::Blend {
             return Ok(());
@@ -204,10 +205,9 @@ impl CasterBatch {
                 "virtual shadows require the PBR vertex stream",
             ));
         }
-        let bounds = projected_rectangles(
-            requests,
-            Some(project_caster(requests.axes, transform, mesh.bounds)),
-        );
+        let axes =
+            projected.unwrap_or_else(|| project_caster(requests.axes, transform, mesh.bounds));
+        let bounds = projected_rectangles(requests, Some(axes));
         if bounds.iter().all(Option::is_none) {
             return Ok(());
         }
@@ -230,7 +230,7 @@ impl CasterBatch {
                     stream.meshlets(
                         requests,
                         *options,
-                        mesh,
+                        (mesh, &bounds),
                         transform,
                         group,
                         Draw {
@@ -327,7 +327,7 @@ impl Stream {
         &mut self,
         requests: &PageRequests,
         options: MeshletOptions,
-        mesh: Mesh,
+        (mesh, whole): (Mesh, &[Option<[u32; 4]>; LEVELS]),
         transform: Transform,
         group: &[ShadowMeshlet],
         draw: Draw,
@@ -357,11 +357,11 @@ impl Stream {
         // Ranges with more than 62 dirty tiles use the parent list. Bound
         // that fallback by these 32 ranges, not the entire merged landscape.
         let parent = if options.cull {
-            union
+            projected_rectangles(requests, Some(union))
         } else {
-            project_caster(requests.axes, transform, mesh.bounds)
+            *whole
         };
-        self.push(draw, projected_rectangles(requests, Some(parent)));
+        self.push(draw, parent);
         if options.sort {
             order[..group.len()].sort_unstable_by(|&a, &b| {
                 depth[a as usize]

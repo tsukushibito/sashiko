@@ -85,7 +85,7 @@ mod lighting;
 mod receiver;
 pub use lighting::VirtualSun;
 mod scene;
-pub(crate) use scene::{CacheTargets, SceneShadows};
+pub(crate) use scene::{CacheTargets, ProjectedCaster, SceneShadows};
 
 const fn layout(binding: u32, kind: BindingType, min_size: usize) -> BindingLayout {
     BindingLayout {

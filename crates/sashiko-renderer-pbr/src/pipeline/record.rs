@@ -526,7 +526,7 @@ impl StandardPipeline {
                         draw.transform.unwrap_or(Transform::IDENTITY),
                         (material, self.materials[material]),
                         visible && !state.shared_depth && receivers::in_range(view, bounds),
-                        draw.casts_shadow,
+                        draw.casts_shadow.then_some(source.0),
                         meshlets,
                     )?;
                     draw.casts_shadow.then_some(slot)

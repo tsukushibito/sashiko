@@ -39,7 +39,7 @@ fn repeated_receivers_respect_material_pose_visibility_and_page_boundaries()
             material,
             mesh,
             meshlets: None,
-            casts: false,
+            caster_source: None,
         })
         .collect();
     surfaces[7].mesh.first_index = 3;

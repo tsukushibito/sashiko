@@ -8,15 +8,20 @@ use crate::core::{
     runtime::{FrameSubmission, Runtime},
 };
 use crate::{
+    geometry::ShadowTransformKey,
     passes::virtual_shadow::{
-        ATLAS_DESC, CacheTargets, CasterFootprint, SLOT_BYTES, project_caster,
+        ATLAS_DESC, CacheTargets, CasterFootprint, ProjectedCaster, SLOT_BYTES, project_caster,
     },
     pbr::{MapFrame, MapHistory, MapUpdates, ShadowHistoryError, ShadowKey, ShadowSettings},
 };
 
 impl Footprint for CasterFootprint {
-    fn can_interleave(self) -> bool {
-        self.interleaved
+    fn animation_key(self, transform: ShadowTransformKey) -> Option<ShadowTransformKey> {
+        if self.interleaved {
+            transform.foliage_base()
+        } else {
+            None
+        }
     }
     fn immediate(mut self) -> Self {
         self.interleaved = false;
@@ -28,6 +33,8 @@ pub(super) struct History {
     pub maps: MapHistory<1>,
     owners: Option<ImportBuffer>,
     casters: CasterChanges<CasterFootprint>,
+    // Dense list in scene order, independent of both camera and sun sorting.
+    current: Vec<ProjectedCaster>,
     // Old and new bounds of the last accepted animation step. Reproject
     // them against this view's snapped origins even if the wind has stopped.
     previous: Vec<CasterFootprint>,
@@ -57,6 +64,7 @@ impl History {
             maps: MapHistory::default(),
             owners: None,
             casters: CasterChanges::new(max),
+            current: Vec::with_capacity(max),
             previous: Vec::with_capacity(max * 2),
             phase: false,
             cut: true,
@@ -78,24 +86,23 @@ impl History {
     ) -> Result<Frame<'_>, GraphError> {
         self.maps.require_idle()?;
         let [x, y, _] = input.sun.light_basis()?;
-        self.casters.observe(graph, input, results, |i, bounds| {
-            bounds.map(|_| {
-                let object = &input.objects[i];
-                let interleaved = !self.cut
-                    && object.surface.shadow_update
-                        == crate::scene::ShadowUpdate::InterleaveFoliage
-                    && !object.camera_visible
-                    && object.pose.is_none()
-                    && input
-                        .materials
-                        .get(object.material)
-                        .is_ok_and(|m| m.is_leaf_cluster());
-                CasterFootprint {
-                    axes: project_caster([x, y], object.transform, draws[i].mesh.bounds),
-                    interleaved,
-                }
-            })
-        })?;
+        self.current.clear();
+        self.casters
+            .observe(graph, input, results, |source, object, material, bounds| {
+                // The local box stays available for drawing even when world bounds
+                // overflow and the history must conservatively disable tile reuse.
+                let axes = project_caster([x, y], object.transform, draws[source].mesh.bounds);
+                self.current.push(ProjectedCaster { source, axes });
+                bounds.map(|_| CasterFootprint {
+                    axes,
+                    interleaved: !self.cut
+                        && object.surface.shadow_update
+                            == crate::scene::ShadowUpdate::InterleaveFoliage
+                        && !object.camera_visible
+                        && object.pose.is_none()
+                        && material.is_leaf_cluster(),
+                })
+            })?;
         let mut projection = [[0.; 4]; 4];
         // These exact inputs determine the light axes and D32 normalisation.
         // Camera movement only changes virtual addresses within each world grid.
@@ -125,6 +132,7 @@ impl History {
             atlas: map.target(0),
             owners,
             reuse,
+            current: &self.current,
             changed: self.casters.changed(),
             previous: &self.previous,
             phase: self.phase,
@@ -165,6 +173,79 @@ impl History {
                 .map_err(ShadowHistoryError::Execution)?;
             self.owners = None;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        PipelineResult,
+        core::graph::GraphPool,
+        material::{Materials, graph},
+        mesh::{Mesh, MeshCapacity, MeshData, Meshes},
+        pbr::{PbrVertex, Transform},
+        pipeline::Draw,
+        scene::RenderObject,
+    };
+
+    #[test]
+    fn sparse_casters_are_bounded_and_abandoned_projections_do_not_become_history()
+    -> PipelineResult<()> {
+        let mut history = History::new(1);
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 0,
+        })?;
+        let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
+        let handle = meshes.create(MeshData::surface(&[vertex; 3], &[0, 1, 2])?)?;
+        let mut materials = Materials::default();
+        let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
+        let mut objects = [RenderObject::new(handle, mat); 5];
+        let mut pool = GraphPool::new(Default::default(), 1)?;
+        let mut graph = pool.begin()?;
+        let size = BufferDesc { size: 144 };
+        let bounds = Bounds::new([-1.; 3], [1.; 3])?;
+        let mesh = Mesh {
+            vertices: graph.buffer("vertices", size)?,
+            indices: graph.buffer("indices", size)?,
+            bounds,
+            vertex_stride: PbrVertex::STRIDE,
+            first_index: 0,
+            index_count: 3,
+        };
+        let mut draws = [Draw::new(mesh, mat); 5];
+        let mut visible = [Visibility::default(); 5];
+        let settings = ShadowSettings::default();
+        for (index, world) in [(4, Some(bounds)), (1, None)] {
+            let transform = Transform::IDENTITY.with_translation([index as f32, 0., 0.])?;
+            objects[index].transform = transform;
+            draws[index].transform = Some(transform);
+            visible.fill(Visibility::default());
+            visible[index].caster = true;
+            visible[index].bounds = world;
+            let scene = SceneInput::new(&meshes, &materials, &objects);
+            let [x, y, _] = scene.sun.light_basis()?;
+            let frame = history.begin(&mut graph, scene, &visible, &draws, bounds, settings)?;
+            assert_eq!(frame.targets.current.len(), 1);
+            let projected = &frame.targets.current[0];
+            assert_eq!(projected.source, index);
+            assert_eq!(projected.axes, project_caster([x, y], transform, bounds));
+            assert!(!frame.targets.reuse);
+            assert_eq!(frame.targets.changed.len(), 1);
+            assert_eq!(frame.targets.changed[0].is_some(), world.is_some());
+            drop(frame);
+            history.camera_cut()?;
+        }
+        assert!(!history.phase && history.previous.is_empty());
+        visible[0].caster = true;
+        let scene = SceneInput::new(&meshes, &materials, &objects);
+        assert!(
+            history
+                .begin(&mut graph, scene, &visible, &draws, bounds, settings)
+                .is_err()
+        );
         Ok(())
     }
 }
