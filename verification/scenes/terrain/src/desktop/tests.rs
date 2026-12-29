@@ -90,6 +90,7 @@ fn shadow_presets_are_a_scene_choice_and_allow_independent_level_overrides() {
         (&["--shadow-quality", "lightweight"], Some(Lightweight)),
         (
             &[
+                "--bare-ground",
                 "--survey",
                 "quarry",
                 "--shadows",

@@ -623,6 +623,12 @@ mod tests {
         assert!(resolve(ShaderFormat::Wgsl, [&settings]).is_err());
         for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
             let modules = resolve(format, [&settings]).unwrap();
+            // A virtual-only profile may have no scene depth prepass.
+            // It still needs the camera LOD mask in both placement paths.
+            assert!(modules.contains_key("virtual_shadow/camera_depth.vert"));
+            assert!(modules.contains_key("virtual_shadow/camera_instances.vert"));
+            assert!(modules.contains_key("depth_transformed.frag"));
+            assert!(!modules.contains_key("shadow_transformed.frag"));
             assert!(modules.contains_key("virtual_shadow/caster.vert"));
             assert_eq!(
                 modules.contains_key("virtual_shadow/caster_clipped.vert"),

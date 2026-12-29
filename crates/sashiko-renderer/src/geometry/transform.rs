@@ -242,6 +242,19 @@ impl Transform {
         self.normal[2][3] < 0.
     }
 
+    /// Compact controls for camera-depth placements. Keep parity, camera
+    /// coverage and vertex/UV morph identical to the full transform page.
+    /// Occlusion and light-only fades do not affect receiver grouping.
+    pub fn camera_depth_controls(self) -> [u32; 2] {
+        let coverage = self.normal[1][3] as u32 & 0x1ff;
+        let morph = self.normal[2][3];
+        let camera_morph = if morph > 0. && morph < 1. { 0. } else { morph };
+        [
+            u32::from(self.mirrored()) | (coverage << 1),
+            camera_morph.to_bits(),
+        ]
+    }
+
     pub fn shadow_controls(self) -> u32 {
         // Patch weights use a mode outside the atlas and light-coverage
         // domains. Only the low bit is shared (mirror parity).
@@ -477,6 +490,7 @@ mod tests {
         for (sky, beam) in [(0, 0), (12, 234), (255, 255), (107, 0)] {
             let tree = base.with_foliage_occlusion(sky, beam);
             assert_eq!(tree.shadow_controls(), base.shadow_controls());
+            assert_eq!(tree.camera_depth_controls(), base.camera_depth_controls());
             assert_eq!(
                 tree.virtual_shadow_controls(),
                 base.virtual_shadow_controls()
@@ -529,6 +543,7 @@ mod tests {
                 };
                 assert_eq!(t.virtual_shadow_controls(), (tag << 16) | 1);
                 assert_eq!(t.shadow_controls(), base.shadow_controls());
+                assert_eq!(t.camera_depth_controls(), [1 | (42 << 1), 0]);
                 assert_eq!(t.instance_key() == base.instance_key(), full);
                 assert_eq!(t.normal[1][3], 42.);
                 assert!(!t.uses_atlas());
@@ -568,6 +583,7 @@ mod tests {
                 assert_eq!(a.virtual_shadow_controls(), a.shadow_controls());
                 assert_eq!((a.normal[2][3] - 3.) * 1_048_576., p as f32);
                 assert_eq!(a.normal[1][3], 42.);
+                assert_eq!(a.camera_depth_controls(), [85, a.normal[2][3].to_bits()]);
             }
         }
         assert_eq!(
@@ -588,6 +604,10 @@ mod tests {
         assert_eq!(&t.encode()[..92], &end.encode()[..92]);
         assert_eq!(end.normal[2][3], -4351.);
         assert_eq!(end.shadow_controls(), (4351 << 1) | 1);
+        assert_eq!(
+            end.camera_depth_controls(),
+            [1 | ((256 | 91) << 1), (-4351f32).to_bits()]
+        );
         assert_ne!(end.instance_key(), t.instance_key());
         assert_eq!(
             end.with_atlas_tile(AtlasTile::new(1, 0, 0).unwrap())

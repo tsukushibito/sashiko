@@ -9,6 +9,9 @@ pub enum MaterialPass {
     Receiver,
     /// Camera depth, visibility IDs and untransformed shadows.
     Coverage,
+    /// Camera depth with inline morph controls. The vertex consumes UV0
+    /// even for a flat material and always passes the camera LOD mask.
+    CameraPlacement,
     /// Transformed shadow or virtual shadow with optional winding parity.
     Caster,
     Motion,
@@ -19,7 +22,9 @@ impl MaterialPass {
         match self {
             Self::Surface => MaterialProjection::Surface,
             Self::Receiver => MaterialProjection::Receiver,
-            Self::Coverage | Self::Caster | Self::Motion => MaterialProjection::Coverage,
+            Self::Coverage | Self::CameraPlacement | Self::Caster | Self::Motion => {
+                MaterialProjection::Coverage
+            }
         }
     }
 
@@ -92,14 +97,16 @@ mod tests {
         let t = graph.compile().unwrap();
         let depth = MaterialPass::Coverage.variant(&t).unwrap();
         let caster = MaterialPass::Caster.variant(&t).unwrap();
+        let placement = MaterialPass::CameraPlacement.variant(&t).unwrap();
         let motion = MaterialPass::Motion.variant(&t).unwrap();
         let receiver = MaterialPass::Receiver.variant(&t).unwrap();
-        for variant in [depth, caster, motion, receiver] {
+        for variant in [depth, placement, caster, motion, receiver] {
             assert_eq!(variant.key, t.coverage_key());
             assert_eq!(variant.layout.bytes, depth.layout.bytes);
             assert_eq!(variant.layout.maps, 0);
         }
         assert!(caster.omit_parity);
+        assert_eq!(placement.vertex_module("v"), depth.vertex_module("v"));
         assert!(!depth.omit_parity && !motion.omit_parity && !receiver.omit_parity);
         assert_ne!(caster.vertex_module("v"), depth.vertex_module("v"));
         assert_ne!(motion.vertex_module("v"), depth.vertex_module("v"));

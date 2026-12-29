@@ -11,7 +11,7 @@ use sashiko_renderer_core::{
 };
 use sashiko_renderer_pbr::{
     PipelineResult, Renderer,
-    material::{LeafCluster, Materials, UnlitParams, graph},
+    material::{LeafCluster, MaterialHandle, Materials, UnlitParams, graph},
     meadow::{Crowns, Programs, Workspace},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     passes::{
@@ -25,7 +25,7 @@ use sashiko_renderer_pbr::{
         ViewInput,
     },
     pipeline::{AssetPreparation, SceneAssets, SceneInput, StandardConfig},
-    scene::RenderObject,
+    scene::{RenderObject, ShadowUpdate},
     techniques::Technique,
     view::{CameraView, ViewId},
 };
@@ -84,6 +84,14 @@ fn plot(renderer: &mut Renderer) -> PipelineResult<[ManagedImage; 2]> {
     Ok([table(field)?, table(atlas)?])
 }
 
+fn blocker_pose(shear: f32) -> PipelineResult<Transform> {
+    Ok(Transform::new([
+        [0.36, shear, 0., -0.62],
+        [0., 1., 0., 0.],
+        [0., 0., 1., -1.2],
+    ])?)
+}
+
 fn objects(meshes: &mut Meshes, materials: &mut Materials) -> PipelineResult<[RenderObject; 3]> {
     let square = [[0., -1., 0.], [1., -1., 0.], [1., 1., 0.], [0., 1., 0.]];
     let indices = [0, 1, 2, 2, 3, 0];
@@ -104,8 +112,7 @@ fn objects(meshes: &mut Meshes, materials: &mut Materials) -> PipelineResult<[Re
     // A shadow-only caster cannot seed the camera receiver depth itself.
     let mut blocker = RenderObject::new(mesh, edge.material);
     blocker.camera_visible = false;
-    blocker.transform =
-        Transform::new([[0.36, 0., 0., -0.62], [0., 1., 0., 0.], [0., 0., 1., -1.2]])?;
+    blocker.transform = blocker_pose(0.)?;
     // A foreground unlit panel covers the right half of the blade.
     let mesh = meshes.create(MeshData::unlit(
         &square.map(|position| Vertex {
@@ -134,6 +141,11 @@ enum Probe {
     Sun {
         blocked: bool,
     },
+    Crown(MaterialHandle),
+    Proxy {
+        shear: f32,
+        update: ShadowUpdate,
+    },
     #[cfg(feature = "window-capture")]
     Depth {
         wind: bool,
@@ -141,6 +153,10 @@ enum Probe {
 }
 
 impl Probe {
+    fn lit(self) -> bool {
+        matches!(self, Self::Sun { .. } | Self::Proxy { .. })
+    }
+
     fn windy(self) -> bool {
         match self {
             Self::Wind => true,
@@ -211,6 +227,45 @@ fn assert_wind_velocity(motion: &[u8], panel: bool, point: bool, case: Case) {
     );
 }
 
+// Compare the two complementary updates against real full refreshes.
+// Use MSAA to observe resolved colour without any blending of previous frames.
+fn shadow_recovery(
+    mut capture: impl FnMut(Probe) -> PipelineResult<Vec<u8>>,
+) -> PipelineResult<()> {
+    let mut leaf = |shear, update| capture(Probe::Proxy { shear, update });
+    let wind = ShadowUpdate::InterleaveFoliage;
+    let contact = ShadowUpdate::Immediate;
+    let upright = leaf(0., wind)?;
+    let moving = leaf(0.85, wind)?;
+    let stopped = leaf(0.85, wind)?;
+    let touched = leaf(0., contact)?;
+    let bent = leaf(0.85, contact)?;
+    assert!(
+        upright != bent,
+        "the wind probe did not move the projected shadow"
+    );
+    assert!(
+        touched == upright,
+        "contact left a stale shadow for one frame"
+    );
+    assert!(
+        stopped == bent,
+        "a shadow survived the second tile phase after the wind stopped"
+    );
+    // Exercise the other phase too, without a camera cut or a material change.
+    leaf(0., wind)?;
+    let other = leaf(0.85, wind)?;
+    assert!(
+        moving != bent || other != bent,
+        "the test never exercised staggered tile updates"
+    );
+    assert!(
+        leaf(0.85, wind)? == bent,
+        "the alternate phase left stale tiles"
+    );
+    Ok(())
+}
+
 fn check(backend: RuntimeConfig) -> PipelineResult<()> {
     for case in [
         Case::Shared,
@@ -260,6 +315,8 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
     config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::virtual_map(
         ShadowSettings {
             resolution: 64,
+            // Exercise levels 6 and 7 where a wind-only change can be staggered.
+            virtual_lod_bias: if case == Case::Msaa { 6 } else { 0 },
             distance: 2.,
             ..Default::default()
         },
@@ -339,8 +396,31 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
         // A different unused bank forbids reusing its neighbour's fill.
         blades[1] = blade([1., 0., 0.])?;
     }
+    // Reuse the edge quad to compare a crown matching the blade fill with
+    // one that needs a separate lighting pass. Keep the grass bank fixed.
+    let crowns = if case == Case::Shared {
+        let mut spray = |fill| -> PipelineResult<_> {
+            let mut leaf = LeafCluster::new(
+                color.snapshot().clone().into(),
+                detail.snapshot().clone().into(),
+                0.5,
+            );
+            leaf.fill_nits = fill;
+            Ok(materials.insert_pbr(leaf.sprays(0.)?))
+        };
+        Some([spray([0.08; 3])?, spray([20., 0., 0.])?])
+    } else {
+        None
+    };
     let mut scene = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&light);
-    scene.preload_material(blades[0]);
+    for crown in crowns.into_iter().flatten() {
+        scene.preload_pair(objects[0].mesh, crown);
+    }
+    if case == Case::Msaa {
+        scene.preload_pair(objects[1].mesh, blades[0]);
+    } else {
+        scene.preload_material(blades[0]);
+    }
     if case == Case::DifferentFill {
         scene.preload_material(blades[1]);
     }
@@ -369,9 +449,19 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
         let mut capture = |probe: Probe, (panel, point): (bool, bool)| -> PipelineResult<Vec<u8>> {
             let mut scene = objects;
             // Blades must be drawable without any ordinary instance table.
-            scene[0].camera_visible = panel || point;
-            scene[1].casts_shadow = matches!(probe, Probe::Sun { blocked: true });
-            if matches!(probe, Probe::Still | Probe::Sun { .. }) {
+            if let Probe::Crown(material) = probe {
+                scene[0].material = material;
+            } else {
+                scene[0].camera_visible = panel || point;
+            }
+            if let Probe::Proxy { shear, update } = probe {
+                scene[1].material = blades[0];
+                scene[1].surface.shadow_update = update;
+                scene[1].transform = blocker_pose(shear)?;
+            } else {
+                scene[1].casts_shadow = matches!(probe, Probe::Sun { blocked: true });
+            }
+            if matches!(probe, Probe::Still | Probe::Sun { .. } | Probe::Crown(_)) {
                 renderer.cut_camera(camera.camera)?;
                 last = None;
             }
@@ -395,11 +485,7 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
             frame.draw_scene(
                 SceneInput::new(&meshes, &materials, &scene[..2 + usize::from(panel)])
                     .with_bounds(bounds)
-                    .with_sun(if matches!(probe, Probe::Sun { .. }) {
-                        sun
-                    } else {
-                        Sun::OFF
-                    })
+                    .with_sun(if probe.lit() { sun } else { Sun::OFF })
                     .with_lights(if point { &light } else { &[] })
                     .with_meadow(draw),
                 1.,
@@ -504,6 +590,24 @@ fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
             direct > shadow.saturating_add(12),
             "missing VSM receiver in case {index}: direct={direct} shadow={shadow}"
         );
+        if let Some([common, red]) = crowns
+            && index == 0
+        {
+            let a = capture(Probe::Crown(common), settings)?;
+            let b = capture(Probe::Crown(red), settings)?;
+            let crown = (48 * SIDE + 8) * 4;
+            assert!(
+                b[crown] > a[crown].saturating_add(12),
+                "crown inherited the grass fill"
+            );
+            assert!(
+                a[sample].abs_diff(b[sample]) <= 3,
+                "grass inherited the crown fill"
+            );
+        }
+        if case == Case::Msaa && index == 0 {
+            shadow_recovery(|probe| capture(probe, settings))?;
+        }
     }
     assert!(
         green[0].abs_diff(green[1]) <= 3,

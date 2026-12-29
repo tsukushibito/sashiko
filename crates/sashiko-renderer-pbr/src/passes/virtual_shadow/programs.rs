@@ -67,8 +67,8 @@ impl VirtualShadowPrograms {
         self.receivers = CoveragePrograms::prepare(
             assets,
             camera_depth::camera_depth_layout(),
-            crate::material::MaterialPass::Caster,
-            (Self::CAMERA, Self::MASK),
+            crate::material::MaterialPass::CameraPlacement,
+            (Self::CAMERA, Self::CAMERA_MASK),
         )?;
         self.casters.coverage = CoveragePrograms::prepare(
             assets,
@@ -106,7 +106,7 @@ impl VirtualShadowPrograms {
     const RESOLVE: &'static str = "virtual_shadow/resolve.comp";
     const CAMERA: &'static str = "virtual_shadow/camera_depth.vert";
     const CAMERA_INSTANCES: &'static str = "virtual_shadow/camera_instances.vert";
-    const MASK: &'static str = "shadow_transformed.frag";
+    const CAMERA_MASK: &'static str = "depth_transformed.frag";
     const CASTER: &'static str = "virtual_shadow/caster.vert";
     const CLIPPED: &'static str = "virtual_shadow/caster_clipped.vert";
     const FRAGMENT: &'static str = "virtual_shadow/caster.frag";
@@ -138,7 +138,7 @@ impl VirtualShadowPrograms {
             Self::PACK_TABLE,
             Self::CAMERA,
             Self::CAMERA_INSTANCES,
-            Self::MASK,
+            Self::CAMERA_MASK,
             Self::CASTER,
             Self::FRAGMENT,
             Self::CLEAR,
@@ -181,16 +181,17 @@ impl VirtualShadowPrograms {
             space: 0,
         });
         let camera = read(Self::CAMERA)?;
-        let mask = read(Self::MASK)?;
+        let mask = read(Self::CAMERA_MASK)?;
         let shaders = raster(
             format,
-            (Self::CAMERA, Self::MASK),
+            (Self::CAMERA, Self::CAMERA_MASK),
             &camera,
             &mask,
             inline,
             &[],
         )?;
-        // SAFETY: the reviewed receiver transforms the shadow stream and alpha-tests its material.
+        // SAFETY: the receiver reads exactly the model and controls in the inline
+        // layout. The same reviewed camera fragment tests material and LOD coverage.
         let camera_depth = unsafe {
             ManagedRasterProgram::from_trusted_template(
                 camera_depth::camera_depth_layout(),
@@ -200,7 +201,7 @@ impl VirtualShadowPrograms {
         let transforms = read(Self::CAMERA_INSTANCES)?;
         let shaders = raster(
             format,
-            (Self::CAMERA_INSTANCES, Self::MASK),
+            (Self::CAMERA_INSTANCES, Self::CAMERA_MASK),
             &transforms,
             &mask,
             inline,

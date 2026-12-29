@@ -20,13 +20,13 @@ use crate::{
 const PASS: &str = "virtual shadow receivers";
 const IMAGE: &str = "virtual shadow receiver depth";
 
-// fixed-index loads of one 4x4 matrix and 13 inline words.
-// The standard masked shadow fragment uses the same 48-byte mesh ABI,
-// material UBO, base-color texture, sampler, UV and orientation parity.
+// Fixed-index loads of one 4x4 matrix, 12 inline model words and the
+// same two camera controls as the instanced path. The camera fragment
+// uses the 48-byte mesh ABI, material UBO, base-color texture and sampler.
 pub(super) fn camera_depth_layout() -> &'static RasterProgramDescriptor<'static> {
     static DESC: RasterProgramDescriptor = RasterProgramDescriptor {
         parameters: RasterParameterLayout {
-            size: 52,
+            size: 56,
             stages: ShaderStages::VERTEX,
         },
         bindings: &[
@@ -49,7 +49,7 @@ pub(super) fn instances_layout() -> &'static RasterProgramDescriptor<'static> {
     use crate::core::program::{BindingLayout, BindingType};
     static DESC: RasterProgramDescriptor = RasterProgramDescriptor {
         parameters: RasterParameterLayout {
-            size: 8,
+            size: 12,
             stages: ShaderStages::VERTEX,
         },
         bindings: &[
@@ -118,9 +118,9 @@ impl VirtualShadowPrograms {
         let program = self.receivers.select(&self.camera_depth, material)?;
         let bindings =
             CoveragePrograms::bind(graph, program, material, &[projection::binding(camera)])?;
-        let mut words = [0; 13];
+        let mut words = [0; 14];
         words[..12].copy_from_slice(transform.model_key().as_flattened());
-        words[12] = transform.shadow_controls();
+        words[12..].copy_from_slice(&transform.camera_depth_controls());
         Ok(Some(ReceiverDraw {
             program: program.clone(),
             draw: RasterDraw {

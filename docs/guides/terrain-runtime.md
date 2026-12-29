@@ -232,6 +232,8 @@ Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulk
 `TerrainRenderer::local_lights` に反映します。光源を追加する際は準備済みの個数・種類を守ってください。
 [Terrain Lab の点光源](../../verification/scenes/terrain/src/desktop.rs)が視点に追従させる例です。
 材質を独自にクックする場合は配布プロファイルの `geometry` で `local_lights` を有効にします。
+標準シェーダーを更新したときは、[同じ版で材質もクック](../development/shaders.md)してから配布データを作り直します。
+既存の地形・植生の原本はそのまま使えます。
 
 ### 地表の仮想テクスチャ
 

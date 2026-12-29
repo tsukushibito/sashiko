@@ -479,9 +479,9 @@ impl PbrShaderAssets {
             (b.group, b.binding) == (0, crate::pbr::instances::TRANSFORM_BINDING)
                 && b.stages == ShaderStages::VERTEX
         });
-        // VSM's compact placement is the other terrain vertex path. It
-        // reads the parent elevation even for an opaque coverage variant.
-        if !layout.uv0 && !transform_page && pass != MaterialPass::Caster {
+        // Both VSM placements read parent elevation independently of opacity.
+        let placement = matches!(pass, MaterialPass::Caster | MaterialPass::CameraPlacement);
+        if !layout.uv0 && !transform_page && !placement {
             attributes.retain(|attr| attr.location != 3);
         }
         let stride = if t.requires_uv1_layout() {

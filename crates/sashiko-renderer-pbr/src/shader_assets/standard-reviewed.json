@@ -91,7 +91,7 @@
     "shadow/shadow.vert.hlsl": "02aba90d5d6026a770876f1cd4426302f142f4e91ea1ad9f946f45bb138e77de",
     "shadow/shadow_transformed.vert.hlsl": "08faaaa5628ce773e2e09b54d8936e3612a6a9b2aa1e2be1b1aa2acfe69815ad",
     "shadow/virtual/assign.comp.hlsl": "22de3ec45eb27eedff025c470c89b9c4437f118157d5d754609bf738314b73f6",
-    "shadow/virtual/camera_depth.vert.hlsl": "a74ac8728b64854972a7aaa660c1edf997ea4b499efafaffd71a1c0bfc4883f7",
+    "shadow/virtual/camera_depth.vert.hlsl": "67001a805783b6e0a63b34cce5dbf7f530e13f4267da9561e7ed5829c0c2afce",
     "shadow/virtual/caster.frag.hlsl": "ee97ae36e3053132e59f63fc2905e60590d61fcb82fdba3a00454add89ce47eb",
     "shadow/virtual/caster.vert.hlsl": "68295705df50903118ccc6be4277e8c78b0914972b91359a77c7280e293e81a6",
     "shadow/virtual/caster_counts.comp.hlsl": "3c8fbe722109de8de3d395f996ee9d287377868496c05d1899c500752f1d6db9",
@@ -1231,16 +1231,16 @@
       "spirv-reflection.json": "731f3d26c52935f9550172b93b85b8012e1d3a89c1fb61ec2088fd497a2182e2"
     },
     "virtual_shadow/camera_depth.vert": {
-      "spv": "1079b75cb857263e26e16fe6c9eae416ab1fa58720810a2f5727f44c759dc24d",
-      "dxil": "9212e3281ce14c1d602dbc1d802f919f988bfb005354e5e5e2ae6639fa597f10",
-      "reflection.txt": "395e72e2f3245ae1bd8f4b0526ec0129d7d9ce3a42d1b78fe572f672bfc4514c",
-      "spirv-reflection.json": "88bdb482fb5015dfddb53d45ce07a4e59e7d889ae825d2c1d9f8284f2c85ad48"
+      "spv": "30c1cbbddca22589aefaea12e08ef4a2cef65b8e614a1fafed9c23894df8b32b",
+      "dxil": "e7e9ceeb6dc6a78746a0a65046debfef5c7cf4cc8cd416ab8c283b31a57f465d",
+      "reflection.txt": "dd3e9774483340108eade25fbef68aa6564ddc59e4fd1b7b8498ba325ceeb973",
+      "spirv-reflection.json": "27aebd444995698537a8dd6acc5ccd86adf59deb44ee3d2f394e5ed6c95776c2"
     },
     "virtual_shadow/camera_instances.vert": {
-      "spv": "73032bf719be80d43f07705e7ad12b619549855ae046da8b63d22b9d01d6ca92",
-      "dxil": "3cadbc771e54ce5e4255fefd7d265272ffb1a333bfed8d13613005c0b8604c72",
-      "reflection.txt": "6b157e1e6116a8c72e15972706a7185ddaae39f320cdf0e1250414d4df95e02c",
-      "spirv-reflection.json": "5ea1deb9e537789f4588808a0ec5ba89ef4b40323378d6bc94c36d6f9d26ec8b"
+      "spv": "8246ffe3b82b8a6ca14cf37fc85bb597de811fa57b825938d17aef2c090d8308",
+      "dxil": "29ebe7eb0980bbf420333764ab63e0320c3483a6f7c536acfcf0d0eaf316beb1",
+      "reflection.txt": "2506c580a12814e195bfefab86f51da9eca1d7c66dbbd962a8eb9f9c381d58a0",
+      "spirv-reflection.json": "9f45fda25d2c68a92a5ed39c2f7f48252c603e280ef535af4783d54477660b48"
     },
     "output/tone_neutral.frag": {
       "spv": "6efd6ba8f08d3bd1ae5b7ff0a223d170adcea8b05b7639e4b9c4964821feb7f3",

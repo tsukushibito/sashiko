@@ -37,6 +37,18 @@ fn repeated_receivers_respect_material_pose_and_page_boundaries() -> Result<(), 
             mesh,
         })
         .collect();
+    for s in &mut surfaces[..3] {
+        s.pose = s.pose.with_lod_coverage(81, false).with_terrain_morph(255);
+    }
+    // A single inline mask and morph must be valid for the whole run.
+    let mut other = Surface {
+        pose: surfaces[0].pose.with_lod_coverage(81, true),
+        mesh,
+        material_slot: 0,
+    };
+    assert!(!compatible(&surfaces[0], &other, &[material]));
+    other.pose = surfaces[0].pose.with_terrain_morph(64);
+    assert!(!compatible(&surfaces[0], &other, &[material]));
     surfaces[7].mesh.first_index = 3;
     surfaces[8].pose = Transform::new([[-1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
     let mut draws = Vec::new();
@@ -60,7 +72,10 @@ fn repeated_receivers_respect_material_pose_and_page_boundaries() -> Result<(), 
         .filter(|d| d.draw.instance_count > 1)
         .map(|d| d.draw.parameters.words())
         .collect::<Vec<_>>();
-    assert_eq!(offsets, [[0, 0], [3, 0], [7, 0], [0, 0]]);
+    assert_eq!(
+        offsets,
+        [[0, 162, 2f32.to_bits()], [3, 0, 0], [7, 0, 0], [0, 0, 0]]
+    );
     assert_eq!(draws[2].draw.first_index, 3);
     assert_eq!(draws[3].draw.parameters.words()[12], 1);
     // The final partial page is restarted at zero and its padding is initialized.
@@ -82,6 +97,10 @@ fn repeated_receivers_respect_material_pose_and_page_boundaries() -> Result<(), 
         &mut draws,
     )?;
     assert_eq!(draws.len(), 10);
+    assert_eq!(
+        &draws[0].draw.parameters.words()[12..],
+        &[162, 2f32.to_bits()]
+    );
     assert!(draws.iter().all(|d| d.draw.instance_count == 1));
     Ok(())
 }

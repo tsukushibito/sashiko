@@ -651,6 +651,7 @@ fn check_casters(
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Probe {
         Ordinary,
+        HiddenReceiver,
         Graph,
         Fine,
         Broad,
@@ -736,6 +737,19 @@ fn check_casters(
             )
         }))
         .map(|case| (case, Probe::Ordinary))
+        // A fully transparent side of the camera LOD transition cannot
+        // request pages in front of the grass visible through it.
+        .chain([(
+            (
+                (
+                    (AlphaMode::Opaque, [255; 2], false, true, false, 0x3c00),
+                    [0, 0],
+                    None,
+                ),
+                0.,
+            ),
+            Probe::HiddenReceiver,
+        )])
         .chain(
             [Probe::Graph, Probe::Fine, Probe::Broad, Probe::Both].map(|probe| {
                 let opaque = (AlphaMode::Mask, [255; 2], false, true, false, 0);
@@ -841,7 +855,9 @@ fn check_casters(
         );
         let receiver_pose =
             Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -1.]]).unwrap();
-        let receiver_pose = if tile.is_some() {
+        let receiver_pose = if probe == Probe::HiddenReceiver {
+            receiver_pose.with_lod_coverage(0, false)
+        } else if tile.is_some() {
             receiver_pose.with_atlas_tile(AtlasTile::new(2, 1, 0).unwrap())
         } else {
             receiver_pose
@@ -895,7 +911,9 @@ fn check_casters(
         };
         casters.add(&requests, triangle, remote, material).unwrap();
         let pose = match probe {
-            Probe::Ordinary => transform.with_atlas_tile(tile.unwrap_or_default()),
+            Probe::Ordinary | Probe::HiddenReceiver => {
+                transform.with_atlas_tile(tile.unwrap_or_default())
+            }
             Probe::Graph => transform.with_virtual_shadow_coverage(0, false),
             Probe::Fine | Probe::Both => transform.with_virtual_shadow_coverage(128, false),
             Probe::Broad => transform.with_virtual_shadow_coverage(128, true),

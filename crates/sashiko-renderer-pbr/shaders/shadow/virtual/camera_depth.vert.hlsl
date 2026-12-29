@@ -4,9 +4,9 @@ cbuffer Projection : register(b0) { row_major float4x4 clip_from_world; };
 #ifdef SASHIKO_RECEIVER_INSTANCES
 // 1024 placements per fixed-size page. Clamp both values before adding or multiplying.
 StructuredBuffer<float4> receiver_models : register(t2);
-struct Transform { uint first; uint mirrored; };
+struct Transform { uint first; uint flags; float morph; };
 #else
-struct Transform { float4 model[3]; uint mirrored; };
+struct Transform { float4 model[3]; uint flags; float morph; };
 #endif
 #ifdef __spirv__
 [[vk::push_constant]]
@@ -17,9 +17,7 @@ struct Vertex {
 #ifndef SASHIKO_NO_UV0
     BISTRO_LOCATION(0) float2 uv : TEXCOORD0;
 #endif
-#ifndef SASHIKO_NO_PARITY
     BISTRO_LOCATION(1) nointerpolation uint mirrored : TEXCOORD1;
-#endif
 #ifdef SASHIKO_UV1
     BISTRO_LOCATION(2) float2 uv1 : TEXCOORD2;
 #endif
@@ -34,8 +32,7 @@ Vertex main(BISTRO_LOCATION(0) float3 position : TEXCOORD0
     , BISTRO_LOCATION(5) float2 uv1 : TEXCOORD5
 #endif
 ) {
-    bool is_patch = (placement.mirrored & 0x80000000u) != 0u;
-    if (is_patch) transform_patch(position, uv, placement.mirrored >> 1u);
+    transform_mesh_uv(position, uv, placement.morph);
     float4 local_position = float4(position, 1.0);
 #ifdef SASHIKO_RECEIVER_INSTANCES
     uint first = min(placement.first, 1023u);
@@ -48,14 +45,12 @@ Vertex main(BISTRO_LOCATION(0) float3 position : TEXCOORD0
 #endif
     Vertex v;
 #ifndef SASHIKO_NO_UV0
-    v.uv = is_patch ? uv : atlas_uv(uv, placement.mirrored >> 1u);
+    v.uv = uv;
 #endif
 #ifdef SASHIKO_UV1
     v.uv1 = uv1;
 #endif
-#ifndef SASHIKO_NO_PARITY
-    v.mirrored = placement.mirrored & 1u;
-#endif
+    v.mirrored = placement.flags;
     v.clip = project_vertex(clip_from_world, world);
     return v;
 }

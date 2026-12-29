@@ -78,9 +78,10 @@ impl Recipe {
             "shadow/shadow_transformed.vert.hlsl" if flag("RENDERER_CAMERA_DEPTH") => {
                 (Vertex, Coverage)
             }
-            "shadow/shadow_transformed.vert.hlsl"
-            | "shadow/virtual/camera_depth.vert.hlsl"
-            | "shadow/virtual/caster.vert.hlsl" => (Vertex, Caster),
+            "shadow/virtual/camera_depth.vert.hlsl" => (Vertex, CameraPlacement),
+            "shadow/shadow_transformed.vert.hlsl" | "shadow/virtual/caster.vert.hlsl" => {
+                (Vertex, Caster)
+            }
             "shadow/shadow.frag.hlsl"
                 if flag("BISTRO_TRANSFORMED_DIRECTIONS") && !flag("RENDERER_CAMERA_DEPTH") =>
             {

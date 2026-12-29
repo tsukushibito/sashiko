@@ -118,7 +118,7 @@ fn compatible(a: &Surface, b: &Surface, materials: &[GraphMaterial]) -> bool {
         && a.mesh.index_count == b.mesh.index_count
         && a.mesh.vertex_stride == PbrVertex::STRIDE
         && b.mesh.vertex_stride == PbrVertex::STRIDE
-        && a.pose.shadow_controls() == b.pose.shadow_controls()
+        && a.pose.camera_depth_controls() == b.pose.camera_depth_controls()
 }
 
 impl Instances {
@@ -130,7 +130,7 @@ impl Instances {
         if limit < MIN_RUN {
             return Ok(Self(Vec::new()));
         }
-        // One 5-binding, 2-word draw replaces at least three 4-binding, 13-word
+        // One 5-binding, 3-word draw replaces at least three 4-binding, 14-word
         // draws. The original pass budget covers all graph operands. Only the
         // new layout's native binding pool and the page uploads are additional.
         let pages = limit.div_ceil(MODELS);
@@ -203,6 +203,7 @@ impl Instances {
                     }));
                 }
                 let s = &group[0];
+                let [flags, morph] = s.pose.camera_depth_controls();
                 let program = &programs.camera_instances;
                 let models = Binding {
                     group: 0,
@@ -229,7 +230,7 @@ impl Instances {
                         instance_count: group.len() as u32,
                         secondary_vertices: None,
                         bindings: Some(bindings),
-                        parameters: RasterConstants::new(&[first, s.pose.shadow_controls()])?,
+                        parameters: RasterConstants::new(&[first, flags, morph])?,
                     },
                 });
             }
