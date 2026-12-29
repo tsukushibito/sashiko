@@ -6,7 +6,7 @@ mod display;
 mod output_assets;
 
 use sashiko_renderer_core::{
-    graph::ImageDesc,
+    graph::{ImageDesc, SampleCount},
     runtime::{ManagedImage, RuntimeConfig},
 };
 use sashiko_renderer_pbr::{
@@ -15,7 +15,7 @@ use sashiko_renderer_pbr::{
     meadow::{Crowns, Programs, Workspace},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     passes::{
-        output::SdrOutput,
+        output::{ExposureMode, SdrOutput},
         post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
         temporal,
         virtual_shadow::VirtualShadowPrograms,
@@ -174,14 +174,58 @@ fn upper_blade_center(image: &[u8]) -> usize {
     sum / count
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Case {
+    Shared,
+    Separate,
+    Occlusion,
+    DifferentFill,
+    Msaa,
+}
+
+#[cfg(feature = "quality-capture")]
+fn assert_wind_velocity(motion: &[u8], panel: bool, point: bool, case: Case) {
+    let vx = |x, y| {
+        let i = (y * SIDE + x) * 8;
+        half::f16::from_le_bytes([motion[i], motion[i + 1]]).to_f32()
+    };
+    // Motion includes the subpixel jitter of the static camera. At
+    // x=82 we see only the panel (or the backdrop), outside the leaf.
+    let camera_vx = vx(82, 48);
+    let mut peak = 0_f32;
+    for y in 30..55 {
+        for x in 26..82 {
+            let delta = vx(x, y) - camera_vx;
+            peak = peak.min(delta);
+            if panel && x > 49 {
+                assert!(
+                    delta.abs() < 0.01,
+                    "motion leaked through a foreground panel at {x},{y}: delta={delta}, camera={camera_vx}, {case:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        peak < -0.5,
+        "missing wind velocity with panel={panel}, point={point}, {case:?}, vx={peak}, camera={camera_vx}"
+    );
+}
+
 fn check(backend: RuntimeConfig) -> PipelineResult<()> {
-    for shared in [true, false] {
-        run(backend, shared)?;
+    for case in [
+        Case::Shared,
+        Case::Separate,
+        Case::Occlusion,
+        Case::DifferentFill,
+        Case::Msaa,
+    ] {
+        run(backend, case).map_err(|e| format!("{case:?}: {e}"))?;
     }
     Ok(())
 }
 
-fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
+fn run(backend: RuntimeConfig, case: Case) -> PipelineResult<()> {
+    let motion_enabled = case != Case::Msaa;
     let format = backend.shader_format();
     let root = output_assets::root().join(format.asset_directory());
     let read = |name: &str| -> PipelineResult<Vec<u8>> {
@@ -207,7 +251,11 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
     };
     let mut config = StandardConfig::new(camera.extent);
     config.technique = Technique::ForwardPlus;
-    config.depth_prepass = shared;
+    config.depth_prepass = case != Case::Separate;
+    config.two_pass_occlusion = case == Case::Occlusion;
+    if case == Case::Msaa {
+        config.samples = SampleCount::X4;
+    }
     config.display = Some(Default::default());
     config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::virtual_map(
         ShadowSettings {
@@ -257,30 +305,45 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
         .with_output_programs(output_assets::load(backend, SdrOutput::capture(false))?)
         .with_display_programs(display::neutral(backend)?)
         .with_pbr_shaders(super::procedural::load(format, output_assets::root())?)
-        .with_meadow_programs(Programs::import(format, read)?)
-        .with_temporal_programs(temporal)
-        .with_post_programs(PostProcessPrograms::import(&profile, format, read)?);
+        .with_meadow_programs(Programs::import(format, read)?);
+    // Multisampled colour resolves without a readable depth or TAA output.
+    if motion_enabled {
+        assets = assets
+            .with_temporal_programs(temporal)
+            .with_post_programs(PostProcessPrograms::import(&profile, format, read)?);
+    }
     // Each of the three grass banks can submit 128 indirect camera draws.
     assets.reserve_pbr_instances_by_pass(384, 384, 0);
     let mut renderer =
         Renderer::headless_configured(backend, camera, config, assets, NonZeroUsize::MIN, |_| {
             Ok(())
         })?;
+    renderer.set_exposure_mode(ExposureMode::Fixed(0.))?;
     renderer.prepare_texture("plot", TABLE, 2)?;
     renderer.prepare_texture("plot", TEXEL, 3)?;
     let tables = plot(&mut renderer)?;
     let color = upload(&mut renderer, TEXEL, &[20, 180, 24, 255])?;
     let detail = upload(&mut renderer, TEXEL, &[128, 128, 255, 160])?;
     let orm = upload(&mut renderer, TEXEL, &[255, 195, 0, 255])?;
-    let mut leaf = LeafCluster::new(
-        color.snapshot().clone().into(),
-        detail.snapshot().clone().into(),
-        0.5,
-    );
-    leaf.fill_nits = [0.08; 3];
-    let blade = materials.insert_pbr(leaf.blade(orm.snapshot().clone().into(), 0., 0)?);
+    let mut blade = |fill| -> PipelineResult<_> {
+        let mut leaf = LeafCluster::new(
+            color.snapshot().clone().into(),
+            detail.snapshot().clone().into(),
+            0.5,
+        );
+        leaf.fill_nits = fill;
+        Ok(materials.insert_pbr(leaf.blade(orm.snapshot().clone().into(), 0., 0)?))
+    };
+    let mut blades = [blade([0.08; 3])?; 16];
+    if case == Case::DifferentFill {
+        // A different unused bank forbids reusing its neighbour's fill.
+        blades[1] = blade([1., 0., 0.])?;
+    }
     let mut scene = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&light);
-    scene.preload_material(blade);
+    scene.preload_material(blades[0]);
+    if case == Case::DifferentFill {
+        scene.preload_material(blades[1]);
+    }
     renderer.prepare_scene(scene)?;
     let mut segments = [[1; 10]; 3];
     segments[0][0] = 4;
@@ -296,30 +359,37 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
     // and retain it when applying a subsequent breeze.
     let bounds = Bounds::new([-2.; 3], [2.; 3])?;
     let sun = Sun::from_lux([-1., 0., 1.], [1.; 3], 5.)?;
-    let mut green = [0; 3];
-    for (index, (panel, point)) in [(false, false), (true, false), (false, true)]
+    let mut green = [0; 4];
+    for (index, (panel, point)) in [(false, false), (true, false), (false, true), (true, true)]
         .into_iter()
         .enumerate()
     {
-        let mut capture = |probe: Probe| -> PipelineResult<Vec<u8>> {
+        let mut last = None;
+        let settings = (panel, point);
+        let mut capture = |probe: Probe, (panel, point): (bool, bool)| -> PipelineResult<Vec<u8>> {
             let mut scene = objects;
             // Blades must be drawable without any ordinary instance table.
             scene[0].camera_visible = panel || point;
             scene[1].casts_shadow = matches!(probe, Probe::Sun { blocked: true });
             if matches!(probe, Probe::Still | Probe::Sun { .. }) {
                 renderer.cut_camera(camera.camera)?;
+                last = None;
             }
             view[6][0] = if probe.windy() { 16. } else { 0. };
             #[cfg(feature = "frame-profiling")]
             let trace = sashiko_renderer_core::profiling::trace::Session::start(1, Instant::now())?;
             let mut frame = renderer.begin_frame()?;
-            frame.set_post_process(profile.camera([0.; 3]))?;
+            if motion_enabled {
+                assert_eq!(frame.previous_scene_graph(), last);
+                last = Some(frame.graph().graph_id());
+                frame.set_post_process(profile.camera([0.; 3]))?;
+            }
             let draw = workspace.record(
                 &mut frame,
                 tables.each_ref().map(|t| t.snapshot()),
                 view,
                 &contacts,
-                [blade; 16],
+                blades,
                 Crowns::default(),
             )?;
             frame.draw_scene(
@@ -339,7 +409,9 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
                 let recorded = trace.finish();
                 let path = if point {
                     "foliage.path.forward_local"
-                } else if !shared {
+                } else if case == Case::DifferentFill {
+                    "foliage.path.forward_fill"
+                } else if case != Case::Shared {
                     "foliage.path.forward_other"
                 } else if panel {
                     "foliage.path.split_late"
@@ -368,7 +440,7 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
             assert!(renderer.read_capture(&ticket, &mut out, WAIT)?);
             Ok(out)
         };
-        let still = capture(Probe::Still)?;
+        let still = capture(Probe::Still, settings)?;
         let pixel = |x: usize| &still[(48 * SIDE + x) * 4..][..3];
         green[index] = pixel(43)[1];
         let right = pixel(53);
@@ -383,8 +455,8 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
             "occlusion in case {index}: {right:?}"
         );
         #[cfg(feature = "window-capture")]
-        {
-            let depth = capture(Probe::Depth { wind: false })?;
+        if motion_enabled {
+            let depth = capture(Probe::Depth { wind: false }, settings)?;
             let z = |x: usize| depth_at(&depth, x, 48);
             assert!((z(43) - 2. / 3.).abs() < 0.001, "grass depth {}", z(43));
             let expected = if panel { 0.4 } else { 2. / 3. };
@@ -395,44 +467,29 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
             );
         }
         #[cfg(feature = "quality-capture")]
-        {
-            let motion = capture(Probe::Motion)?;
-            let vx = |x, y| {
-                let i = (y * SIDE + x) * 8;
-                half::f16::from_le_bytes([motion[i], motion[i + 1]]).to_f32()
-            };
-            // Motion includes the subpixel jitter of the static camera. At
-            // x=82 we see only the panel (or the backdrop), outside the leaf.
-            let camera_vx = vx(82, 48);
-            let mut peak = 0_f32;
-            for y in 30..55 {
-                for x in 26..82 {
-                    let delta = vx(x, y) - camera_vx;
-                    peak = peak.min(delta);
-                    if panel && x > 49 {
-                        assert!(
-                            delta.abs() < 0.01,
-                            "motion leaked through a foreground panel at {x},{y}: delta={delta}, camera={camera_vx}, shared={shared}"
-                        );
-                    }
+        if motion_enabled {
+            // Change just one setting between still and bent frames,
+            // with no camera cut. Both the forward and split paths must
+            // see the previous blade, even when the previous path differs.
+            for source in [settings, (panel, !point), (!panel, point)] {
+                if source != settings {
+                    capture(Probe::Depth { wind: false }, source)?;
                 }
+                let motion = capture(Probe::Motion, settings)?;
+                assert_wind_velocity(&motion, panel, point, case);
             }
-            assert!(
-                peak < -0.5,
-                "missing wind velocity in case {index}, shared={shared}, vx={peak}, camera={camera_vx}"
-            );
             // Reset wind and history before checking the same transition in colour.
-            capture(Probe::Still)?;
+            capture(Probe::Still, settings)?;
         }
         if !panel {
-            let bent = capture(Probe::Wind)?;
+            let bent = capture(Probe::Wind, settings)?;
             assert!(
                 upper_blade_center(&bent) > upper_blade_center(&still) + 3,
                 "missing wind response in case {index}"
             );
             #[cfg(feature = "window-capture")]
-            {
-                let depth = capture(Probe::Depth { wind: true })?;
+            if motion_enabled {
+                let depth = capture(Probe::Depth { wind: true }, settings)?;
                 assert_eq!(
                     depth_at(&depth, 48, 32),
                     1.,
@@ -441,8 +498,8 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
             }
         }
         let sample = (48 * SIDE + 43) * 4 + 1;
-        let direct = capture(Probe::Sun { blocked: false })?[sample];
-        let shadow = capture(Probe::Sun { blocked: true })?[sample];
+        let direct = capture(Probe::Sun { blocked: false }, settings)?[sample];
+        let shadow = capture(Probe::Sun { blocked: true }, settings)?[sample];
         assert!(
             direct > shadow.saturating_add(12),
             "missing VSM receiver in case {index}: direct={direct} shadow={shadow}"
@@ -453,7 +510,7 @@ fn run(backend: RuntimeConfig, shared: bool) -> PipelineResult<()> {
         "unlit changed uncovered grass: {green:?}"
     );
     assert!(
-        green[2] > green[0].saturating_add(12),
+        green[2] > green[0].saturating_add(12) && green[3] > green[1].saturating_add(12),
         "no local light contribution: {green:?}"
     );
     let mut runtime = renderer.into_runtime()?;

@@ -14,8 +14,11 @@ def profiles(before, after, warmup):
     if a["frames"] != 600 or b["frames"] != 600:
         raise ValueError("expected 600 measured frames in each trace")
     old, new = (s["ms"]["combined_gpu"]["p95"] for s in (a, b))
-    return dict(before=a, after=b, delta_ms=round(new - old, 7),
-                within_background_budget=new <= min(13.7, old + 0.2))
+    # GPU timestamps are integral nanoseconds. Avoid a binary rounding
+    # error at exactly +200,000 ns (e.g. 13.2 to 13.4 ms).
+    delta = round(new * 1e6) - round(old * 1e6)
+    return dict(before=a, after=b, delta_ms=delta / 1e6,
+                within_background_budget=new <= 13.7 and delta <= 200_000)
 
 
 def track(folder, count):

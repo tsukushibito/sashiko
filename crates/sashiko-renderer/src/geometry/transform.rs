@@ -184,8 +184,10 @@ impl Transform {
         let higher = self.normal[1][3] as u32 & !1023;
         let low = match (coarse, fine) {
             (false, 255) | (true, 0) => 0,
-            // Nonzero transition with a zero threshold rejects every fragment.
-            (false, 0) => 512,
+            // Foliage transmits nine transition bits plus mirror parity.
+            // Use the empty coarse side of a 100% fine transition, so
+            // clipping the flags to ten bits never turns empty into full.
+            (false, 0) => 256 | 255,
             (true, n) => 256 | u32::from(n),
             (false, n) => u32::from(n),
         };
@@ -493,6 +495,14 @@ mod tests {
                 assert_eq!(level, plain.with_foliage_occlusion(sky, beam));
                 assert_eq!(plain, level.with_foliage_occlusion(0, 0));
                 let w = level.normal[1][3] as u32;
+                // Match transformed vertices and the leaf fragment mask.
+                let transition = (((w << 1) | 1) & 1023) >> 1;
+                let visible = match transition {
+                    0 => 255,
+                    k if k & 256 != 0 => 255 - k as u8,
+                    k => k as u8,
+                };
+                assert_eq!(visible, if coarse { 255 - n } else { n });
                 for (channel, shift) in [(sky, 10), (beam, 17)] {
                     let decoded = ((w >> shift) & 127u32) as f32 / 127.;
                     assert!((decoded - f32::from(channel) / 255.).abs() <= 0.5 / 127.);

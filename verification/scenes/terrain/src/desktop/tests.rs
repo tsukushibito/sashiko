@@ -78,6 +78,49 @@ fn water_channels_allow_the_same_camera_on_both_sides_of_the_bridge() {
 }
 
 #[test]
+fn shadow_presets_are_a_scene_choice_and_allow_independent_level_overrides() {
+    use super::ShadowQuality::{Lightweight, Standard};
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
+            .map(|a| a.options)
+    };
+    for (args, expected) in [
+        (&[][..], Some(Standard)),
+        (&["--satoyama", "stream"], Some(Lightweight)),
+        (&["--shadow-quality", "lightweight"], Some(Lightweight)),
+        (
+            &[
+                "--survey",
+                "quarry",
+                "--shadows",
+                "off",
+                "--shadow-quality",
+                "standard",
+            ],
+            None,
+        ),
+    ] {
+        assert_eq!(parse(args).unwrap().shadow_budget(), expected);
+    }
+    let opts = parse(&[
+        "--satoyama",
+        "bridge",
+        "--shadow-quality",
+        "standard",
+        "--virtual-lod-bias",
+        "-2",
+        "--local-light",
+    ])
+    .unwrap();
+    assert_eq!(opts.shadow_budget(), Some(Standard));
+    assert_eq!(opts.virtual_lod_bias, Some(-2));
+    assert!(opts.local_light);
+    for bias in ["-8", "8"] {
+        assert!(parse(&["--virtual-lod-bias", bias]).is_err());
+    }
+}
+
+#[test]
 fn satoyama_can_revisit_a_lighting_setup_without_recording() {
     for view in ["shallows", "stream-run", "stream-gallery"] {
         let mut args = vec![

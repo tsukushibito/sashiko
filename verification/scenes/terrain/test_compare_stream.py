@@ -43,7 +43,8 @@ class StreamComparison(unittest.TestCase):
         def sample(time, count=600):
             return {"frames": count, "ms": {"combined_gpu": {"p95": time}}}
 
-        for old, new, passed in [(13.5, 13.7, True), (13.0, 13.21, False), (13.6, 13.71, False)]:
+        for old, new, passed in [(13.5, 13.7, True), (13.2, 13.4, True), (13.2, 13.400001, False),
+                                 (13.0, 13.21, False), (13.6, 13.71, False)]:
             with patch.object(stream, "summarize", side_effect=[sample(old), sample(new)]):
                 result = stream.profiles("old", "new", 1200)
                 self.assertEqual(result["within_background_budget"], passed)

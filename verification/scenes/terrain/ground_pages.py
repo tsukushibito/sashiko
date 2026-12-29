@@ -27,7 +27,7 @@ def samples(path, warmup, through=None):
             opaque = sum(t["ns"] for label, t in draw["passes"] if label == "scene_opaque")
             # Match per-path counts even when views have identical pass labels.
             counters = {k.removeprefix("ground_vt."): v for k, v in row["counters"].items()
-                        if k.startswith(("ground_vt.", FOLIAGE_PREFIX))}
+                        if k.startswith(("ground_vt.", "woodland.", FOLIAGE_PREFIX))}
             requested = counters.get("requests", 0)
             if not (0 <= counters.get("hits", 0) <= requested
                     and 0 <= counters.get("blocked_requests", 0) <= requested):
@@ -53,7 +53,7 @@ def samples(path, warmup, through=None):
             times = dict(scene_opaque=opaque, graph=graph, ground_vt=batch, present=display,
                          terrain_stream=meshes, combined_gpu=graph + batch + meshes + display,
                          interval=row["end"] - row["start"])
-            for stage in ("graph_build", "compile", "ground_vt", "terrain_stream"):
+            for stage in ("graph_build", "compile", "ground_vt", "terrain_stream", "terrain_woodland", "submit"):
                 times[f"{stage}_cpu"] = row["spans"].get(stage, {}).get("ns", 0)
             for stage, ns in draw["cpu_ns"].items():
                 times[f"draw_{stage}_cpu"] = ns
@@ -115,7 +115,7 @@ def compare(left, right, warmup, limit, through=None):
 
 def summarize(paths, warmup, through=None):
     intervals, totals, events = {}, Counter(), {}
-    over_60hz = 0
+    over_60hz = draws = 0
     count = None
     for path in paths:
         n = 0
@@ -134,6 +134,7 @@ def summarize(paths, warmup, through=None):
             times["ssr"] = sum(passes[name] for name in SSR_PASSES)
             times["ao_ssr"] = times["ao"] + times["ssr"]
             n += 1
+            draws += draw["draws"]
             totals.update(counters)
             # Report absolute issue frames. A pause in generation need
             # not mean publication or a pending tile upload has finished.
@@ -159,9 +160,10 @@ def summarize(paths, warmup, through=None):
                     max=round(values[-1], 6), mean=round(mean(values), 7))
 
     requests = totals["requests"]
-    counters = {k: v for k, v in totals.items() if not k.startswith(FOLIAGE_PREFIX)}
+    counters = {k: v for k, v in totals.items() if not k.startswith((FOLIAGE_PREFIX, "woodland."))}
+    woodland = {k.removeprefix("woodland."): v for k, v in totals.items() if k.startswith("woodland.")}
     return dict(frames=count * len(paths), over_60hz=over_60hz, counters=counters, events=events,
-                foliage_paths=foliage_paths(totals),
+                foliage_paths=foliage_paths(totals), woodland=woodland, draws=draws,
                 hit_rate=totals["hits"] / requests if requests else None,
                 ms={key: report(values) for key, values in intervals.items()})
 

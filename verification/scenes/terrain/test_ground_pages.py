@@ -215,6 +215,23 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result["foliage_paths"], paths)
         self.assertEqual(result["counters"], {"submissions": 2})
 
+    def test_forest_counters_and_cpu_spans_remain_separate_from_ground_transfers(self):
+        rows = [frame(i) for i in (1, 2, 3)]
+        for i, row in enumerate(rows):
+            row["spans"].update(terrain_woodland={"ns": i * 5000}, submit={"ns": i * 30000})
+            row["counters"].update({"woodland.lod1": i, "woodland.triangles": 15 * i})
+        self.run_pair(rows, rows)
+        summary = summarize([self.a], 1)
+        self.assertEqual(summary["woodland"], {"lod1": 3, "triangles": 45})
+        self.assertEqual(summary["draws"], 4)
+        self.assertEqual(summary["counters"], {"submissions": 2})
+        self.assertEqual(summary["ms"]["terrain_woodland_cpu"]["mean"], .0075)
+        self.assertEqual(summary["ms"]["submit_cpu"]["p95"], .06)
+        other = frame(3)
+        other["counters"]["woodland.lod1"] = 1
+        with self.assertRaisesRegex(ValueError, "different work at frame 3"):
+            self.run_pair(rows, [*rows[:2], other])
+
     def test_combined_gpu_budget_uses_the_exact_60hz_period(self):
         rows = [frame(1), frame(2), frame(3)]
         for i, row in enumerate(rows):

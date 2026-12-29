@@ -270,6 +270,18 @@ impl Lighting for Light {
 }
 
 impl Options {
+    fn shadow_budget(&self) -> Option<ShadowQuality> {
+        if self.shadows == Some(Shadows::Off) {
+            return None;
+        }
+        Some(match self.shadow_quality {
+            Some(ShadowBudget::Lightweight) => ShadowQuality::Lightweight,
+            Some(ShadowBudget::Standard) => ShadowQuality::Standard,
+            None if self.satoyama.is_some() => ShadowQuality::Lightweight,
+            None => ShadowQuality::Standard,
+        })
+    }
+
     pub(super) fn begin(&self) -> Result<Option<sashiko::window::Startup>> {
         use sashiko::window::{LoadingScreen, Startup, StartupOptions};
         if self.shots.is_some()
@@ -689,14 +701,7 @@ fn open(
         ground_source_cache: options.ground_source_cache.clone(),
         extent,
         light,
-        shadow_quality: (options.shadows != Some(Shadows::Off)).then_some(
-            match options.shadow_quality {
-                Some(ShadowBudget::Lightweight) => ShadowQuality::Lightweight,
-                Some(ShadowBudget::Standard) => ShadowQuality::Standard,
-                None if options.satoyama.is_some() => ShadowQuality::Lightweight,
-                None => ShadowQuality::Standard,
-            },
-        ),
+        shadow_quality: options.shadow_budget(),
         virtual_lod_bias: options.virtual_lod_bias,
         local_lights: if options.local_light {
             vec![lantern(lens)?]

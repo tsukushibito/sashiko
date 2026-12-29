@@ -605,6 +605,10 @@ python -B "$project/ground_pages.py" "$valley/rain.ndjson" --warmup 1200 --throu
 
 [渓流の回帰比較](compare_stream.py)では `$before` と `$after` に同じ API、天候、解像度で取得した出力を指定します。
 `profiles` は計測区間の 600 件をすべて使います。定点には `--fixed` を加えます。点灯時は `--require-budget` を外します。
+`--require-budget` は背景 GPU p95 が 13.70 ms 以下で、変更前からの増加も 0.20 ms 以下なら通ります。
+`draws` は全描画数、`woodland` は樹木の段別本数、三角形数、影の三角形数などの合計です。
+1 フレームあたりの値は `frames` で割ります。`ms.terrain_woodland_cpu` と `ms.submit_cpu` に
+木の選択と送信の時間を、`ms.shadow_requests` と `ms.shadow_atlas` に影のページ要求と更新の時間を記録します。
 `images` は `grass.ndjson` の視点・空・水分と連番を照合し、8 ビット RGB の平均絶対差、PSNR、
 8 階調超の画素率を求めます。移動では連続フレームの符号付き変化の差も求め、定点間のカットは含めません。
 
