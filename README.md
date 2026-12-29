@@ -80,6 +80,10 @@ Use [`cargo sashiko`](docs/guides/projects.md) for game projects and [`cargo xta
 
 Before contributing, read the [development workflow](docs/development/workflow.md) and [Beads setup](.beads/README.md). Choose [checks that cover your change](docs/development/testing.md#verification-scope).
 
+## Logo
+
+Open the [animated logo](docs/theme/sashiko-intro.svg) in a browser to watch the stitches form. The 2.8-second animation ends on black. Reload to replay it. With reduced motion enabled, the [finished logo](docs/theme/sashiko.svg) stays visible.
+
 ## License
 
 Sashiko is licensed under the [Apache License 2.0](LICENSE). Check the license and attribution notes that accompany each third-party asset, including [Bistro](verification/scenes/renderer/assets/bistro/README.md).
