@@ -26,80 +26,29 @@ pub(crate) enum ShadowStage {
     Resolve,
 }
 
-const GRID: usize = 16;
-const TILES: usize = GRID * GRID;
-
+use sashiko_renderer::shadow_tiles::{self, tile_bounds};
 #[cfg(feature = "memory-profiling")]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ShadowTileStats {
-    pub active_capsules: usize,
-    pub candidate_indices: usize,
-    pub busiest_tile: usize,
-}
+pub use shadow_tiles::ShadowTileStats;
+#[cfg(test)]
+use shadow_tiles::{GRID, TILES};
 
-/// One RGBA32F texel per tile stores the start and count of its index range.
-/// Indices address three-texel capsule records. Integer texel addresses are
-/// limited to the exactly representable f32 range at the preparation boundary.
-pub(crate) struct Workspace {
-    #[cfg(feature = "memory-profiling")]
-    pub stats: ShadowTileStats,
-    pub desc: ImageDesc,
-    pub light_tail: Option<ImageDesc>,
-    pub bytes: Vec<u8>,
-    rectangles: Vec<[[usize; 2]; 2]>,
-    capacity: usize,
+pub(crate) struct Workspace(shadow_tiles::Workspace);
+impl std::ops::Deref for Workspace {
+    type Target = shadow_tiles::Workspace;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
-
+impl std::ops::DerefMut for Workspace {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 impl Workspace {
-    pub fn new(capacity: usize, light_tail: Option<ImageDesc>) -> Result<Self, GraphError> {
-        let texels = capacity
-            .checked_mul(3 + TILES / 4)
-            .and_then(|n| n.checked_add(1 + TILES))
-            .filter(|&n| n <= 1 << 22)
-            .ok_or_else(|| GraphError::invalid_input("indirect shadow image address overflow"))?;
-        let width = texels
-            .min(1024)
-            .max(light_tail.map_or(0, |d| d.width as usize));
-        let height = (texels.div_ceil(width) as u32)
-            .checked_add(light_tail.map_or(0, |d| d.height))
-            .ok_or_else(|| GraphError::invalid_input("indirect shadow table height overflow"))?;
-        let desc = ImageDesc::rgba32_float(width as u32, height);
-        let size = desc
-            .byte_len()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| GraphError::invalid_input("indirect shadow table size overflow"))?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
-            .map_err(|_| GraphError::invalid_input("indirect shadow upload allocation failed"))?;
-        bytes.resize(size, 0);
-        let mut rectangles = Vec::new();
-        rectangles
-            .try_reserve_exact(capacity)
-            .map_err(|_| GraphError::invalid_input("indirect shadow bounds allocation failed"))?;
-        let mut result = Self {
-            #[cfg(feature = "memory-profiling")]
-            stats: Default::default(),
-            desc,
-            bytes,
-            rectangles,
-            capacity,
-            light_tail,
-        };
-        if let Some(lights) = light_tail {
-            // Reserved components of tile zero locate the local-light records
-            // for a combined Forward+ resolve. Tile updates write only x/y.
-            result.word(6, lights.width as f32);
-            result.word(7, lights.height as f32);
-        }
-        Ok(result)
-    }
-
-    fn word(&mut self, index: usize, value: f32) {
-        self.bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    pub fn new(capacity: usize, tail: Option<ImageDesc>) -> Result<Self, GraphError> {
+        shadow_tiles::Workspace::new(capacity, tail).map(Self)
     }
 }
-
 /// Sample the constant and linear luminance coefficients of the *irradiance*
 /// polynomial. Visibility, relocation and scenario interpolation follow probe_volume.hlsli.
 fn direction(volume: &BakedLighting, center: [f32; 3], blend: f32) -> Option<[f32; 4]> {
@@ -181,57 +130,6 @@ fn direction(volume: &BakedLighting, center: [f32; 3], blend: f32) -> Option<[f3
     }
 }
 
-// Project a conservative world AABB. Crossing the eye plane covers all tiles.
-fn tile_bounds(c: ShadowCapsule, matrix: &[[f32; 4]; 4]) -> Option<[[usize; 2]; 2]> {
-    let mut lower = [f64::INFINITY; 2];
-    let mut upper = [f64::NEG_INFINITY; 2];
-    let mut max_w = f64::NEG_INFINITY;
-    let mut before_near = true;
-    let mut beyond_far = true;
-    let mut crosses_projection_limit = false;
-    for corner in 0..8 {
-        let point: [f64; 3] = std::array::from_fn(|j| {
-            let r = 6.0 * f64::from(c.radius());
-            if corner & (1 << j) == 0 {
-                f64::from(c.endpoints()[0][j].min(c.endpoints()[1][j])) - r
-            } else {
-                f64::from(c.endpoints()[0][j].max(c.endpoints()[1][j])) + r
-            }
-        });
-        let clip = |row: usize| {
-            f64::from(matrix[3][row])
-                + (0..3)
-                    .map(|j| point[j] * f64::from(matrix[j][row]))
-                    .sum::<f64>()
-        };
-        let w = clip(3);
-        let z = clip(2);
-        let tolerance = 1e-6 * (1.0 + z.abs() + w.abs());
-        before_near &= z < -tolerance;
-        beyond_far &= z > w + tolerance;
-        max_w = max_w.max(w);
-        if w <= 1e-8 {
-            crosses_projection_limit = true;
-            continue;
-        }
-        for j in 0..2 {
-            let v = (clip(j) / w + 1.0) * (GRID as f64 / 2.0);
-            lower[j] = lower[j].min(v - 1e-4);
-            upper[j] = upper[j].max(v + 1e-4);
-        }
-    }
-    if max_w <= 0.0 || before_near || beyond_far {
-        return None;
-    }
-    if crosses_projection_limit {
-        return Some([[0, 0], [GRID - 1, GRID - 1]]);
-    }
-    if (0..2).any(|j| upper[j] < 0.0 || lower[j] >= GRID as f64) {
-        return None;
-    }
-    Some([lower, upper].map(|xy| xy.map(|v| (v as usize).min(GRID - 1))))
-}
-
 impl Workspace {
     pub fn upload(
         &mut self,
@@ -257,80 +155,12 @@ impl Workspace {
         blend: f32,
         capsules: &[ShadowCapsule],
     ) -> Result<bool, GraphError> {
-        self.rectangles.clear();
-        #[cfg(feature = "memory-profiling")]
-        {
-            self.stats = Default::default();
-        }
-        let mut counts = [0usize; TILES];
-        for &capsule in capsules {
-            let Some([lo, hi]) = tile_bounds(capsule, matrix) else {
-                continue;
-            };
-            let [a, b] = capsule.endpoints();
-            let center = std::array::from_fn(|j| 0.5 * a[j] + 0.5 * b[j]);
-            let Some(light) = direction(volume, center, blend) else {
-                continue;
-            };
-            let index = self.rectangles.len();
-            if index == self.capacity {
-                return Err(GraphError::capacity_error(
-                    crate::core::graph::GraphCapacityKind::InputRecords(
-                        "visible indirect shadow capsules",
-                    ),
-                    self.capacity,
-                    Some(index + 1),
-                ));
-            }
-            self.rectangles.push([lo, hi]);
-            let record = a
-                .into_iter()
-                .chain([capsule.radius()])
-                .chain(b)
-                .chain([0.])
-                .chain(light);
-            for (j, value) in record.enumerate() {
-                self.word(4 * (1 + TILES + 3 * index) + j, value);
-            }
-            for y in lo[1]..=hi[1] {
-                for count in &mut counts[y * GRID + lo[0]..=y * GRID + hi[0]] {
-                    *count += 1;
-                }
-            }
-        }
-        #[cfg(feature = "memory-profiling")]
-        {
-            self.stats = ShadowTileStats {
-                active_capsules: self.rectangles.len(),
-                candidate_indices: counts.iter().sum(),
-                busiest_tile: counts.iter().copied().max().unwrap_or(0),
-            };
-        }
-        if self.rectangles.is_empty() {
-            return Ok(false);
-        }
-        self.word(0, GRID as f32 / extent[0] as f32);
-        self.word(1, GRID as f32 / extent[1] as f32);
-        self.word(2, extent[0] as f32);
-        self.word(3, extent[1] as f32);
-        let mut next = 4 * (1 + TILES + self.rectangles.len() * 3);
-        let mut cursors = [0usize; TILES];
-        for (tile, count) in counts.into_iter().enumerate() {
-            cursors[tile] = next;
-            self.word(4 * (tile + 1), next as f32);
-            self.word(4 * (tile + 1) + 1, count as f32);
-            next += count;
-        }
-        for i in 0..self.rectangles.len() {
-            let [lo, hi] = self.rectangles[i];
-            for y in lo[1]..=hi[1] {
-                for cursor in &mut cursors[y * GRID + lo[0]..=y * GRID + hi[0]] {
-                    self.word(*cursor, (1 + TILES + 3 * i) as f32);
-                    *cursor += 1;
-                }
-            }
-        }
-        Ok(true)
+        self.0.encode(
+            matrix,
+            extent,
+            |center| direction(volume, center, blend),
+            capsules,
+        )
     }
 }
 

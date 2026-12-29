@@ -18,6 +18,7 @@ pub mod passes;
 pub mod pipeline;
 pub mod shader_assets;
 pub mod shader_binaries;
+pub mod shadow_tiles;
 pub mod techniques;
 pub mod view;
 

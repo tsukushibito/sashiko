@@ -33,6 +33,7 @@ pub(crate) async fn verify(
     two_views(backend).await?;
     points::verify_lights(backend).await?;
     reflected::verify_plane(backend).await?;
+    reflected::verify_instances(backend).await?;
     strokes::crease(backend).await?;
     for size in [[256, 64], [257, 65]] {
         strokes::diffusion(backend, size).await?;
@@ -63,7 +64,7 @@ async fn prepare(
     limit: usize,
     views: &[CameraView<WatercolorCamera>],
 ) -> PipelineResult<Views> {
-    prepare_with(backend, meshes, views, |programs, _| {
+    prepare_with(backend, meshes, views, None, |programs, _| {
         WatercolorPipeline::<Extras>::new(programs, limit, 128)
     })
     .await
@@ -77,6 +78,7 @@ async fn prepare_with<
     backend: Backend<'_>,
     meshes: &mut Meshes,
     views: &[CameraView<C>],
+    finish: Option<&mut Option<sashiko_renderer_watercolor::SheetFinish>>,
     make: impl FnOnce(
         WatercolorPrograms,
         sashiko_renderer::core::program::ShaderFormat,
@@ -109,6 +111,33 @@ async fn prepare_with<
     for camera in views {
         renderer.register_view(group, camera)?;
         prep.reserve_readback(CAPTURE)?;
+    }
+    if let Some(out) = finish {
+        use sashiko_renderer::core::{capacity::GraphRequirements, graph::ImageDesc};
+        let format = api.shader_format();
+        let sheet = sashiko_renderer_watercolor::SheetFinish::import(format, |name| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                Ok(std::fs::read(
+                    crate::artist::shader_root()
+                        .join(format.asset_directory())
+                        .join(name),
+                )?)
+            }
+            #[cfg(target_arch = "wasm32")]
+            backend.stages.read(name)
+        })?;
+        let [w, h] = views[0].extent;
+        sheet.reserve(&mut prep, [w, h])?;
+        prep.reserve_transient_image("swatch", ImageDesc::rgba8(w, h))?;
+        prep.add_graph_requirements(GraphRequirements {
+            passes: 1,
+            accesses: 1,
+            upload_bytes: (w * h * 4) as usize,
+            name_bytes: 64,
+            ..Default::default()
+        })?;
+        *out = Some(sheet);
     }
     api.fit_preparation(&prep, 1 << 20, 1 << 20)?;
     let limits = prep.runtime_limits(Default::default())?;

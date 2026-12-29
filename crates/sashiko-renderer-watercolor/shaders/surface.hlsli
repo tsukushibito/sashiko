@@ -21,6 +21,9 @@ struct Brush {
     float3 normal : TEXCOORD1;
     float2 uv : TEXCOORD2;
     float2 tremor : TEXCOORD3;
+#ifdef BATCHED
+    nointerpolation float4 ink : TEXCOORD4;
+#endif
 };
 
 float3 unitVector(float3 v) {

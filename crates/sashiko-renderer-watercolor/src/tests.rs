@@ -349,3 +349,254 @@ fn reflecting_keeps_points_and_shadows_in_world_space() {
         assert_eq!(f(45), -1.);
     }
 }
+
+#[test]
+fn point_occlusion_leaves_the_radiance_and_count_unchanged() {
+    use sashiko_renderer::geometry::ShadowCapsule;
+    let light = WatercolorPointLight {
+        position: [0., 2., 0.],
+        color: [1., 0.5, 0.],
+        radius: 4.,
+        intensity: 2.,
+    };
+    let pair = WatercolorPointLights::new(&[light; 2]).unwrap();
+    let c = ShadowCapsule::new([0., 1., 0.], [0., 1., 1.], 0.2).unwrap();
+    let src = (0, 0.12, 0.75);
+    let one = pair.with_shadows(&[src], &[c]).unwrap();
+    assert_eq!(one.len(), 2);
+    assert_eq!(&one.rows[..4], &pair.rows[..4]);
+    assert_eq!(one.with_shadows(&[], &[]).unwrap().rows, pair.rows);
+    assert!(pair.with_shadows(&[src, src], &[c]).is_err());
+    assert!(pair.with_shadows(&[(2, 1., 1.)], &[c]).is_err());
+    assert!(pair.with_shadows(&[(0, 0., 1.)], &[c]).is_err());
+    assert!(pair.with_shadows(&[src], &[c; 22]).is_err());
+}
+
+#[test]
+fn curves_share_the_extended_view_without_changing_any_source() {
+    let light = WatercolorPointLight {
+        position: [0., 2., 0.],
+        color: [1., 0.5, 0.],
+        radius: 4.,
+        intensity: 2.,
+    };
+    let sources = WatercolorPointLights::new(&[light; 24]).unwrap();
+    for curve in [
+        LightCurve::Highlight { knee: 0.75 },
+        LightCurve::Highlight { knee: 0.6 },
+    ] {
+        let a = sources.with_curve(Some(curve), 0.5).unwrap();
+        assert_eq!(a.len(), 24);
+        assert_eq!(a.with_curve(None, 1.).unwrap().rows, sources.rows);
+    }
+    assert!(
+        sources
+            .with_curve(Some(LightCurve::Highlight { knee: 1. }), 1.)
+            .is_err()
+    );
+    assert!(
+        sources
+            .with_curve(Some(LightCurve::Highlight { knee: f32::NAN }), 1.)
+            .is_err()
+    );
+}
+
+#[test]
+fn local_response_does_not_replace_light_data_or_shadows() {
+    let a = WatercolorPointLight {
+        position: [0., 1., 0.],
+        radius: 2.,
+        color: [1., 0.5, 0.25],
+        intensity: 2.,
+    };
+    let lights = WatercolorPointLights::new(&[a]).unwrap();
+    let c = sashiko_renderer::geometry::ShadowCapsule::new([0.; 3], [1.; 3], 0.1).unwrap();
+    let trial = lights
+        .with_pigment_response(1., 0.5, 0.25, 0.8)
+        .unwrap()
+        .with_emission(0.5, 0.2)
+        .unwrap()
+        .with_local_response(true, 0.5)
+        .unwrap()
+        .with_shadows(&[(0, 0.1, 0.5)], &[c; 22])
+        .unwrap();
+    assert_eq!(trial.rows[7][3], 2.5);
+    for (i, v) in [1., 0.5, 0.25, 0.8].into_iter().enumerate() {
+        assert_eq!(trial.rows[13 + 2 * i][3], v);
+    }
+    assert!(lights.with_pigment_response(0., f32::NAN, 0., 0.).is_err());
+    assert!(lights.with_pigment_response(0., 0., 1.1, 0.).is_err());
+    assert_eq!(trial.rows[9][3], 0.25);
+    assert_eq!(trial.rows[11][3], 0.2);
+    assert!(lights.with_emission(0., 0.5).is_err());
+    assert!(lights.with_emission(1., f32::NAN).is_err());
+    assert_eq!(&trial.rows[..2], &lights.rows[..2]);
+    assert!(lights.with_local_response(true, 1.1).is_err());
+}
+
+#[test]
+fn reflectance_validates_ambient_and_keeps_shadow_payload() {
+    let empty = WatercolorPointLights::default();
+    assert!(empty.with_reflectance([1.; 3], 1., false).is_err());
+    let points = empty
+        .with_curve(Some(LightCurve::Highlight { knee: 0.7 }), 1.)
+        .unwrap();
+    assert!(
+        points
+            .with_reflectance([1., 0., f32::NAN], 0., false)
+            .is_err()
+    );
+    assert!(points.with_reflectance([0.; 3], -1., false).is_err());
+    let sky = points
+        .with_reflectance([0.1, 0.2, 0.4], 2., true)
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(sky.len(), 0);
+    for (index, expected) in [0.1, 0.2, 0.4, 2., 2.].into_iter().enumerate() {
+        assert_eq!(sky.rows[21 + 2 * index][3], expected);
+    }
+    assert_eq!(points.rows[29][3], 0.);
+    assert!(points.with_color_response(1.1, 0.4, [1.; 3]).is_err());
+    assert!(points.with_color_response(0., 0., [0.; 3]).is_err());
+    let adapted = sky.with_color_response(0.5, 0.25, [0.5, 0.6, 1.]).unwrap();
+    assert_eq!(adapted.rows[39][3], 1.0);
+    assert_eq!(adapted.rows[29][3], 2.0);
+    assert!(adapted.with_wash_response(true, f32::NAN).is_err());
+    assert_eq!(
+        adapted.with_wash_response(true, 0.).unwrap().rows[41][3],
+        -1.
+    );
+    assert_eq!(
+        adapted.with_wash_response(false, 0.5).unwrap().rows[41][3],
+        0.5
+    );
+}
+
+#[test]
+fn wet_edges_share_existing_view() {
+    let points = WatercolorPointLights::default();
+    assert_eq!(points.with_wet_edges(0.).unwrap().rows, points.rows);
+    for bad in [f32::NAN, -0.1, 1.01] {
+        assert!(points.with_wet_edges(bad).is_err());
+    }
+    let wet = points
+        .with_wet_edges(0.75)
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(wet.rows[43][3], 0.75);
+    assert!(wet.is_empty());
+}
+
+#[test]
+fn margin_encoding_keeps_the_last_light_and_shadows() {
+    let v = WatercolorPointLights::default();
+    assert!(v.with_paper_margin(0.2, [-0.1; 3]).is_err());
+    assert!(v.with_paper_margin(f32::NAN, [0.; 3]).is_err());
+    assert_eq!(v.with_paper_margin(0., [1.; 3]).unwrap().rows, v.rows);
+    let full = v
+        .with_paper_margin(1., [1.; 3])
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(full.rows[45][3], 16777215.);
+    assert_eq!(
+        v.with_broken_margin(1., [1.; 3]).unwrap().rows[45][3],
+        -16777215.
+    );
+    assert!(v.with_broken_margin(-1., [0.; 3]).is_err());
+    assert_eq!(full.rows[47][3], 0.);
+    let blue = v.with_paper_margin(0.5, [0., 0., 1.]).unwrap();
+    assert_eq!(blue.rows[45][3] as u32, (32 << 18) | 63);
+}
+
+#[test]
+fn wicking_replaces_small_spread_without_extra_bindings() {
+    let p = WatercolorPointLights::default();
+    assert!(p.with_wicking(25., true).is_err());
+    assert!(p.with_wicking(f32::NAN, false).is_err());
+    assert_eq!(p.with_wicking(0., true).unwrap().rows, p.rows);
+    let wide = p.with_wicking(12., false).unwrap();
+    assert_eq!(wide.rows[43][3], 13.);
+    let pooled = wide
+        .with_wicking(24., true)
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(pooled.rows[43][3], 57.);
+    assert_eq!(pooled.with_wet_edges(0.).unwrap().rows, p.rows);
+}
+
+#[test]
+fn optical_density_keeps_the_light_slots_and_restores_the_wash() {
+    let v = WatercolorPointLights::default();
+    for bad in [f32::NAN, -0.1, 1.01] {
+        assert!(v.with_translucency(bad, 1., [1.; 3]).is_err());
+        assert!(v.with_translucency(0.5, 1., [bad; 3]).is_err());
+    }
+    let packed = v
+        .with_translucency(1., 1., [1.; 3])
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(packed.rows[41][3], 16777215.);
+    assert!(packed.is_empty());
+    assert_eq!(
+        packed.with_translucency(0., 0., [0.; 3]).unwrap().rows,
+        v.rows
+    );
+}
+
+#[test]
+fn reserves_are_independent_of_lights_and_edge_width() {
+    let initial = WatercolorPointLights::default()
+        .with_wicking(9., false)
+        .unwrap();
+    assert!(initial.with_reserves(f32::NAN, [0.; 3]).is_err());
+    assert!(initial.with_reserves(0.8, [1.1; 3]).is_err());
+    assert!(initial.with_reserves(1.51, [0.; 3]).is_err());
+    let v = initial
+        .with_reserves(1.5, [1.; 3])
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(v.rows[41][3], -16777215.);
+    assert_eq!(v.with_reserves(0., [0.; 3]).unwrap().rows, initial.rows);
+}
+
+#[test]
+fn backdrop_has_disjoint_codes_and_rejects_out_of_range_inputs() {
+    let light = WatercolorPointLights::default()
+        .with_wicking(3., false)
+        .unwrap();
+    for bad in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+        assert!(light.with_backdrop(bad, 0., [0.; 3]).is_err());
+        assert!(light.with_backdrop(0., bad, [0.; 3]).is_err());
+        assert!(light.with_backdrop(0., 1., [bad; 3]).is_err());
+    }
+    let min = light.with_backdrop(0., 0., [0.; 3]).unwrap();
+    assert_eq!(min.rows[41][3], -2.);
+    let max = light
+        .with_backdrop(1., 1., [1.; 3])
+        .unwrap()
+        .with_shadows(&[], &[])
+        .unwrap();
+    assert_eq!(max.rows[41][3].to_bits(), 0xc07f_ffff);
+    assert_eq!(max.with_reserves(0., [0.; 3]).unwrap().rows, light.rows);
+    let mixed = light.with_backdrop(1., 0., [1., 0., 1.]).unwrap();
+    assert_eq!(mixed.rows[41][3].to_bits(), 0xc07e_0f0f);
+}
+
+#[test]
+fn open_wash_never_aliases_a_backdrop() {
+    let p = WatercolorPointLights::default();
+    for level in [f32::NAN, -0.1, 1.01] {
+        assert!(p.with_open_wash(level).is_err());
+    }
+    for level in [0., 0.5, 1.] {
+        let profile = p.with_open_wash(level).unwrap();
+        assert_eq!(profile.rows[41][3], -4. - level);
+        assert_eq!(profile.with_reserves(0., [0.; 3]).unwrap().rows, p.rows);
+    }
+}

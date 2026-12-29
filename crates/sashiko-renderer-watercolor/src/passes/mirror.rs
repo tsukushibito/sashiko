@@ -25,6 +25,9 @@ pub(crate) struct Mirror<E> {
 }
 
 impl<E> Mirror<E> {
+    pub(crate) fn set_batch_program(&mut self, program: ManagedRasterProgram) {
+        self.programs.mirror = program;
+    }
     pub(crate) fn new(
         programs: PlanarPrograms,
         sizes: &[[u32; 2]],
@@ -108,6 +111,7 @@ impl<E> Mirror<E> {
         self.sources.clear();
         self.surfaces.clear();
         Ok(Pass {
+            source_count: 0,
             renderer: self,
             color,
             depth,
@@ -126,6 +130,7 @@ impl<E> Mirror<E> {
 }
 
 pub(super) struct Pass<'a, E> {
+    source_count: usize,
     renderer: &'a mut Mirror<E>,
     color: ImageView,
     depth: ImageView,
@@ -138,12 +143,15 @@ impl<E> Pass<'_, E> {
     }
     pub(super) fn source(
         &mut self,
+        page: Option<Binding>,
+        extra: Option<Binding>,
         g: &mut Graph,
         inputs: [Binding; 5],
         mut draw: RasterDraw,
     ) -> Result<(), GraphError> {
         let p = &mut self.renderer;
-        capacity(p.sources.len(), p.source_limit)?;
+        self.source_count += draw.instance_count as usize;
+        capacity(self.source_count - 1, p.source_limit)?;
         let [_, map, sampler, shadow, compare] = inputs;
         let b = bindings([
             self.mirror,
@@ -153,7 +161,16 @@ impl<E> Pass<'_, E> {
             compare.resource,
             self.plane,
         ]);
-        draw.bindings = Some(g.raster_bindings(&p.programs.mirror, &b)?);
+        draw.bindings = Some(if let Some(page) = page {
+            let [a, b, c, d, e, f] = b;
+            if let Some(t) = extra {
+                g.raster_bindings(&p.programs.mirror, &[a, b, c, d, e, f, page, t])?
+            } else {
+                g.raster_bindings(&p.programs.mirror, &[a, b, c, d, e, f, page])?
+            }
+        } else {
+            g.raster_bindings(&p.programs.mirror, &b)?
+        });
         p.sources.push(draw);
         Ok(())
     }

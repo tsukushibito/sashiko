@@ -55,7 +55,7 @@ fn shadow_view(l: WatercolorLight) -> Result<Shadow, GraphError> {
 
 pub struct ViewData {
     pub bytes: [u8; VIEW_BYTES],
-    shadow: Matrix4,
+    pub(crate) shadow: Matrix4,
 }
 
 impl ViewData {

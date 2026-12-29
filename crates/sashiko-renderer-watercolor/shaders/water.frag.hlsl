@@ -102,5 +102,14 @@ Wash main(Brush input) {
     float weight = lerp(plane.filter.y, plane.filter.x, facing * facing);
     float3 base = result.color.rgb;
     result.color.rgb = base * (1 - weight * impression.a) + weight * impression.rgb * plane.tint.rgb;
+    float mode=-view.points[41].w;
+    if (mode>=2 && mode<4 && view.points[29].w!=0 && view.points[3].w!=0 && view.pixel.z!=1) {
+        uint bits=asuint(mode);
+        float wave,feather;
+        float outer=washEdge(input.clip.xy,paperSpread(bits),wave,feather);
+        float opening=dryingFront(input.clip.xy,outer,wave,feather);
+        float3 glaze=thinPigment(result.color.rgb,bits,opening,false);
+        result.color.rgb=lerp(result.color.rgb,glaze,paperDarkness(bits));
+    }
     return result;
 }

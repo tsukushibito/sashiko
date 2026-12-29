@@ -230,6 +230,13 @@ pub struct WatercolorPointLight {
     pub intensity: f32,
 }
 
+/// A single curve over the maximum linear light component. It
+/// preserves chromaticity. The material is applied afterwards.
+#[derive(Clone, Copy, Debug)]
+pub enum LightCurve {
+    Highlight { knee: f32 },
+}
+
 /// Validated per-view lights. Selection and culling belong to the caller.
 /// Use the default (empty) set for the original directional wash.
 #[derive(Clone, Copy, Debug)]
@@ -272,6 +279,293 @@ impl WatercolorPointLights {
         }
         result.rows[1][3] = points.len() as f32;
         Ok(result)
+    }
+
+    /// Use a single linear-light wash. Set after selecting shadow sources.
+    /// Source strengths use the same units and 0.1 world-unit emitter
+    /// radius for all receivers. Set None to restore the wash.
+    pub fn with_curve(mut self, curve: Option<LightCurve>, scale: f32) -> Result<Self, GraphError> {
+        let key = match curve {
+            None => 0.,
+            Some(LightCurve::Highlight { knee }) if (0.0..1.).contains(&knee) && knee > 0. => knee,
+            _ => return Err(GraphError::invalid_input("invalid light curve")),
+        };
+        if !(0.0001..=64.).contains(&scale) {
+            return Err(GraphError::invalid_input("invalid light scale"));
+        }
+        self.rows[3][3] = key;
+        self.rows[5][3] = if key == 0. { 0. } else { scale };
+        Ok(self)
+    }
+    /// Independently compare the original finite-range attenuation and
+    /// vary how strongly the already mapped local hue stains a stroke.
+    /// Configure after with_curve. Both settings have no effect without it.
+    pub fn with_local_response(
+        mut self,
+        original_range: bool,
+        stain: f32,
+    ) -> Result<Self, GraphError> {
+        if !(0.0..=1.).contains(&stain) {
+            return Err(GraphError::invalid_input("invalid local response"));
+        }
+        self.rows[7][3] = if original_range { 2. + stain } else { stain };
+        Ok(self)
+    }
+
+    /// Set the inner radius of inverse-square sources and the extra
+    /// ground-tint weight. The receiver supplies the support levels.
+    /// The defaults are 0.1 world units and zero, respectively.
+    pub fn with_emission(mut self, radius: f32, ground: f32) -> Result<Self, GraphError> {
+        if !(0.01..=64.).contains(&radius) || !(0.0..=1.).contains(&ground) {
+            return Err(GraphError::invalid_input("invalid light emitter"));
+        }
+        self.rows[9][3] = radius * radius;
+        self.rows[11][3] = ground;
+        Ok(self)
+    }
+
+    /// Limit pigment lift in a linear wash. The four unit weights control
+    /// dark pigment retention, local chroma on receivers, orientation of
+    /// ground fill and preservation of fine marks (instance tint alpha -2).
+    /// Zero weights retain the original response.
+    pub fn with_pigment_response(
+        mut self,
+        dark: f32,
+        chroma: f32,
+        oriented: f32,
+        marks: f32,
+    ) -> Result<Self, GraphError> {
+        for (i, weight) in [dark, chroma, oriented, marks].into_iter().enumerate() {
+            if !(0.0..=1.).contains(&weight) {
+                return Err(GraphError::invalid_input("invalid pigment response"));
+            }
+            self.rows[13 + 2 * i][3] = weight;
+        }
+        Ok(self)
+    }
+
+    /// Map the product of linear reflectance and total irradiance once.
+    /// Ambient values are linear RGB. The scale multiplies the directional
+    /// light. Gray replaces non-emissive reflectance with 50% for inspection.
+    /// Requires a light curve and the detailed wash.
+    pub fn with_reflectance(
+        mut self,
+        ambient: [f32; 3],
+        directional_scale: f32,
+        gray: bool,
+    ) -> Result<Self, GraphError> {
+        if !unit(ambient) || !(0.0..=16.).contains(&directional_scale) || self.rows[3][3] == 0. {
+            return Err(GraphError::invalid_input("invalid reflectance light"));
+        }
+        for (i, value) in ambient.into_iter().enumerate() {
+            self.rows[21 + i * 2][3] = value;
+        }
+        self.rows[27][3] = directional_scale;
+        self.rows[29][3] = if gray { 2. } else { 1. };
+        Ok(self)
+    }
+
+    /// In the reflectance path, reduce chroma near the light shoulder
+    /// and adapt dim areas to the supplied low-light white point.
+    pub fn with_color_response(
+        mut self,
+        highlights: f32,
+        low_light: f32,
+        white: [f32; 3],
+    ) -> Result<Self, GraphError> {
+        if !unit([highlights, low_light]) || !unit(white) || white == [0.; 3] {
+            return Err(GraphError::invalid_input("invalid color response"));
+        }
+        for (i, v) in [highlights, low_light, white[0], white[1], white[2]]
+            .into_iter()
+            .enumerate()
+        {
+            self.rows[31 + 2 * i][3] = v;
+        }
+        Ok(self)
+    }
+
+    /// Inspect unlit albedo or modulate only the shoulder of a painted
+    /// reflectance wash with the material's dilution. Unit strength.
+    pub fn with_wash_response(mut self, unlit: bool, dilution: f32) -> Result<Self, GraphError> {
+        if !unit([dilution]) {
+            return Err(GraphError::invalid_input("invalid dilution"));
+        }
+        self.rows[41][3] = if unlit { -1. } else { dilution };
+        Ok(self)
+    }
+
+    /// Vary optical thickness on the mesh and expose the lit substrate
+    /// at the peaks of the paper. Replaces the diagnostic wash response.
+    /// RGB and strength have five bits each, veil has four. Zero restores the default.
+    /// In the reflectance path tint alpha -4 retains a dense stroke and
+    /// -5 retains a dense contact receiver. Use -3 for dry details.
+    pub fn with_translucency(
+        mut self,
+        strength: f32,
+        veil: f32,
+        sheet: [f32; 3],
+    ) -> Result<Self, GraphError> {
+        if !unit(sheet) || !unit([strength, veil]) {
+            return Err(GraphError::invalid_input("invalid substrate"));
+        }
+        let q = |v: f32| (31. * v).round() as u32;
+        let [r, g, b] = sheet.map(q);
+        let gain = (q(strength) << 4) | (15. * veil).round() as u32;
+        self.rows[41][3] = if gain == 0 {
+            0.
+        } else {
+            ((gain << 15) | (r << 10) | (g << 5) | b) as f32
+        };
+        Ok(self)
+    }
+
+    /// Keep highlight reserves and distant washes without an outer
+    /// boundary. Suitable for use before a separate sheet finish.
+    pub fn with_open_wash(mut self, darkness: f32) -> Result<Self, GraphError> {
+        if !unit([darkness]) {
+            return Err(GraphError::invalid_input("invalid open wash"));
+        }
+        self.rows[41][3] = -4. - darkness;
+        Ok(self)
+    }
+
+    /// Use the camera paper for full reserves. All inputs are in 0..=1.
+    /// Darkness shifts exposed highlights to local light and preserves
+    /// distant pigment. Spread extends the painted area towards the edge.
+    /// Edge is the transmittance (linear RGB) of the exposed pigment
+    /// on diffuse layers. Unlit layers retain their original hue.
+    /// Select after reflectance, with the same tint tags as `with_reserves`.
+    pub fn with_backdrop(
+        mut self,
+        darkness: f32,
+        spread: f32,
+        edge: [f32; 3],
+    ) -> Result<Self, GraphError> {
+        if !unit([darkness, spread]) || !unit(edge) {
+            return Err(GraphError::invalid_input("invalid backdrop controls"));
+        }
+        // Pack 6+5+3*4 bits in the mantissa of a finite float in (-4,-2].
+        // Reserve codes start at -2^18 and the diagnostic uses -1.
+        let [r, g, b] = edge.map(|v| (15. * v.sqrt()).round() as u32);
+        let d = (63. * darkness).round() as u32;
+        let s = (31. * spread).round() as u32;
+        self.rows[41][3] =
+            -f32::from_bits(0x4000_0000 | (d << 17) | (s << 12) | (r << 8) | (g << 4) | b);
+        Ok(self)
+    }
+
+    /// Leave dry paper in distant washes and on the lit side of a
+    /// stroke. Strength is 0..=1.5. Sheet RGB is the ambient paper color.
+    /// As for translucency, configure this after selecting reflectance.
+    /// Use tint alpha -6 for an unlit backdrop, -7 for diffuse distance
+    /// layers or -8 for receding contact receivers.
+    pub fn with_reserves(mut self, strength: f32, sheet: [f32; 3]) -> Result<Self, GraphError> {
+        if !(0.0..=1.5).contains(&strength) || !unit(sheet) {
+            return Err(GraphError::invalid_input("invalid paper reserves"));
+        }
+        let q = |v: f32| (63. * v).round() as u32;
+        let [r, g, b] = sheet.map(q);
+        let weight = q(strength / 1.5);
+        self.rows[41][3] = if weight == 0 {
+            0.
+        } else {
+            -(((weight << 18) | (r << 12) | (g << 6) | b) as f32)
+        };
+        Ok(self)
+    }
+
+    /// Wet boundaries in the extended contact composite. A unit gain
+    /// controls spread. Use a tint alpha of -3 on dry finishing strokes.
+    pub fn with_wet_edges(mut self, gain: f32) -> Result<Self, GraphError> {
+        if !unit([gain]) {
+            return Err(GraphError::invalid_input("invalid wet edge strength"));
+        }
+        self.rows[43][3] = gain;
+        Ok(self)
+    }
+
+    /// Let pigment travel along broken edges, in pixels at a short
+    /// side of 720. Optionally granulate half tones within a stroke.
+    /// This replaces the narrow wet-edge gain. Radius zero disables it.
+    pub fn with_wicking(mut self, radius: f32, pools: bool) -> Result<Self, GraphError> {
+        if !(0.0..=24.0).contains(&radius) {
+            return Err(GraphError::invalid_input("invalid wicking radius"));
+        }
+        self.rows[43][3] = if radius == 0. {
+            0.
+        } else {
+            radius + if pools { 33. } else { 1. }
+        };
+        Ok(self)
+    }
+
+    /// Paper exposed at the boundary of the extended composite. The
+    /// reflectance is linear RGB. Four six-bit fields fit exactly in f32.
+    pub fn with_paper_margin(mut self, spread: f32, paper: [f32; 3]) -> Result<Self, GraphError> {
+        if !unit(paper) || !unit([spread]) {
+            return Err(GraphError::invalid_input("invalid paper margin"));
+        }
+        let encode = |v: f32| (v * 63.).round() as u32;
+        let rgb = paper.map(encode);
+        let width = encode(spread);
+        self.rows[45][3] = if width == 0 {
+            0.
+        } else {
+            ((width << 18) | (rgb[0] << 12) | (rgb[1] << 6) | rgb[2]) as f32
+        };
+        Ok(self)
+    }
+
+    /// Expose paper only in isolated dry patches and at the corners.
+    /// This replaces a continuous margin. Zero removes either margin.
+    pub fn with_broken_margin(self, spread: f32, paper: [f32; 3]) -> Result<Self, GraphError> {
+        let mut v = self.with_paper_margin(spread, paper)?;
+        v.rows[45][3] = -v.rows[45][3];
+        Ok(v)
+    }
+
+    /// Attach up to two (source index, emitter radius, opacity) entries.
+    /// The last light slot holds the selection. Each capsule consumes
+    /// one otherwise unused light slot, without changing the light count.
+    /// Only detail washes and tagged receivers use this information.
+    pub fn with_shadows(
+        mut self,
+        selected: &[(usize, f32, f32)],
+        blockers: &[sashiko_renderer::geometry::ShadowCapsule],
+    ) -> Result<Self, GraphError> {
+        if selected.len() > 2
+            || selected.iter().any(|&(i, r, w)| {
+                i >= self.len() || !r.is_normal() || r <= 0. || !(0.0..=1.).contains(&w)
+            })
+            || (selected.len() == 2 && selected[0].0 == selected[1].0)
+        {
+            return Err(GraphError::invalid_input("invalid point shadow source"));
+        }
+        let n = self.len();
+        // Parameters share the spare fourth channel in light color rows.
+        for (i, row) in self.rows.iter_mut().enumerate().skip((2 * n).max(2)) {
+            let w = if i <= 45 && i % 2 == 1 { row[3] } else { 0. };
+            *row = [0., 0., 0., w];
+        }
+        if selected.is_empty() || blockers.is_empty() {
+            return Ok(self);
+        }
+        if blockers.len() >= Self::CAPACITY - n {
+            return Err(GraphError::invalid_input("point shadow page full"));
+        }
+        let end = self.rows.len() - 2;
+        for (k, &(id, r, w)) in selected.iter().enumerate() {
+            self.rows[end + k] = [(id + 1) as f32, r, w, 0.];
+        }
+        self.rows[end + 1][3] = -(blockers.len() as f32);
+        for (i, c) in blockers.iter().enumerate() {
+            let [[x, y, z], [u, v, w]] = c.endpoints();
+            self.rows[end - 2 - 2 * i] = [x, y, z, c.radius()];
+            let last = end - 1 - 2 * i;
+            self.rows[last] = [u, v, w, self.rows[last][3]];
+        }
+        Ok(self)
     }
 
     pub fn len(&self) -> usize {

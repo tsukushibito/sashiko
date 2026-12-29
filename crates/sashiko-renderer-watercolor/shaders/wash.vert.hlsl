@@ -1,7 +1,20 @@
 #include "surface.hlsli"
 
+#ifdef BATCHED
+cbuffer Instances : register(b9) { float4 records[768]; }
+#endif
 Brush main(float3 position : TEXCOORD0, float3 normal : TEXCOORD1,
-           float4 tangent : TEXCOORD2, float2 uv : TEXCOORD3) {
+           float4 tangent : TEXCOORD2, float2 uv : TEXCOORD3
+#ifdef BATCHED
+           , uint index : SV_InstanceID
+#endif
+           ) {
+#ifdef BATCHED
+    uint i = 12 * min(63u, uint(paint.row0.x) + index);
+    Paint instance = {records[i], records[i+1], records[i+2], records[i+3],
+                      records[i+4], records[i+5], records[i+6], records[i+7]};
+#define paint instance
+#endif
     float4 p = float4(position, 1.0);
     precise float3 world = float3(dot(paint.row0, p), dot(paint.row1, p), dot(paint.row2, p));
     float3 n = unitVector(paint.n0.xyz * normal.x + paint.n1.xyz * normal.y + paint.n2.xyz * normal.z);
@@ -20,6 +33,10 @@ Brush main(float3 position : TEXCOORD0, float3 normal : TEXCOORD1,
 #ifndef __spirv__
     clip.y = -clip.y;
 #endif
-    Brush result = {clip, world, n, uv, offset};
+    Brush result = {clip, world, n, uv, offset
+#ifdef BATCHED
+        , paint.pigment
+#endif
+    };
     return result;
 }

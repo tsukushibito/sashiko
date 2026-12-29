@@ -21,16 +21,29 @@ WEBGPU_LAB = (*SDR, "skin.comp")
 # PushConstant in SPIR-V. See also programs.rs.
 ABI = {
     "shadow.vert": ("cb7",),
+    "near.vert": ("cb7", "cb9"),
+    "detail.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "t10"),
+    "detailMirror.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "cb5", "t10"),
+    "cast.vert": ("cb7", "cb9"),
+    "batch.vert": ("cb0", "cb7", "cb9", "t1", "s2"),
+    "batch.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
+    "reflected.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "cb5"),
     "wash.vert": ("cb0", "cb7", "t1", "s2"),
     "wash.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
     "points.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
     "mirror.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "cb5"),
     "water.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4", "cb5", "t6", "s8"),
+    "finish.frag": ("cb0", "t1", "s2"),
+    "contact.frag": ("cb0", "t1", "t2", "t3", "s4", "t5"),
     "reduce.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "horizontal.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "vertical.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "paper.frag": ("cb0", "t1", "t2", "t3", "t4", "t5", "s6", "s7", "t8"),
 }
+
+
+ABI["contactPaper.frag"] = ABI["paper.frag"]
+ABI["inspect.frag"] = ABI["detail.frag"]
 
 
 def sources():
@@ -97,18 +110,28 @@ def compile_stage(sdk, name, backend, work, report):
 
 def check_layout(name, backend, text):
     expected = sorted(ABI[name])
+    extended_paper = name == "contactPaper.frag"
+    name = "paper.frag" if extended_paper else name
+    name = {"inspect.frag": "detail.frag"}.get(name, name)
+    name = {"near.vert": "cast.vert", "detail.frag": "batch.frag",
+            "detailMirror.frag": "reflected.frag"}.get(name, name)
+    batched = name in ("cast.vert", "batch.vert", "batch.frag", "reflected.frag")
+    name = {"cast.vert": "shadow.vert", "batch.vert": "wash.vert",
+            "batch.frag": "points.frag", "reflected.frag": "mirror.frag"}.get(name, name)
     push = 64 if name == "shadow.vert" else 128
     planar = name in ("mirror.frag", "water.frag")
-    points = name == "points.frag" or planar
-    sizes = {"cb0": 1024 if points else 256, "cb5": 1744, "cb7": push}
+    points = name == "points.frag" or planar or extended_paper
+    sizes = {"cb0": 1024 if points else 256, "cb5": 1744, "cb7": push, "cb9": 12288}
     mesh = ("vec3", "vec3", "vec4", "vec2")
     brush = ("vec3", "vec3", "vec2", "vec2")
+    if batched:
+        brush += ("vec4",)
     inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush, "points.frag": brush,
               "mirror.frag": brush, "water.frag": brush}.get(name, ())
     if name.endswith(".vert"):
         outputs = () if name == "shadow.vert" else brush
     else:
-        outputs = ("vec4",) * (1 if name in ("paper.frag", "mirror.frag") else 2)
+        outputs = ("vec4",) * (1 if name in ("finish.frag", "contact.frag", "paper.frag", "mirror.frag") else 2)
     if backend == "vulkan":
         report = json.loads(text)
         registers = []
@@ -123,6 +146,11 @@ def check_layout(name, backend, text):
             for block in report.get(key, []):
                 members = report["types"][block["type"]]["members"]
                 fields = [(e["type"], e["offset"]) for e in members]
+                if key == "ubos" and block["binding"] == 9:
+                    if (block.get("block_size") != sizes["cb9"] or fields != [("vec4", 0)]
+                            or members[0].get("array") != [768] or members[0].get("array_stride") != 16):
+                        raise ValueError(f"{name}: unexpected instance layout")
+                    continue
                 if key == "ubos" and block["binding"] == 5:
                     if (not planar or block.get("block_size") != sizes["cb5"]
                             or fields != [("vec4", i) for i in (0, 16, 32, 48, 64, 80, 208)]):
