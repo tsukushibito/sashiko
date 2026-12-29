@@ -74,12 +74,16 @@ struct Site {
     parent: f32,
     lift: f32,
     detail: f32,
-    shadow_lean: [f32; 2],
     importance: f32,
-    history: LodFade<5>,
+    turn: [f32; 2],
+}
+
+#[derive(Clone, Copy, Default)]
+struct PlacementHistory {
+    lod: LodFade<5>,
     had_bark: bool,
     light: facets::Aspect,
-    turn: [f32; 2],
+    shadow_lean: [f32; 2],
 }
 
 pub(in crate::landscape::render) struct Handles {
@@ -184,11 +188,7 @@ impl Source {
                     parent,
                     lift: parent,
                     detail: 1.,
-                    shadow_lean: [0.; 2],
                     importance: 1.,
-                    history: Default::default(),
-                    had_bark: false,
-                    light: Default::default(),
                     turn: [s, c],
                 });
             }
@@ -302,6 +302,7 @@ struct Prepared {
     sprigs: Vec<Option<needles::Sprigs>>,
     budget: CameraBudget,
     sites: Vec<Site>,
+    history: camera::PlanHistory<PlacementHistory>,
     order: Vec<plan::Candidate>,
     batches: Draws,
     visible: Vec<RenderObject>,
@@ -340,13 +341,14 @@ fn surface(mesh: &Mesh, kind: Surface) -> Result<MeshData> {
 }
 
 impl Woodland {
+    pub(in crate::landscape::render) fn begin_plan(&mut self, previous: Option<u64>, current: u64) {
+        if let Some(p) = &mut self.prepared {
+            p.history.begin(previous, current);
+        }
+    }
     pub(in crate::landscape::render) fn cut(&mut self) {
         if let Some(p) = &mut self.prepared {
-            for s in &mut p.sites {
-                s.history = Default::default();
-                s.light = Default::default();
-                s.shadow_lean = [0.; 2];
-            }
+            p.history.cut();
         }
     }
     pub(in crate::landscape::render) fn prepare(
@@ -547,6 +549,7 @@ impl Woodland {
             budget,
             _images: owners,
             order: Vec::with_capacity(sites.len()),
+            history: camera::PlanHistory::new(sites.len()),
             sites,
             batches: Draws {
                 counts: vec![0; buckets],

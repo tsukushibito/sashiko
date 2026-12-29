@@ -51,8 +51,7 @@ fn shadow_wind_only_spends_unused_camera_slots() {
     }
 }
 
-#[test]
-fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<()> {
+fn stand(behind_eye: usize) -> Result<(Prepared, Lens, Snapshot)> {
     use crate::environment::{Environment, Keyframe, Weather};
     // The same tiny stand-in geometry suffices for every part. Exercise
     // classification, the actual LOD histories and both draw lists.
@@ -70,7 +69,7 @@ fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<
             triangles: 1,
         })
         .collect();
-    let sites = (0..=DETAILED)
+    let sites = (0..=behind_eye)
         .map(|i| {
             let root = Vec3::Z * if i == 0 { -6. } else { 2. };
             Site {
@@ -89,11 +88,7 @@ fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<
                 parent: 0.,
                 lift: 0.,
                 detail: 1.,
-                shadow_lean: [0.; 2],
                 importance: 1.,
-                history: Default::default(),
-                had_bark: false,
-                light: Default::default(),
                 turn: [0., 1.],
             }
         })
@@ -101,7 +96,7 @@ fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<
     let budget = CameraBudget::new(sites.len(), false);
     let shadows = ShadowBudget::new(sites.iter().map(|s| (s.center, s.radius)));
     let limit = budget.draws + shadows.draws();
-    let mut p = Prepared {
+    let p = Prepared {
         shadows,
         ridge: Default::default(),
         crowns: vec![ridge::Crown::new(&Mesh::default(), &Mesh::default(), 1.)],
@@ -112,6 +107,7 @@ fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<
         sprigs: vec![None],
         budget,
         order: Vec::with_capacity(sites.len()),
+        history: camera::PlanHistory::new(sites.len()),
         sites,
         batches: Draws {
             counts: vec![0; RUNS],
@@ -126,8 +122,16 @@ fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<
     };
     let env = Environment::new(Default::default(), [Keyframe { at: 0, weather }])?
         .snapshot(Default::default());
+    Ok((p, lens, env))
+}
+
+#[test]
+fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<()> {
+    let (mut p, lens, env) = stand(DETAILED)?;
+    let limit = p.budget.draws + p.shadows.draws();
     let mut reference = None;
-    for sun in [None, Some(Vec3::Z), None] {
+    for (i, sun) in [None, Some(Vec3::Z), None].into_iter().enumerate() {
+        p.history.begin((i as u64).checked_sub(1), i as u64);
         let counts = build(&mut p, lens, [1920, 1080], sun, &env, 0., None)?;
         assert_eq!(
             counts.casters,
@@ -150,5 +154,45 @@ fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<
             reference = Some(camera);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn cancelled_plans_do_not_advance_bark_or_projection_fades() -> Result<()> {
+    let (mut p, far, env) = stand(0)?;
+    // At six metres the tree uses LOD 1 and a projection. At two metres
+    // the camera requests LOD 0 and the sun requests individual branches.
+    p.sites[0].errors[0] = 0.004;
+    let near = Lens::look([0., 0., -4.], [0., 0., -6.]);
+    let mut trees = Woodland {
+        prepared: Some(p),
+        ..Default::default()
+    };
+    let mut record = |previous, current, lens| -> Result<_> {
+        trees.begin_plan(previous, current);
+        trees.plan(lens, [1920, 1080], Some(Vec3::Z), &env, 0., None)?;
+        let draws = trees.draw(&[]);
+        let poses = |camera| {
+            draws
+                .iter()
+                .filter(|d| d.camera_visible == camera)
+                .map(|d| (d.transform, d.motion))
+                .collect::<Vec<_>>()
+        };
+        Ok((poses(true), poses(false)))
+    };
+    let base = record(None, 10, far)?;
+    let transition = record(Some(10), 11, near)?;
+    assert_eq!(transition.0.len(), base.0.len() + PARTS);
+    assert_eq!(transition.1.len(), base.1.len() + 1);
+    // Abandon two recordings, including one where the entire tree vanishes.
+    record(Some(10), 12, Lens::look([100., 0., 0.], [100., 0., -1.]))?;
+    assert_eq!(record(Some(10), 13, near)?, transition);
+    let next = record(Some(13), 14, near)?;
+    assert_ne!(next.0, transition.0);
+    assert_ne!(next.1, transition.1);
+    let cut = record(None, 15, near)?;
+    assert_eq!(cut.0.len(), PARTS);
+    assert_eq!(cut.1.len(), 2);
     Ok(())
 }

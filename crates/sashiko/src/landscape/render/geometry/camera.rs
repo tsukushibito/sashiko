@@ -1,6 +1,52 @@
 //! Common view bounds for landscape geometry and directional shadow casters.
 use super::{FOCAL, Lens, SHADOW_DISTANCE, Vec3};
 
+/// Per-camera placement history. The last recorded plan is not necessarily
+/// the one submitted. Promote it only when its graph was accepted.
+pub(super) struct PlanHistory<T> {
+    recorded: Option<u64>,
+    accepted: Box<[T]>,
+    pub(super) current: Box<[T]>,
+}
+
+impl<T: Copy + Default> PlanHistory<T> {
+    pub(super) fn new(count: usize) -> Self {
+        let slots = || vec![T::default(); count].into_boxed_slice();
+        Self {
+            recorded: None,
+            accepted: slots(),
+            current: slots(),
+        }
+    }
+
+    pub(super) fn cut(&mut self) {
+        if self.recorded.take().is_some() {
+            self.accepted.fill(T::default());
+        }
+    }
+
+    pub(super) fn begin(&mut self, previous: Option<u64>, current: u64) {
+        if previous.is_none() {
+            self.cut();
+        } else if previous == self.recorded {
+            std::mem::swap(&mut self.accepted, &mut self.current);
+        }
+        self.recorded = Some(current);
+    }
+
+    /// Called once per placement during culling. A cancelled or partial
+    /// recording is overwritten in place without another pass over the forest.
+    pub(super) fn start(&mut self, index: usize, active: bool) -> &mut T {
+        let slot = &mut self.current[index];
+        *slot = if active {
+            self.accepted[index]
+        } else {
+            T::default()
+        };
+        slot
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::landscape::render) struct Camera {
     pub(in crate::landscape::render) eye: Vec3,

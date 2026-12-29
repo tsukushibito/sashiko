@@ -8,7 +8,7 @@ use crate::vegetation::model::{
 use sashiko_renderer_pbr::{
     core::{ImageFormat, graph::ImageDesc, runtime::ManagedImage},
     material::LeafCluster,
-    model::LodFade,
+    model::{LodFade, LodSelection},
     pipeline::AssetPreparation,
     scene::IndirectShadowSource,
 };
@@ -36,7 +36,6 @@ struct Site {
     scale: f32,
     phase: f32,
     crown_bounds: [Vec3; 2],
-    history: LodFade<2>,
 }
 
 fn point(pose: Transform, p: Vec3) -> Vec3 {
@@ -117,7 +116,6 @@ impl Source {
                 pose,
                 scale: k,
                 phase: x * 0.46 + z * 0.71,
-                history: Default::default(),
             });
         }
         Ok(Self {
@@ -190,6 +188,7 @@ struct Prepared {
     shoots: usize,
     _textures: Vec<ManagedImage>,
     sites: Vec<Site>,
+    history: camera::PlanHistory<LodFade<2>>,
     levels: Vec<Vec<Piece>>,
     wood: Piece,
     shadow: Piece,
@@ -273,11 +272,14 @@ fn contact_mesh(mesh: &crate::vegetation::Mesh, chart: &[[f32; 2]]) -> Result<Me
 }
 
 impl Grove {
+    pub(in crate::landscape::render) fn begin_plan(&mut self, previous: Option<u64>, current: u64) {
+        if let Some(p) = &mut self.prepared {
+            p.history.begin(previous, current);
+        }
+    }
     pub(in crate::landscape::render) fn cut(&mut self) {
         if let Some(p) = &mut self.prepared {
-            for s in &mut p.sites {
-                s.history = Default::default();
-            }
+            p.history.cut();
         }
     }
     // Include the one additional UV1 template in the initial pipeline
@@ -483,6 +485,7 @@ impl Grove {
                 mask,
                 wood: wood.ok_or("missing exposed stem")?,
                 pages: detail.bark.pages,
+                history: camera::PlanHistory::new(sites.len()),
                 sites,
                 visible: Vec::with_capacity(limit),
             }),
@@ -521,7 +524,74 @@ struct View {
     wind: Vec2,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Candidate {
+    index: usize,
+    distance_sq: f32,
+    stem: f32,
+    selection: Option<LodSelection>,
+    casts: bool,
+    relief: bool,
+}
+
 impl View {
+    // Count the same placements that can consume the finite bark budget.
+    // Keep the selection so neither hysteresis nor the fade advances twice.
+    fn select<'a>(
+        &self,
+        sites: &[Site],
+        history: &mut camera::PlanHistory<LodFade<2>>,
+        order: &'a mut [Candidate; TREE_LIMIT],
+    ) -> (&'a [Candidate], usize) {
+        let mut near = 0;
+        let mut count = 0;
+        let eye = self.camera.eye;
+        for (index, site) in sites.iter().enumerate() {
+            let visible = self.camera.depth(site.center, site.radius).is_some();
+            let lod = history.start(index, visible);
+            let casts = self.camera.casts(site.center, site.radius);
+            if !visible && !casts {
+                continue;
+            }
+            let stem = stem_range(site.root, site.tip, eye) / site.scale;
+            let selection = visible.then(|| {
+                let [lo, hi] = site.crown_bounds.map(Vec3::to_array);
+                let eye = eye.to_array();
+                let delta =
+                    Vec3::from(std::array::from_fn(|j| eye[j] - eye[j].clamp(lo[j], hi[j])));
+                // Match the finest wood to the new twigs. Keep the coarse
+                // boundary governed by the stem, even in asymmetric crowns.
+                let depth = stem.min((delta.length() / site.scale).max(0.1));
+                lod.select(
+                    [0.0037, 0.0235 * depth / stem.max(0.001)],
+                    self.camera.focal,
+                    depth,
+                    1.,
+                )
+            });
+            let relief = stem < 0.0045 * self.camera.focal
+                && selection.is_some_and(|s| s.layers(255).any(|l| l.level == 0));
+            near += usize::from(relief);
+            let v = site.center - eye;
+            order[count] = Candidate {
+                index,
+                distance_sq: v.dot(v),
+                stem,
+                selection,
+                casts,
+                relief,
+            };
+            count += 1;
+        }
+        let order = &mut order[..count];
+        order.sort_unstable_by(|a, b| {
+            a.distance_sq
+                .total_cmp(&b.distance_sq)
+                .then(a.index.cmp(&b.index))
+        });
+        (order, PATCH_LIMIT / near.max(1))
+    }
+
     fn pose(&self, site: &Site, distance: f32) -> Result<Transform> {
         let t = self.seconds * 1.47 + site.phase;
         let wave =
@@ -560,32 +630,16 @@ impl Grove {
         out.clear();
 
         g.batches.clear();
-        let range = |site: &Site| stem_range(site.root, site.tip, view.camera.eye) / site.scale;
-        let close = |site: &Site| range(site) < 0.0045 * view.camera.focal;
-        let near = g.sites.iter().filter(|p| close(p)).count();
-        let budget = PATCH_LIMIT / near.max(1);
         // Preserve stable motion IDs even when the nearest crown changes.
         // Reuse the opaque depth from the foreground before drawing more sprays.
-        let mut order = [(0., 0); TREE_LIMIT];
-        let order = &mut order[..g.sites.len()];
-        for (i, (entry, site)) in order.iter_mut().zip(&g.sites).enumerate() {
-            let v = site.center - view.camera.eye;
-            *entry = (v.dot(v), i);
-        }
-        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        for &(_, i) in order.iter() {
-            let site = &mut g.sites[i];
-            let visible = view.camera.depth(site.center, site.radius).is_some();
-            let casts = view.camera.casts(site.center, site.radius);
-            if !visible {
-                site.history = Default::default();
-            }
-            if !visible && !casts {
-                continue;
-            }
-            let distance = range(site);
+        let mut entries = [Candidate::default(); TREE_LIMIT];
+        let (order, budget) = view.select(&g.sites, &mut g.history, &mut entries);
+        for candidate in order {
+            let i = candidate.index;
+            let site = &g.sites[i];
+            let distance = candidate.stem;
             let pose = view.pose(site, distance)?;
-            if casts {
+            if candidate.casts {
                 let mut draw = g.shadow.object(0, pose);
                 draw.casts_shadow = true;
                 draw.camera_visible = false;
@@ -598,21 +652,9 @@ impl Grove {
                 g.batches.push(1, mask);
                 counts.shadow_triangles += spray.triangles;
             }
-            if !visible {
+            let Some(selection) = candidate.selection else {
                 continue;
-            }
-            let [lo, hi] = site.crown_bounds.map(Vec3::to_array);
-            let eye = view.camera.eye.to_array();
-            let delta = Vec3::from(std::array::from_fn(|j| eye[j] - eye[j].clamp(lo[j], hi[j])));
-            // Match the finest wood to the new twigs. Keep the coarse
-            // boundary governed by the stem, even in asymmetric crowns.
-            let depth = distance.min((delta.length() / site.scale).max(0.1));
-            let selection = site.history.select(
-                [0.0037, 0.0235 * depth / distance.max(0.001)],
-                view.camera.focal,
-                depth,
-                1.,
-            );
+            };
             let key = MOTION_BASE + i as u64 * 0x10000;
             for layer in selection.layers(255) {
                 counts.levels[layer.level] += 1;
@@ -646,8 +688,7 @@ impl Grove {
             }
             if !self.hide_relief
                 && let Some(bark) = &g.bark
-                && close(site)
-                && selection.layers(255).any(|l| l.level == 0)
+                && candidate.relief
             {
                 let coverage = |i| view.coverage(site, pose, &g.pages[i]);
                 for (run, alpha) in ranges(g.pages.len(), budget, coverage) {

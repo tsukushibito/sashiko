@@ -1,5 +1,78 @@
 use super::*;
 
+fn stand_view() -> View {
+    View {
+        camera: Camera::new(
+            Lens::look([0.; 3], [0., 0., -1.]),
+            [1920, 1080],
+            Some(Vec3::Z),
+        ),
+        wet: 0,
+        seconds: 0.,
+        wind: Vec2::ZERO,
+    }
+}
+
+fn pine(z: f32) -> Site {
+    let root = Vec3::Z * z;
+    Site {
+        root,
+        tip: root + Vec3::Y,
+        center: root,
+        radius: 0.25,
+        pose: Transform::IDENTITY,
+        scale: 1.,
+        phase: 0.,
+        crown_bounds: [root, root + Vec3::Y],
+    }
+}
+
+#[test]
+fn only_visible_fine_stems_share_the_bark_budget() {
+    let view = stand_view();
+    // All three qualify by stem distance. The first is behind the eye,
+    // the last uses LOD 1, and only the middle one can draw relief.
+    let sites = [pine(1.), pine(-2.), pine(-4.3)];
+    let mut history = camera::PlanHistory::new(sites.len());
+    let mut entries = [Candidate::default(); TREE_LIMIT];
+    history.begin(None, 7);
+    let (order, budget) = view.select(&sites, &mut history, &mut entries);
+    assert_eq!(order.len(), 3);
+    assert!(order[0].casts && order[0].selection.is_none());
+    assert!(order[1].relief);
+    assert!(order[2].selection.is_some() && !order[2].relief);
+    assert_eq!(budget, PATCH_LIMIT);
+    history.begin(Some(7), 8);
+    let (_, budget) = view.select(
+        &[pine(-1.), pine(-2.), pine(-4.3)],
+        &mut history,
+        &mut entries,
+    );
+    assert_eq!(budget, PATCH_LIMIT / 2);
+}
+
+#[test]
+fn retry_uses_the_last_submitted_stem_fade() {
+    let view = stand_view();
+    let mut history = camera::PlanHistory::new(1);
+    let mut entries = [Candidate::default(); TREE_LIMIT];
+    let mut fine = |previous, current, z| {
+        history.begin(previous, current);
+        let (order, _) = view.select(&[pine(z)], &mut history, &mut entries);
+        order[0]
+            .selection
+            .and_then(|lod| lod.layers(255).find(|l| l.level == 0))
+            .map_or(0, |l| l.coverage())
+    };
+    assert_eq!(fine(None, 1, -2.), 255);
+    let first_step = fine(Some(1), 2, -4.3);
+    assert!((1..255).contains(&first_step));
+    assert_eq!(fine(Some(1), 3, 1.), 0);
+    assert_eq!(fine(Some(1), 4, -4.3), first_step);
+    assert!(fine(Some(4), 5, -4.3) < first_step);
+    assert_eq!(fine(None, 6, -4.3), 0);
+}
+
 #[test]
 fn bark_opening_only_modulates_ambient_occlusion() {
     let graphs =
