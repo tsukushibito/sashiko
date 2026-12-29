@@ -86,7 +86,8 @@ impl Shadows {
             rest,
             bend,
         } = *tree;
-        let site = &mut p.sites[index];
+        let site = &p.sites[index];
+        let history = &mut p.history.current[index];
         let detailed = rank < DETAILED;
         let moving = bend.is_some();
         let bend = bend.unwrap_or([0.; 2]);
@@ -106,13 +107,13 @@ impl Shadows {
         // at the very top exceeds a fraction of a leaf. A small
         // movement of the crown should not invalidate the bole's
         // pages. Colour and motion still follow every wind sample.
-        let error =
-            (bend[0] - site.shadow_lean[0]).hypot(bend[1] - site.shadow_lean[1]) * site.height;
+        let error = (bend[0] - history.shadow_lean[0]).hypot(bend[1] - history.shadow_lean[1])
+            * site.height;
         if !moving || error > (0.005 + depth * 0.0009).min(0.022) {
-            site.shadow_lean = bend;
+            history.shadow_lean = bend;
         }
         let pose = if moving {
-            rest.shear_xz(root.y(), site.shadow_lean)?
+            rest.shear_xz(root.y(), history.shadow_lean)?
         } else {
             rest
         };
@@ -120,10 +121,10 @@ impl Shadows {
         // reaches the trunk. Switch independently of colour LOD.
         let nearby = detailed
             && site.detail > 0.
-            && site
+            && history
                 .light
                 .request_branches(depth, site.height, site.width, &mut self.requests);
-        let layers = site
+        let layers = history
             .light
             .update(local(direction), detailed, nearby, &mut self.available);
         for (k, (shape, weight)) in layers.into_iter().enumerate() {
@@ -183,7 +184,8 @@ impl CameraPass {
             rest,
             bend,
         } = *tree;
-        let site = &mut p.sites[i];
+        let site = &p.sites[i];
+        let history = &mut p.history.current[i];
         let group = &p.models[site.key];
         let keys = |j: usize| j * p.models.len() + site.key;
         let camera = &self.camera;
@@ -219,18 +221,18 @@ impl CameraPass {
         } else {
             // Do not carry a two-part mesh into a single-part budget.
             // Keep the history of the outer pair between frames.
-            if site.had_bark {
-                site.history = Default::default();
+            if history.had_bark {
+                history.lod = Default::default();
             }
             [0.; 4]
         };
         let outer = site.errors[4] * site.importance;
         let errors = [errors[0], errors[1], errors[2], errors[3], outer];
-        let selection = site.history.select(errors, focal, distance, 1.);
-        site.had_bark = false;
+        let selection = history.lod.select(errors, focal, distance, 1.);
+        history.had_bark = false;
         for layer in selection.layers(255) {
             let level = layer.level;
-            site.had_bark |= level < 4;
+            history.had_bark |= level < 4;
             if level >= 4
                 && !moving
                 && p.ridge
@@ -347,40 +349,43 @@ fn cull(
             counts.grounded += 1;
         }
         let visible = camera.depth(center, s.radius).is_some();
-        if !visible {
-            s.history = Default::default();
-        }
         let casts = strip.as_ref().is_some_and(|b| b.covers(center, s.radius))
             && camera.casts(center, s.radius);
+        let history = p.history.start(i, visible || casts);
+        if !visible && !casts {
+            continue;
+        }
+        if !visible {
+            history.lod = Default::default();
+            history.had_bark = false;
+        }
         if !casts {
-            s.light = Default::default();
-            s.shadow_lean = [0.; 2];
-        } else if s.light.branches() {
+            history.light = Default::default();
+            history.shadow_lean = [0.; 2];
+        } else if history.light.branches() {
             available -= 1;
         }
-        if visible || casts {
-            let v = center - camera.eye;
-            let d2 = v.dot(v);
-            if visible {
-                let linear = d2.sqrt().max(0.01);
-                let depth = facets::distance(linear, v.y(), s.height);
-                // Allow a crown at the edge to merge slightly
-                // earlier than one under the crosshair. The bound
-                // also covers an eye inside a tall tree's crown.
-                let weight = (v.dot(forward) / linear + 0.12).clamp(0.45, 1.);
-                s.importance = weight + (1. - weight) * (1. - depth / 4.).clamp(0., 1.);
-                let scale = s.detail * s.importance * focal / depth;
-                budget.observe(s.errors[0] * scale);
-                let tree = &p.models[s.key];
-                budget.count(s.errors[2] * scale, tree[2 * PARTS + 1].triangles);
-            }
-            p.order.push(Candidate {
-                distance_sq: d2,
-                index: i,
-                visible,
-                casts,
-            });
+        let v = center - camera.eye;
+        let d2 = v.dot(v);
+        if visible {
+            let linear = d2.sqrt().max(0.01);
+            let depth = facets::distance(linear, v.y(), s.height);
+            // Allow a crown at the edge to merge slightly
+            // earlier than one under the crosshair. The bound
+            // also covers an eye inside a tall tree's crown.
+            let weight = (v.dot(forward) / linear + 0.12).clamp(0.45, 1.);
+            s.importance = weight + (1. - weight) * (1. - depth / 4.).clamp(0., 1.);
+            let scale = s.detail * s.importance * focal / depth;
+            budget.observe(s.errors[0] * scale);
+            let tree = &p.models[s.key];
+            budget.count(s.errors[2] * scale, tree[2 * PARTS + 1].triangles);
         }
+        p.order.push(Candidate {
+            distance_sq: d2,
+            index: i,
+            visible,
+            casts,
+        });
     }
     p.order.sort_unstable_by(Candidate::compare);
     (

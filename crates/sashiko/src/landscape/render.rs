@@ -1153,6 +1153,11 @@ impl TerrainRenderer {
                 any(feature = "vulkan", feature = "d3d12")
             ))]
             let trees = crate::profiling::zone("terrain_woodland");
+            // Use the last submitted view as the origin for both fades.
+            // A dropped recording may be rebuilt for the same simulation tick.
+            let previous = frame.previous_scene_graph();
+            let current = frame.graph().graph_id();
+            self.woodland.begin_plan(previous, current);
             self.woodland.plan(
                 self.lens,
                 self.extent,
@@ -1169,6 +1174,7 @@ impl TerrainRenderer {
                 drop(trees);
                 crate::profiling::zone("terrain_pine")
             };
+            self.grove.begin_plan(previous, current);
             self.grove.plan(
                 self.lens,
                 self.extent,
