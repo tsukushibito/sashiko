@@ -54,6 +54,7 @@ members = [
     "verification/fixtures/verification-support",
     "verification/hosts/inspector-door",
     "verification/hosts/jobs-web",
+    "verification/hosts/save-web",
     "verification/hosts/scene-editor",
     "verification/scenes/animation",
     "verification/scenes/audio",

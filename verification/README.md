@@ -17,6 +17,7 @@
 | 水彩、材質別の湿り気、紙目、PBR 比較 | [Watercolor Lab](../docs/guides/watercolor.md)。Vulkan・D3D12・[WebGPU](../docs/guides/watercolor.md#watercolor-webgpu) で同じ静物を生成する |
 | ポスト処理、エフェクト | [post](scenes/effects/src/bin/post.rs) と [vfx](scenes/effects/src/bin/vfx.rs) は共通シェーダーだけで動く。[Cargo で個別に起動](../docs/development/renderer-examples.md#effects-scenes) |
 | 骨格と動作、物理 | [Animation Lab](scenes/animation/README.md) と [Physics Lab](scenes/physics/README.md) は画面なしでも実行できる。[動作の固定入力](fixtures/characters/) |
+| セーブの置き換えと中断 | [IndexedDB の小さな検証ページ](../docs/development/testing.md#save-web)で Chrome と Edge を確認 |
 | 音源、ブラウザーでの並列処理 | [音声](../docs/guides/assets.md#audio-demo)、[Web のジョブ](../docs/development/testing.md#cpu-jobs) |
 
 ## 実データや外部実装が必要なとき

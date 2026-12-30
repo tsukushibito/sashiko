@@ -2321,7 +2321,9 @@ dependencies = [
 name = "sashiko"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "glam",
+ "js-sys",
  "raw-window-handle",
  "sashiko-animation",
  "sashiko-animation-character",
@@ -2344,6 +2346,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tracy-client",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "windows-sys 0.61.2",
  "winit",
  "zeno",
@@ -2734,6 +2738,16 @@ version = "0.1.0"
 dependencies = [
  "sashiko-renderer",
  "sha2",
+]
+
+[[package]]
+name = "sashiko-save-web"
+version = "0.1.0"
+dependencies = [
+ "sashiko",
+ "serde",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

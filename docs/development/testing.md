@@ -86,6 +86,20 @@ cargo sashiko qa diff before.png after.png "$taskRun/comparison"
 `--changed-fraction`（全画素に対する割合）を指定する。許容範囲を超えると終了コード 1 を返す。
 `comparison.json` と失敗した画像、8 倍に強調した差分を確認する。
 
+<a id="save-web"></a>
+
+## セーブの置き換えを検証する
+
+[セーブと設定](../design/game-engine.md#save)は次のコマンドで検証する。
+[検証ページ](../../verification/hosts/save-web/index.html)には Rust の `wasm32-unknown-unknown` ターゲット、
+`Cargo.lock` と同じ版の wasm-bindgen CLI、Python の Playwright、インストール済みの Chrome と Edge が必要。
+[検証スクリプト](../../verification/hosts/save-web/verify.py)が一時ディレクトリからページを配信し、ブラウザーごとに新しいプロファイルで起動する。
+
+```sh
+cargo xtask test -p sashiko --no-default-features save::
+python verification/hosts/save-web/verify.py
+```
+
 <a id="cpu-jobs"></a>
 
 ## CPU ジョブを検証する

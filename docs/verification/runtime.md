@@ -3,6 +3,15 @@
 [描画品質の検査](#visual-qa)と[クレート再配置](#crate-integration)の統合試験に加え、[共通 Runtime](#shared-runtime-and-standard-output)、[標準描画の並列化](#standard-renderer-jobs)、[物理と姿勢評価の並列処理](physics.md#physics-jobs)の個別計測を収録した。
 [CPU の調査環境](#cpu-stack-profiling)には、収集にかかる時間や計測が結果に及ぼす影響も記録した。
 
+<a id="save-web"></a>
+
+## セーブの置き換えと中断
+
+`sashiko-xo1z`、Windows x64。[再現手順](../development/testing.md#save-web)でファイルの旧版移行、検証、書き込みの競合、終了待ちと失敗通知を確認した。
+Chrome 159.0.8154.108 と Edge 159.0.4402.78 で未保存、読み戻し、ページを開き直した後の保持、連続投入、CRC32 不一致、未来の版、アクセス拒否を確認した。
+`put` 成功後も同じ取引で読み取りを続け、確定前にページを閉じると、次のページでは直前の確定値を読めた。
+容量不足は例外を注入し、取引の中止は `abort()` で再現した。模擬 `pagehide` ではハンドラー内で `put` が始まることを確認した。
+
 <a id="frame-scene"></a>
 
 ## 機能別のシーンの独立実行

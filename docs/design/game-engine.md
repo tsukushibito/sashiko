@@ -319,6 +319,20 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 ホストは描画先、イベントループ、ゲーム操作を受け付けるビューを所有する。Sashiko の標準ホストを使うとゲームを単体で起動できる。組み込み時はホストが経過時間で進める更新、単一 tick の更新、現在の状態の描画を個別に呼ぶ。停止中の編集や提示の再試行でも tick は進まない。
 
+<a id="save"></a>
+
+### セーブと設定
+
+[`sashiko::save`](../../crates/sashiko/src/save.rs) の `SaveData` に現在の `VERSION`、旧版を変換する `migrate`、値を調べる `validate` を定義する。
+`read_optional::<T>()` は記録なしで `Ok(None)`、成功で `Ok(Some(value))`、破損・非対応の版で `InvalidData` を返す。従来の JSON も読める。新規書き込みでは版とデータの CRC32 を付ける。
+
+- **ネイティブ**　`SaveSlot::new(directory)` で開き、読み込み後に `let mut writer = slot.writer::<T>()?;` でワーカーを作る。終了時は `writer.close()?` で最後の記録まで待つ。複数プロセスの編集を反映するには [`slot.update`](../../crates/sashiko/examples/open_world.rs) を使う。読み込みからファイルの置き換えまでロックする。
+- **ブラウザー**　`SaveSlot::open("example/slot1").await?`、`slot.read_optional::<T>().await?`、`let mut writer = slot.writer::<T>();` の順に使う。配布時は wasm-bindgen の `snippets/` も含める。IndexedDB は同じオリジン内で作品ごとにキーを分ける。別のブラウザーやプロファイルとは共有されず、ブラウザーが消すこともある。
+
+両方とも `writer.submit(snapshot)?` で写しを渡す。書き込みは丸ごとの置き換えで、未着手の写しは最新の一つにまとめる。失敗は `writer.take_error()` または `close` で受け取る。
+ブラウザーでは同じスレッドで JSON に変換し、非同期で保存する。通常の終了は `writer.close().await?` で待てる。
+`visibilitychange` で非表示になったときや `pagehide` では `writer.submit_on_hide(snapshot)?` でその場で取引を始める。離脱時の完了は保証されないため、プレイ中にも保存する。
+
 <a id="browser-host"></a>
 
 ### ブラウザーの画面更新
