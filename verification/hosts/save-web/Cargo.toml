@@ -9,7 +9,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-sashiko = { path = "../../../crates/sashiko", default-features = false }
+sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false }
 serde = { version = "1", features = ["derive"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
