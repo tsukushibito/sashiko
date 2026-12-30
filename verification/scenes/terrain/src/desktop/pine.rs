@@ -155,17 +155,19 @@ fn exercise(input: &mut Controls, frame: u32, woodland: bool, valley: bool) -> b
     let keys: &[KeyCode] = if woodland { &WOODLAND_KEYS } else { &keys };
     let step = ((frame - 1) / 18) as usize;
     let extra = if valley { &VALLEY_KEYS[..] } else { &[] };
+    let mountains = if valley { satoyama::MOUNTAIN.len() } else { 0 };
     let mut sequence = keys
         .iter()
         .chain(extra)
         .copied()
+        .chain(std::iter::repeat_n(KeyH, mountains))
         .chain(valley.then_some(KeyP));
     if let Some(k) = sequence.nth(step) {
         if (frame - 1).is_multiple_of(18) {
             input.key(k, true);
             input.key(k, false);
         }
-    } else if step == keys.len() + extra.len() + usize::from(valley) {
+    } else if step == keys.len() + extra.len() + mountains + usize::from(valley) {
         input.key(KeyW, true);
         input.look = [2., 1.];
     } else {
@@ -198,6 +200,7 @@ pub(super) fn run(
         && lab::satoyama::valley::views(&stage.rt.ground.scene).is_some();
     let mut visited = [false; 6];
     let mut downstream = (options.satoyama == Some(satoyama::View::StreamRun)).then_some(1);
+    let mut mountain = satoyama::MOUNTAIN.into_iter().cycle();
     for frame in 1.. {
         host.pump_frame();
         if host.closed() {
@@ -226,7 +229,7 @@ pub(super) fn run(
                 );
                 if valley {
                     println!(
-                        "satoyama valley: twelve stations, stream traverse and free flight passed"
+                        "satoyama valley: valley and mountain stations, stream traverse and free flight passed"
                     );
                 }
                 break;
@@ -243,6 +246,9 @@ pub(super) fn run(
             if let controls::Input::Key(k, false) = e {
                 use KeyCode::*;
                 match k {
+                    KeyH if valley => {
+                        lens = mountain.next().unwrap().lens(&stage.rt.ground, 1)?;
+                    }
                     KeyP if valley => {
                         downstream = downstream.is_none().then_some(1);
                         continue;
@@ -322,7 +328,10 @@ pub(super) fn run(
                 *seen |= n > 0;
             }
             let key = WOODLAND_KEYS.get((frame / 18 - 1) as usize);
-            if valley && frame as usize / 18 == WOODLAND_KEYS.len() + VALLEY_KEYS.len() + 1 {
+            if valley
+                && frame as usize / 18
+                    == WOODLAND_KEYS.len() + VALLEY_KEYS.len() + satoyama::MOUNTAIN.len() + 1
+            {
                 let expected = satoyama::View::StreamRun.lens(&stage.rt.ground, 18)?;
                 if downstream != Some(19) || (stage.rt.lens.eye - expected.eye).length() > 0.01 {
                     return Err("stream traverse did not start".into());
@@ -330,7 +339,7 @@ pub(super) fn run(
             }
             if valley
                 && let Some(i) = (frame as usize / 18 - 1).checked_sub(WOODLAND_KEYS.len())
-                && let Some(&view) = satoyama::VALLEY.get(i)
+                && let Some(&view) = satoyama::VALLEY.iter().chain(&satoyama::MOUNTAIN).nth(i)
             {
                 let expected = view.lens(&stage.rt.ground, 1)?;
                 if (expected.eye - stage.rt.lens.eye).length() > 0.01 {

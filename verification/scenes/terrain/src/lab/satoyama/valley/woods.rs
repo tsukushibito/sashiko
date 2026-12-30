@@ -22,9 +22,9 @@ impl Valley {
             [102., -193., 1.16],
             [107., -202., 1.09],
             [114., -204., 0.77],
-            [118., -224., 1.14],
-            [127., -233., 0.93],
-            [151., -209., 1.03],
+            [113., -227., 1.14],
+            [124., -239., 0.93],
+            [148., -213., 1.03],
             [158., -217., 0.92],
             [79., -206., 0.91],
             [69., -202., 0.92],
@@ -88,10 +88,27 @@ impl Valley {
     ) -> Result<()> {
         let mut stream = self.stream.clone();
         stream.radius = 9.4;
-        let mut roads = self.lanes.clone();
-        for r in &mut roads {
-            r.radius += 1.92;
-        }
+        let roads: Vec<_> = self
+            .lanes
+            .iter()
+            .chain(&self.forks)
+            .chain([&self.trail])
+            .cloned()
+            .map(|mut r| {
+                r.radius += 1.92;
+                r
+            })
+            .collect();
+        // Keep the lower part of each slip visible through the canopy.
+        // Trees on the divide still meet overhead near the source.
+        let scars: Vec<_> = drainage::WASHES
+            .iter()
+            .map(|run| GrassStroke {
+                path: path(&run[1..], 1., 0.).polyline().collect(),
+                radius: if run[0][0] < 100. { 6.8 } else { 4.9 },
+                paint: GrassPaint::Exclude(true),
+            })
+            .collect();
         let summer_bank = GrassStroke {
             path: vec![
                 [102., 27.],
@@ -110,6 +127,8 @@ impl Valley {
             let verge = 1. + 0.052 * (x * 0.15 + z * 0.08).sin() + 0.035 * (z * 0.19).sin();
             let saddle = ((x + 28.) / 42.).hypot((z - 100.) / 45.);
             toe < verge
+                || climb::exposed([x, z])
+                || scars.iter().any(|cut| cut.touches([x, z]))
                 || fields < verge
                 || saddle < verge
                 || summer_bank.touches([x, z])
@@ -248,6 +267,36 @@ impl Valley {
                 return Some((3, 0.58 + p.variation(6) * 1.54));
             }
             None
+        })?;
+        // Low azaleas in breaks between outcrops. Keep the gully floors
+        // and the foot-worn strip clear, including inside the hairpins.
+        let banks: Vec<_> = self
+            .forks
+            .iter()
+            .cloned()
+            .map(|mut f| {
+                f.radius = 7.5;
+                f
+            })
+            .collect();
+        ForestLayer {
+            seed: 8694,
+            bounds: [[102., -254.], [365., -6.]],
+            spacing: 2.98,
+            clearance: 1.93,
+        }
+        .scatter(scene, surface, stock, |p| {
+            let [x, z] = p.xz;
+            if p.surface.slope_rad > 0.91
+                || roads.iter().any(|r| r.touches(p.xz))
+                || stream.touches(p.xz)
+                || p.patch(802, 9.) + 0.52 * p.variation(1) < 0.18
+            {
+                return None;
+            }
+            let flank = climb::exposed([x, z]) || ((x - 158.) / 38.).hypot((z + 10.) / 12.) < 1.;
+            let bank = banks.iter().any(|f| f.touches(p.xz));
+            (flank || bank).then(|| (3, 0.48 + 0.8 * p.variation(3)))
         })?;
         Ok(())
     }

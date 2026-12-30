@@ -119,6 +119,46 @@ impl Site<'_> {
             }
         }
     }
+    // Split planks running lengthwise distinguish the narrow footbridge
+    // from the broad transverse boards on the cart bridge downstream.
+    fn footbridge(&mut self) {
+        self.timber([0., -0.16, 0.], [1.7, 0.082, 20.4], SILL);
+        for i in -2_i32..=2 {
+            for j in -1_i32..=1 {
+                let v = (i * 7 + j * 13).rem_euclid(19) as u8;
+                self.timber(
+                    [i as f32 * 0.36, -0.078, j as f32 * 6.8],
+                    [0.354, 0.078, 6.792],
+                    [118 + v, 99 + v, 78 + v],
+                );
+            }
+        }
+        for side in [-1., 1.] {
+            self.timber([side * 0.66, -0.51, 0.], [0.27, 0.35, 19.6], SILL);
+            self.taper(
+                [0., -3.1, side * 5.75],
+                [2.6, 2.37, 1.54],
+                [2.24, 1.24],
+                STONE,
+            );
+            self.blocks.last_mut().unwrap().finish = BlockFinish::Masonry;
+            self.timber([0., -0.73, side * 5.75], [2.19, 0.22, 0.44], TIMBER);
+            for i in -3..=3 {
+                self.timber(
+                    [side * 0.84, -0.22, i as f32 * 2.91],
+                    [0.124, 1.22, 0.14],
+                    TIMBER,
+                );
+            }
+            for j in [-1., 1.] {
+                self.timber(
+                    [side * 0.84, 0.82, j * 4.48],
+                    [0.14, 0.104, 8.96],
+                    [141, 119, 93],
+                );
+            }
+        }
+    }
     fn farmhouse(&mut self, i: usize) {
         let w = [12.6, 10.5, 13.4, 11.6, 12., 10.2, 12.1, 11.8][i];
         let d = [7.4, 6.6, 8.0][i % 3];
@@ -167,13 +207,41 @@ impl Site<'_> {
     }
 }
 
-pub(super) fn build(scene: &mut TerrainLayout) {
+pub(super) fn build(
+    scene: &mut TerrainLayout,
+    bed: &sashiko::terrain::TerrainDetail,
+) -> Result<()> {
     Site {
         blocks: &mut scene.blocks,
         base: [66., super::DECK, 0.],
         yaw: 0.,
     }
     .bridge();
+    Site {
+        blocks: &mut scene.blocks,
+        base: climb::CROSSING,
+        yaw: 0.,
+    }
+    .footbridge();
+    // A vermilion band at the fork, the far landing and the first hairpin.
+    // Keep these off the tread, with the foot sunk into the actual verge.
+    for [x, z, yaw] in [
+        [172.5, -28.1, 0.32],
+        [181., -73.4, -0.25],
+        [144.4, -175., 0.14],
+    ] {
+        let mut post = Site {
+            blocks: &mut scene.blocks,
+            base: [
+                x,
+                bed.height([x, z]).ok_or("trail marker outside valley")?,
+                z,
+            ],
+            yaw,
+        };
+        post.timber([0., -0.26, 0.], [0.19, 1.65, 0.19], [136, 102, 71]);
+        post.solid([0., 1.04, 0.], [0.203, 0.25, 0.203], [211, 55, 32]);
+    }
     for (i, &[x, z, y, yaw]) in FARMS.iter().enumerate() {
         Site {
             blocks: &mut scene.blocks,
@@ -182,4 +250,5 @@ pub(super) fn build(scene: &mut TerrainLayout) {
         }
         .farmhouse(i);
     }
+    Ok(())
 }

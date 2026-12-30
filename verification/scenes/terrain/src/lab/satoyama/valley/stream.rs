@@ -47,8 +47,6 @@ pub(super) fn river() -> (BrushPath, TerrainEffect) {
     )
 }
 
-struct Seed(u32);
-
 /// One pass, including both endpoints, takes STREAM_STEPS + 1 samples.
 pub const STREAM_STEPS: u32 = 600;
 
@@ -88,16 +86,6 @@ pub fn stream_run(tick: u32) -> (Vec3, Vec3) {
             forward.z(),
         ),
     )
-}
-
-impl Seed {
-    fn draw(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(1664525).wrapping_add(1013904223);
-        (self.0 >> 8) as f32 / 16777216.
-    }
-    fn offset(&mut self, spread: f32) -> f32 {
-        (self.draw() - 0.5) * 2. * spread
-    }
 }
 
 pub(super) const WINDOW: sashiko::terrain::StreamReach = sashiko::terrain::StreamReach {

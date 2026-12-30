@@ -1,18 +1,37 @@
 //! Satoyama-05. All stations share the meadow's metre coordinates and the
-//! same authored river. +Z leads from the granite shoulder to the rice fields.
+//! same watershed. +Z leads from the granite shoulder to the rice fields.
 use super::*;
 use sashiko::terrain::TerrainLayout;
 use sashiko_world_cook::terrain::TerrainLayer;
 
+pub mod climb;
+mod drainage;
+mod outcrops;
 mod relief;
 mod stream;
 pub use stream::{STREAM_STEPS, stream_run};
 mod structures;
 mod surround;
+#[cfg(test)]
+mod tests;
 mod woods;
+
+struct Seed(u32);
+
+impl Seed {
+    fn draw(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(1664525).wrapping_add(1013904223);
+        (self.0 >> 8) as f32 / 16777216.
+    }
+    fn offset(&mut self, spread: f32) -> f32 {
+        (self.draw() - 0.5) * 2. * spread
+    }
+}
+
 // Sink both ends into the graded approach. Even a 5 cm vertical lip
 // catches the walking capsule when climbing onto the span.
 pub const DECK: f32 = 0.142;
+pub const GULLY_LAYER: u64 = 7;
 
 pub fn document() -> Result<TerrainDocument> {
     super::generate(true)
@@ -194,6 +213,7 @@ const HAMLET_ROAD: &[[f32; 3]] = &[
     [-159., 311., 5.36],
     [-182., 329., 5.88],
 ];
+const FOREST_LANE: usize = 2;
 const TRACKS: &[(&[[f32; 3]], f32)] = &[
     (WEST, 2.0),
     (EAST, 2.0),
@@ -231,13 +251,18 @@ fn stroke(layer: &mut TerrainLayer, area: BrushPath, effect: TerrainEffect) {
 
 pub(super) struct Valley {
     lanes: Vec<GrassStroke>,
+    trail: GrassStroke,
     stream: GrassStroke,
+    forks: Vec<GrassStroke>,
 }
 
 impl Valley {
     pub(super) fn shape(doc: &mut TerrainDocument) -> Result<Self> {
         relief::basin(doc)?;
+        climb::slopes(doc);
+        let forks = drainage::carve(doc)?;
         doc.layers[2].name = "草原の踏み跡".into();
+        let trail = climb::grade(doc);
         let mut lanes = Vec::new();
         let mut roads = TerrainLayer::new(4, "両岸の道と橋詰");
         for &(knots, width) in TRACKS {
@@ -262,6 +287,7 @@ impl Valley {
             );
         }
         doc.layers.push(roads);
+        climb::verges(doc);
         let (river, profile) = stream::river();
         // Resolve the exact same underwater triangles for placement and shipping.
         doc.scene.stream = Some(stream::WINDOW);
@@ -274,7 +300,12 @@ impl Valley {
         let mut channel = TerrainLayer::new(5, "渓流から集落へ");
         stroke(&mut channel, river, profile);
         doc.layers.push(channel);
-        Ok(Self { lanes, stream })
+        Ok(Self {
+            lanes,
+            stream,
+            forks,
+            trail,
+        })
     }
 
     pub(super) fn finish(&self, doc: &mut TerrainDocument, land: &TerrainCook) -> Result<()> {
@@ -288,9 +319,15 @@ impl Valley {
         });
         doc.scene.surround = Some(surround::hills(land.surface())?);
         let m = doc.scene.meadow.as_mut().ok_or("missing valley grass")?;
+        climb::tufts(m);
         // Keep stroke bounds close to the site. A single box around the
         // whole river tests hundreds of segments at every grass sample.
-        for line in self.lanes.iter().chain([&self.stream]) {
+        for line in self
+            .lanes
+            .iter()
+            .chain([&self.stream, &self.trail])
+            .chain(&self.forks)
+        {
             for i in (0..line.path.len() - 1).step_by(8) {
                 m.strokes.push(GrassStroke {
                     path: line.path[i..(i + 9).min(line.path.len())].to_vec(),
@@ -308,7 +345,8 @@ impl Valley {
         }
         relief::boulders(doc, land.surface(), &self.stream)?;
         stream::dress(doc, bed, &river)?;
-        structures::build(&mut doc.scene);
+        outcrops::dress(self, doc, bed)?;
+        structures::build(&mut doc.scene, bed)?;
         doc.scene.cameras.extend(stations(land.surface())?);
         Ok(())
     }

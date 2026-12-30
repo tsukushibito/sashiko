@@ -495,6 +495,26 @@ Shift を押すと 60 fps で毎秒約 34 m 進みます。数字キーと T は
 | F11 | `rapids` | 落差のある瀬で岩の左右に分かれる流れ |
 | F12 | `deck` | 橋の上から上流と欄干を見渡す |
 
+F5 の林道を上り、朱色の帯のある杭から川側に降りると、人道橋の先に登山道が続きます。
+沢をたどり、岩壁の下をつづら折りに登って岩峰の裏を回ると、草原を見下ろす鞍部に出ます。
+古い原本を使っている場合は、下の手順で原本と区画を一緒に作り直してください。
+
+H を押すたびに次の順で移動し、最後まで進むと登山口に戻ります。
+`--satoyama lookout` のように各地点を直接指定することもできます。
+
+| H の回数 | 視点 | 目印 |
+| --- | --- | --- |
+| 1 | `trailhead` | 林道から分かれる踏み跡と道標 |
+| 2 | `footbridge` | 本流を渡る板張りの人道橋 |
+| 3 | `confluence` | 西の沢と本流の合流点、河口の転石 |
+| 4 | `tributary` | 登山道に沿う沢の水際 |
+| 5 | `switchback` | 岩壁の下の折り返し |
+| 6 | `granite-pass` | 岩峰の裏にある岩棚とアカマツ |
+| 7 | `lookout` | 鞍部から谷底の草原と集落へ |
+| 8 | `headwaters` | 小尾根を挟んで本流に注ぐ二つの支流 |
+| 9 | `cascade` | 東の沢の岩間を流れる急流 |
+| 10 | `gully` | 西の岩峰の麓の涸れ沢 |
+
 P で上流から木橋の手前まで水面すれすれを進みます。60 fps なら約 10 秒です。
 途中でもう一度 P を押すか、自分で移動または回転すると、その位置から自由に操作できます。
 定点キーでも移動を中断できます。`--satoyama stream-run` なら起動と同時に同じ経路を進みます。
@@ -517,7 +537,14 @@ $opts = @('--scene','terrain-rain-gi','--assets',"$valley/assets",
 & $lab @opts --satoyama shallows --sun-minute 845 --cloud-cover 17
 & $lab @opts --satoyama valley --satoyama-check --mute
 & $lab @opts --satoyama valley-gallery --shots "$valley/Views" --mute
+& $lab @opts --satoyama mountain-gallery --shots "$valley/Mountain" --mute
+& $lab --source "$valley/Satoyama.json" satoyama-inspect "$valley/Sectors"
 ```
+
+`mountain-gallery` は H の順に `060.png`～`600.png` を保存します。
+午後の光で岩壁と道の凹凸を見たい場合は `--sun-minute 844 --cloud-cover 20` を加えます。
+`satoyama-inspect` の `valley.gullies` で涸れ沢の落差、`valley.tributaries` で合流点と両岸の高さを、
+`valley.hike` と `valley.sector_hike` で一括読み込みと区画配信の往復結果を確認できます。
 
 `valley-gallery` は F1～F12 の順に `060.png`～`720.png`、最後に草原の `780.png` を保存します。
 [渓流と木橋の目標図](../../../docs/design/satoyama.md#stream-reach)と同じ構図は F3 と F4 です。

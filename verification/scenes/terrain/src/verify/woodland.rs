@@ -205,7 +205,7 @@ pub(super) fn check(
     let mut valley = if scene.blocks.is_empty() && scene.surround.is_none() {
         None
     } else {
-        Some(valley::check(&cook, &ground)?)
+        Some(valley::check(&cook, &mut ground)?)
     };
     let mut checked = SectorCheck::default();
     if let Some(path) = sectors {
@@ -221,6 +221,7 @@ pub(super) fn check(
         if let Some(data) = &mut valley {
             let _reader = ground.open_collision([66., 0.])?;
             data["sector_crossing_lateral_error_m"] = json!(valley::crossing(&ground)?);
+            data["sector_hike"] = valley::hike(&cook, &mut ground, true)?;
         }
     }
     Ok(

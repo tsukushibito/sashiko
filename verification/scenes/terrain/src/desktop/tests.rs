@@ -123,7 +123,13 @@ fn shadow_presets_are_a_scene_choice_and_allow_independent_level_overrides() {
 
 #[test]
 fn satoyama_can_revisit_a_lighting_setup_without_recording() {
-    for view in ["shallows", "stream-run", "stream-gallery"] {
+    for view in [
+        "shallows",
+        "stream-run",
+        "stream-gallery",
+        "mountain-gallery",
+        "granite-pass",
+    ] {
         let mut args = vec![
             "terrain-lab",
             "--satoyama",
@@ -135,14 +141,16 @@ fn satoyama_can_revisit_a_lighting_setup_without_recording() {
             "--rain-mm-h",
             "0",
         ];
-        if view == "stream-gallery" {
+        if view.ends_with("-gallery") {
             args.extend(["--shots", "capture"]);
         }
         let opts = Args::try_parse_from(args).unwrap().options;
         assert_eq!(opts.sun_minute, Some(845));
         assert_eq!(opts.cloud_cover, Some(17));
         assert_eq!(opts.rain_mm_h, Some(0));
-        assert_eq!(opts.shots.is_some(), view == "stream-gallery");
+        let camera = opts.satoyama.unwrap();
+        assert!(camera.valley());
+        assert_eq!(opts.shots.is_some(), camera.gallery_len().is_some());
         assert!(!opts.dry);
     }
     for invalid in [["--cloud-cover", "101"], ["--sun-minute", "1440"]] {

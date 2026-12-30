@@ -281,7 +281,7 @@ UV0 の縦方向に原型の高さを加味して下部ほど濡れ色を強く�
 屋敷地は[谷の生成手順](../../verification/scenes/terrain/src/lab/satoyama/valley.rs)で指定する。
 植生を置くときは、川の中心線からの距離に加えて、最終的な河床より水面が高い場所も除く。
 
-- [TerrainBlock](../../crates/sashiko-terrain/src/layout/block.rs) は木橋と家屋の位置や大きさを試す
+- [TerrainBlock](../../crates/sashiko-terrain/src/layout/block.rs) は橋や道標、家屋の位置や大きさを試す
   直方体と角錐台。最大 512 個の立体を登録でき、各立体の頂点と面を描画、歩行、カメラ、雨粒の衝突に共用する。
   地形の標高とは独立しており、床版の下にも河床と水面が続く。全体を一つの描画と一つの衝突用 BVH にまとめ、
   区画の入れ替え時にも残す。VSM の遮蔽には含める。区画配信時の DDGI の光線は従来どおり地形と岩を使う。
@@ -298,11 +298,26 @@ UV0 の縦方向に原型の高さを加味して下部ほど濡れ色を強く�
 [作成と確認手順](../../verification/scenes/terrain/README.md#satoyama-valley)と
 [通行、川、描画の検証](../verification/world.md#satoyama-valley)を参照。
 
+#### 山腹の侵食と登山道
+
+[支流の生成](../../verification/scenes/terrain/src/lab/satoyama/valley/drainage.rs)では、
+侵食を解く前に小尾根と谷を交互に置く。涸れ沢は源頭と尾根を切る位置で谷底の高さを決め、
+侵食後に末端を掘って砂礫を扇状に盛る。雨量に応じて涸れ沢に流れを発生させる処理はない。
+水が流れる二つの支流は、屈曲ごとに上流の水位と落差から岸の高さを確保して谷を重ねる。
+合流点では本流と同じ座標と水位を指定し、重なる範囲を最後に本流で仕上げる。
+
+[登山道](../../verification/scenes/terrain/src/lab/satoyama/valley/climb.rs)は
+林道の XZ (175, −23) m から鞍部の (106, −189) m までを結ぶ。切土と盛土で道幅を確保し、
+花崗岩の砂を塗ってから中央に一本の踏み跡を付ける。本流を渡る部分だけ両岸で造成を止め、
+長さ 20.4 m、幅約 1.8 m の人道橋を架ける。草の除外と歩行試験には両岸の踏み跡をつないだ経路を使う。
+[岩棚と崖錐](../../verification/scenes/terrain/src/lab/satoyama/valley/outcrops.rs)は
+造成後の地表に据え、曲がり角の内側も通れるように岩の大きさに応じて道から離す。
+
 #### 渓流と木橋
 
 [渓流と橋](../../verification/scenes/terrain/src/lab/satoyama/valley/stream.rs)は草原と同じ原本に含める。
 渓流と木橋の定点は[目標図](satoyama.md#stream-reach)を作ったときのカメラを維持する。
-上流から下流へ 1 本の線を引き、`RiverProfile` に水深と流速を定数または節点ごとの列で与える。
+本流と各支流に上流から下流へ向けた線を引き、`RiverProfile` に水深と流速を定数または節点ごとの列で与える。
 水位と同じ線分上で各量を補間するので、瀬、淵、橋の前の浅瀬を連続して作れる。
 川筋の長さに合わせて節点を編集するときは、水深・流速の列も水位と一緒に更新する。
 

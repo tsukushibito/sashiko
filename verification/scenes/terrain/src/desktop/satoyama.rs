@@ -39,7 +39,31 @@ pub(super) enum View {
     StreamGallery,
     StreamRun,
     ValleyGallery,
+    Trailhead,
+    Footbridge,
+    Confluence,
+    Tributary,
+    Switchback,
+    GranitePass,
+    Lookout,
+    Headwaters,
+    Cascade,
+    Gully,
+    MountainGallery,
 }
+
+pub(super) const MOUNTAIN: [View; 10] = [
+    View::Trailhead,
+    View::Footbridge,
+    View::Confluence,
+    View::Tributary,
+    View::Switchback,
+    View::GranitePass,
+    View::Lookout,
+    View::Headwaters,
+    View::Cascade,
+    View::Gully,
+];
 
 pub(super) const VALLEY: [View; lab::satoyama::valley::VIEWS] = [
     View::Valley,
@@ -80,14 +104,16 @@ impl View {
     pub(super) fn valley(self) -> bool {
         matches!(
             self,
-            Self::ValleyGallery | Self::StreamGallery | Self::StreamRun
+            Self::ValleyGallery | Self::StreamGallery | Self::StreamRun | Self::MountainGallery
         ) || VALLEY.contains(&self)
+            || MOUNTAIN.contains(&self)
     }
     pub(super) fn gallery_len(self) -> Option<usize> {
         match self {
             Self::Gallery => Some(STATIONS.len()),
             Self::ValleyGallery => Some(VALLEY.len() + 1),
             Self::StreamGallery => Some(STREAM.len()),
+            Self::MountainGallery => Some(MOUNTAIN.len()),
             _ => None,
         }
     }
@@ -180,6 +206,22 @@ impl View {
                 return STREAM[((tick - 1) / HOLD) as usize % STREAM.len()].lens(ground, tick);
             }
             Self::StreamRun => lab::satoyama::valley::stream_run(tick),
+            Self::MountainGallery => {
+                return MOUNTAIN[((tick - 1) / HOLD) as usize % MOUNTAIN.len()].lens(ground, tick);
+            }
+            Self::Trailhead => (site(169., -17., 1.64)?, Vec3::new(174., 6.8, -31.)),
+            Self::Footbridge => (site(179., -46., 1.64)?, Vec3::new(179., 5.58, -68.)),
+            Self::Confluence => (Vec3::new(208., 22., -63.), Vec3::new(220., 6.4, -81.)),
+            Self::Tributary => (site(219.5, -122., 2.)?, Vec3::new(214., 17., -132.)),
+            Self::Switchback => (Vec3::new(174., 33., -165.), Vec3::new(158., 26., -196.)),
+            Self::GranitePass => (site(105., -235., 1.64)?, Vec3::new(130., 59., -215.)),
+            Self::Lookout => {
+                let [x, z] = lab::satoyama::valley::climb::LOOKOUT;
+                (site(x, z, 1.64)?, Vec3::new(46., 4.5, 10.))
+            }
+            Self::Headwaters => (Vec3::new(290., 132., -29.), Vec3::new(260., 25., -182.)),
+            Self::Cascade => (site(335.4, -161.6, 2.12)?, Vec3::new(338., 22.9, -174.)),
+            Self::Gully => (site(44., -141., 9.2)?, Vec3::new(46., 19., -154.)),
             Self::ValleyGallery => {
                 let i = ((tick - 1) / HOLD) as usize % (VALLEY.len() + 1);
                 return VALLEY
