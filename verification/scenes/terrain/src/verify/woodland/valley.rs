@@ -1,7 +1,7 @@
 //! Exercise the same channel, crossing and homesteads as the player.
 use super::*;
 use sashiko::landscape::CollisionStream;
-use sashiko::terrain::{GrassPaint, GrassStroke};
+use sashiko::terrain::{GrassPaint, GrassStroke, RockMesh, RockPose};
 use sashiko_world_cook::terrain::TerrainEffect;
 use satoyama::valley::{DECK, FARMS, VIEWS, climb};
 
@@ -339,6 +339,42 @@ fn channels(cook: &TerrainCook, ground: &Ground) -> Result<Channels> {
     })
 }
 
+// A centre embedded in a cut is not enough. On a steep bank a simplified
+// mesh can lose the toe below the surface, or disappear into the hillside.
+fn crosses_bed(mesh: &RockMesh, pose: RockPose, height: impl Fn([f32; 2]) -> Option<f32>) -> bool {
+    let (mut below, mut above) = (false, false);
+    for &index in mesh.triangles.iter().flatten() {
+        let p = pose.point(mesh.positions[index as usize]);
+        if let Some(y) = height([p.x(), p.z()]) {
+            below |= p.y() < y;
+            above |= p.y() > y;
+            if below && above {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn grounded_rock_lods(ground: &Ground) -> Result<usize> {
+    let rocks = ground.rocks.as_ref().ok_or("missing valley outcrops")?;
+    let mut checked = 0;
+    for rock in &rocks.instances {
+        let prototype = &rocks.library.prototypes[rock.prototype as usize];
+        for (lod, mesh) in prototype.lods.iter().enumerate() {
+            if !crosses_bed(mesh, rock.pose, |xz| ground.detail.height(xz)) {
+                return Err(format!(
+                    "rock {} LOD {lod} does not cross the bed at {:?}",
+                    rock.id, rock.pose.center
+                )
+                .into());
+            }
+            checked += 1;
+        }
+    }
+    Ok(checked)
+}
+
 pub(super) fn check(cook: &TerrainCook, ground: &mut Ground) -> Result<Value> {
     let doc = cook.document();
     if doc.scene.cameras.len() != VIEWS + 1
@@ -408,8 +444,32 @@ pub(super) fn check(cook: &TerrainCook, ground: &mut Ground) -> Result<Value> {
         "river_m":length,"fall_m":fall,"tributaries":tributaries,"gullies":gullies(cook,ground)?,
         "river_samples":count,"minimum_depth_m":min_depth,"passage":stream_passage(ground)?,
         "blocks":solids,"houses":FARMS.len(),"terrain_triangles":triangles,
+        "grounded_rock_lods": grounded_rock_lods(ground)?,
         "connecting_lanes": lanes, "max_lane_deviation_m": drift,
         "hike": hike,
         "crossing_lateral_error_m":crossing(ground)?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rock_contact_uses_drawn_vertices_and_the_local_slope() {
+        let mesh = RockMesh {
+            positions: vec![-Vec3::X, Vec3::X, Vec3::Z, -Vec3::Y],
+            triangles: vec![[0, 1, 2]],
+        };
+        let pose = RockPose {
+            center: Vec3::new(4., 2.5, 0.),
+            size: Vec3::new(1.5, 1., 1.),
+            yaw: 0.,
+            tilt: 0.,
+        };
+        assert!(crosses_bed(&mesh, pose, |[x, _]| Some(x * 0.5)));
+        // Only the unreferenced vertex reaches this lower, flat bed.
+        assert!(!crosses_bed(&mesh, pose, |_| Some(2.)));
+        assert!(!crosses_bed(&mesh, pose, |_| Some(3.)));
+    }
 }

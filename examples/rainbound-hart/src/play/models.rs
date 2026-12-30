@@ -181,9 +181,17 @@ impl Models {
             shadow: true,
         };
         let h = &game.hunter;
-        if (game.view.eye - h.feet - UP * EYE_HEIGHT).length() > 0.78 {
+        let coverage = hunter_coverage((game.view.eye - h.feet - UP * EYE_HEIGHT).length());
+        if coverage != 0 {
             art.actor(0, h.facing);
             art.hunter(h, game.view.pitch, &world.ground)?;
+            if coverage != u8::MAX {
+                // The hair, bow, arrows and coat must use the same screen
+                // samples. Keep the rest of the cast and the HUD opaque.
+                for (_, part) in &mut art.models.draws {
+                    part.transform = part.transform.with_lod_coverage(coverage, false);
+                }
+            }
         }
         for (i, foe) in game.foes.iter().enumerate() {
             if (foe.hp == 0 && foe.motion != Motion::Peace)
@@ -206,6 +214,11 @@ impl Models {
         world.objects.extend(self.draws.iter().map(|&(_, o)| o));
         Ok(())
     }
+}
+
+fn hunter_coverage(distance: f32) -> u8 {
+    let t = ((distance - 0.4) / 0.84).clamp(0., 1.);
+    (255. * t * t * (3. - 2. * t)).round() as u8
 }
 
 fn motion(id: u64) -> MotionId {
@@ -278,5 +291,23 @@ impl Art<'_> {
             (a + b) * 0.5,
             [right * width, (b - a) * 0.5, back * depth],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hunter_coverage;
+
+    #[test]
+    fn the_whole_hunter_fades_smoothly_as_the_eye_approaches_his_head() {
+        assert_eq!(hunter_coverage(0.2), 0);
+        let mut previous = 0u8;
+        for cm in 40..=125 {
+            let next = hunter_coverage(cm as f32 * 0.01);
+            assert!((previous..=previous.saturating_add(5)).contains(&next));
+            previous = next;
+        }
+        assert_eq!(previous, 255);
+        assert_eq!(hunter_coverage(2.65), 255);
     }
 }

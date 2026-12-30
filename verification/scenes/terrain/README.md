@@ -547,6 +547,8 @@ $opts = @('--scene','terrain-rain-gi','--assets',"$valley/assets",
 午後の光で岩壁と道の凹凸を見たい場合は `--sun-minute 844 --cloud-cover 20` を加えます。
 `satoyama-inspect` の `valley.gullies` で涸れ沢の落差、`valley.tributaries` で合流点と両岸の高さを、
 `valley.hike` と `valley.sector_hike` で一括読み込みと区画配信の往復結果を確認できます。
+`valley.grounded_rock_lods` は、一括読み込みで地表の上と下の両方に頂点があった岩の形状数です。
+岩 1 個につき近景から遠景まで 3 段階を検査し、地表から離れるか完全に埋まると岩の ID と段階を報告します。
 
 `valley-gallery` は F1～F12 の順に `060.png`～`720.png`、最後に草原の `780.png` を保存します。
 [渓流と木橋の目標図](../../../docs/design/satoyama.md#stream-reach)と同じ構図は F3 と F4 です。

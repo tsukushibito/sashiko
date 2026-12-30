@@ -14,6 +14,8 @@ pub const SWING: u16 = 28;
 pub const MAX_FLIGHT: u16 = 102;
 pub const BOW_COOLDOWN: u16 = 21;
 pub const EYE_HEIGHT: f32 = 1.76;
+const SHOULDER: f32 = 0.82;
+const BOOM: f32 = 4.35;
 
 #[derive(Default, Clone, Copy)]
 pub struct Action {
@@ -195,7 +197,7 @@ impl Game {
             kills: 0,
         };
         game.spawn(ground)?;
-        game.camera(ground, Action::default());
+        game.camera(ground, Action::default(), Vec3::ZERO);
         Ok(game)
     }
 
@@ -240,7 +242,7 @@ impl Game {
         self.trail.guide(self.chapter, self.near, 4)
     }
 
-    fn camera(&mut self, ground: &impl Ground, a: Action) {
+    fn camera(&mut self, ground: &impl Ground, a: Action, travel: Vec3) {
         // Do not turn away from the ending just because F was still held
         // when the last arrow landed. A new look or focus takes over.
         if a.look != [0.; 2] || (a.focus && !self.focus) || self.elapsed >= 240 {
@@ -251,12 +253,16 @@ impl Game {
         let aim = self.target().map(Enemy::target);
         let zoom = if a.draw || self.hunter.draw > 0 {
             1.0
+        } else if a.focus
+            && let Some(hart) = self.foes.first().filter(|e| e.motion == Motion::Flee)
+        {
+            -sight::pursuit(hart.brow() - center, self.view.yaw)
         } else {
             0.0
         };
-        self.zoom += (zoom - self.zoom) * 0.13;
-        let shoulder = 0.82 - 0.17 * self.zoom;
-        let boom = 4.35 - 1.78 * self.zoom;
+        self.zoom += (zoom - self.zoom).clamp(-1., 1.) * 0.13;
+        let shoulder = SHOULDER - 0.17 * self.zoom;
+        let boom = BOOM - 1.78 * self.zoom;
         let mut yaw = self.view.yaw + a.look[0];
         let mut pitch = self.view.pitch + a.look[1];
         if !a.focus || self.watch_stag {
@@ -289,11 +295,10 @@ impl Game {
         pitch = pitch.clamp(-1.09, 0.93);
         let f = forward(yaw);
         let orbit = pitch.min(0.);
+        let boom = boom + sight::downhill(self.zoom, orbit);
         let offset = f.cross(Vec3::Y) * shoulder - (f * orbit.cos() + Vec3::Y * orbit.sin()) * boom;
-        // A 16 cm ball covers the near plane corners, including when
-        // orbiting a tree. Projectile and surface rays ignore tree trunks.
         let goal = center + offset;
-        let stop = ground.boom(center, goal, 0.16);
+        let stop = ground.boom(center, goal, sight::RADIUS);
         let release = self.clearance.map_or(f32::INFINITY, |r| r + 0.075);
         let limit = if stop == goal {
             release
@@ -301,6 +306,9 @@ impl Game {
             release.min(((stop - center).length() - 0.04).max(0.))
         };
         let limit = limit.min(self.brush.limit(center, stop));
+        let previous = self.clearance.unwrap_or(offset.length());
+        let approach = sight::approach(ground, center, goal, travel, yaw - self.view.yaw);
+        let limit = limit.min(approach.max(previous - 0.32));
         self.clearance = (limit < offset.length()).then_some(limit);
         let eye = self
             .clearance
@@ -427,7 +435,7 @@ impl Game {
         self.clearance = None;
         self.cleansed = 0;
         self.spawn(ground)?;
-        self.camera(ground, Action::default());
+        self.camera(ground, Action::default(), Vec3::ZERO);
         Ok(())
     }
 
@@ -446,6 +454,7 @@ impl Game {
                 self.feedback = None;
             }
         }
+        let previous = self.hunter.feet;
         self.hunter.walk(ground, action, self.view.yaw);
         self.near = self.trail.nearest(self.hunter.feet);
         if self.chapter == Chapter::Rain
@@ -459,7 +468,7 @@ impl Game {
                 }
             }
         }
-        self.camera(ground, action);
+        self.camera(ground, action, self.hunter.feet - previous);
         if self.hunter.hp != 0 {
             self.weapons(ground, action);
             self.progress(ground)?;
