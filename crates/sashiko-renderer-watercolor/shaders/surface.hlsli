@@ -23,6 +23,9 @@ struct Brush {
     float2 tremor : TEXCOORD3;
 #ifdef BATCHED
     nointerpolation float4 ink : TEXCOORD4;
+#ifdef CAMERA_DITHER
+    nointerpolation float coverage : TEXCOORD5;
+#endif
 #endif
 };
 

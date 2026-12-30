@@ -36,6 +36,9 @@ Brush main(float3 position : TEXCOORD0, float3 normal : TEXCOORD1,
     Brush result = {clip, world, n, uv, offset
 #ifdef BATCHED
         , paint.pigment
+#ifdef CAMERA_DITHER
+        , paint.controls.x
+#endif
 #endif
     };
     return result;

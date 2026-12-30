@@ -398,6 +398,13 @@ pub(super) async fn verify_instances(backend: Backend<'_>) -> PipelineResult<()>
                     },
                 )),
             )?
+            .with_dither(format, read, |p| {
+                if p.surface == ReflectionRole::Source {
+                    p.tint[3]
+                } else {
+                    1.
+                }
+            })?
             .with_indirect(light.clone())?
             .with_contact(
                 sashiko_renderer_watercolor::ContactProgram::import(format, read)?,
@@ -492,6 +499,87 @@ pub(super) async fn verify_instances(backend: Backend<'_>) -> PipelineResult<()>
     assert!(reference[42 * 192 + 60] > reference[42 * 192 + 132] + 0.05);
     let paged = driver.red(&view, &meshes, &paints, &copies).await?;
     assert_eq!(reference, paged);
+
+    // Read the full-resolution wash before paper filtering. Two panels
+    // share a draw. Moving the first must not move its screen mask or
+    // change any pixel on the second.
+    let mut raw = view;
+    raw.camera.base.settings.view = sashiko_renderer_watercolor::WatercolorView::Wash;
+    let mut pair = [copies[0], copies[65]];
+    let solid = driver.red(&raw, &meshes, &paints, &pair).await?;
+    pair[0].surface = ReflectionRole::Source;
+    assert_eq!(solid, driver.red(&raw, &meshes, &paints, &pair).await?);
+    // Exactly half of each 16x16 tile, anchored to the screen even
+    // when the mesh moves. The other panel stays opaque.
+    pair[0].tint[3] = 0.5;
+    let image = driver.red(&raw, &meshes, &paints, &pair).await?;
+    assert_eq!(image[42 * 192 + 132], solid[42 * 192 + 132]);
+    let mut shifted = pair;
+    shifted[0].transform = shifted[0].transform.with_translation([0.125, 0., 0.])?;
+    let moved = driver.red(&raw, &meshes, &paints, &shifted).await?;
+    for y in 30..54 {
+        for x in 44..76 {
+            let i = y * 192 + x;
+            assert_eq!(image[i] < 0.99, (x + y) % 2 == 0);
+            assert_eq!(image[i] < 0.99, moved[i] < 0.99);
+        }
+    }
+    pair[0].tint[3] = 1.;
+    assert_eq!(solid, driver.red(&raw, &meshes, &paints, &pair).await?);
+
+    // At zero coverage both the cast shadow and the reflected panel
+    // must match an otherwise identical camera-invisible source.
+    let mut reflected = view;
+    reflected.camera.base.settings.shadows = 1.;
+    reflected.camera.base.light.direction = [0., 1., 0.];
+    reflected.camera.base.light.center = [0., 1.5, 0.];
+    reflected.camera.base.light.radius = 5.;
+    reflected.camera.reflection = Some(PlanarReflection::new(
+        size,
+        ReflectionSettings {
+            center: [0., 1.5, 0.],
+            half_size: [4., 2.],
+            ..Default::default()
+        },
+        &[],
+        &[],
+    )?);
+    let mut panels = [objects[0], pair[0]];
+    panels[1].tint[3] = 0.;
+    let clear = driver.red(&reflected, &meshes, &paints, &panels).await?;
+    panels[1].camera_visible = false;
+    panels[1].tint[3] = 1.;
+    assert_eq!(
+        clear,
+        driver.red(&reflected, &meshes, &paints, &panels).await?
+    );
+    panels[1].surface = ReflectionRole::Excluded;
+    let unreflected = driver.red(&reflected, &meshes, &paints, &panels).await?;
+    assert!(
+        clear
+            .iter()
+            .zip(&unreflected)
+            .any(|(a, b)| (a - b).abs() > 0.01)
+    );
+
+    // Isolate the shadow on a matte receiver so specular reflection
+    // cannot hide a change in direct light.
+    reflected.camera.reflection = None;
+    reflected.camera.base.settings.view = sashiko_renderer_watercolor::WatercolorView::Shadows;
+    panels[0] = objects[2];
+    panels[0].surface = ReflectionRole::Excluded;
+    panels[0].camera_visible = true;
+    panels[1].surface = ReflectionRole::Source;
+    let shadow = driver.red(&reflected, &meshes, &paints, &panels).await?;
+    panels[1].camera_visible = true;
+    panels[1].tint[3] = 0.;
+    assert_eq!(
+        shadow,
+        driver.red(&reflected, &meshes, &paints, &panels).await?
+    );
+    panels[1].casts_shadow = false;
+    let bright = driver.red(&reflected, &meshes, &paints, &panels).await?;
+    assert!(shadow.iter().zip(&bright).any(|(a, b)| b - a > 0.1));
 
     let lit = light.replace(sashiko_renderer_watercolor::Indirect::default());
     let unlit = driver.red(&view, &meshes, &paints, &copies).await?;

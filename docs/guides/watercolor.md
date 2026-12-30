@@ -19,14 +19,14 @@ cargo xtask shaders watercolor --with-output
 cargo run --locked --release -p watercolor-lab --no-default-features --features vulkan -- vulkan --capture "$taskRun/flowers.png"
 ```
 
-水彩の 10 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
+水彩の 25 段（追加機能を含む）と共通の SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
 縮小用の `reduce.frag` と合成時の入力が加わったため、旧版の出力がある場合も再クックする。
 既定の `--backend native` は Vulkan と D3D12 を生成する。`vulkan`、`d3d12`、`webgpu` で
 一つ、`all` で全形式を選べる。`webgpu` 単独では [WGSL 変換](../development/shaders.md#webgpu-用-wgsl-の生成と検証)
 に必要な SPIR-V を一時領域で補える。
 別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
 `--with-output` では共通の SDR 出力もクックする。WebGPU では Lab が花の変形に使う
-`skin.comp.wgsl` も含む。水彩の 10 段だけが必要なら `--with-output` を省ける。
+`skin.comp.wgsl` も含む。水彩の 25 段だけが必要なら `--with-output` を省ける。
 `cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
 
 <a id="watercolor-webgpu"></a>
@@ -401,6 +401,30 @@ group_opaque() は同じ深度に異なる色を重ねない場面用。順番�
 まとめ描きでは個体の入力位置、材質の世代、色と変換を参照して、前回と同じ描画定数を再利用する。
 影行列が変わると投影定数を再計算する。整列する場合、キーの変わった個体だけを並べ直す。
 領域は初期化時の個体上限に従って確保する。フレームをまたぐ Graph への参照は持たない。
+
+<a id="watercolor-dither"></a>
+
+### 個体ごとのディザ抜き
+
+まとめ描きの主カメラで、個体ごとに残す画素の割合を指定できる。
+例えば個体の拡張データに `coverage: f32` を持たせた場合は次のように登録する。
+近くの影を使う場合は `with_detail` を先に呼ぶ。
+
+```rust,ignore
+let pipeline = pipeline.with_dither(format, read, |obj| obj.surface.coverage)?;
+```
+
+0 で全画素を抜き、0.5 で半分、1 で全画素を残す。範囲外は 0〜1 に収め、NaN は 1 として扱う。
+16×16 の Bayer 配列を画面に固定し、同じ画素では個体をまたいで同じしきい値を使う。
+抜いた画素には深度も書かない。影、平面反射の反射元と受け面には適用しない。
+後段のにじみや紙の凹凸で、最終画像の点の濃さは変わり得る。
+
+`dither.vert` と、通常は `dither.frag`、近くの影には `ditherDetail.frag`、
+その照明検査には `ditherInspect.frag` を追加で配布する。
+登録しなければ追加の読み込みも個体ごとの処理もない。
+登録時は個体ページの `controls.x` に被覆率を毎回書き、希釈には元の描画定数を使う。
+被覆率による描画の分割はない。カメラに表示する個体がすべて不透明なら通常の塗りを使う。
+[実機での照合と予約量の検査](../verification/renderer.md#watercolor-dither)も参照。
 
 ## 近くの影を細かくする
 

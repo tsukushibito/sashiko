@@ -544,7 +544,7 @@ fn paint<E: 'static, const ACTIVE: bool>(
     let data = ViewData::pack(camera, size, *shadow_side)?;
     let points = &camera.points;
     let plain = pages.is_none() && !ACTIVE && points.is_empty();
-    let (program, desc) = if plain {
+    let (mut program, desc) = if plain {
         (&programs.wash, BUFFER)
     } else {
         (&programs.points, EXTENDED)
@@ -579,6 +579,11 @@ fn paint<E: 'static, const ACTIVE: bool>(
             page.contact.is_some(),
             &mut page.bytes,
         )?;
+        if let Some(select) = renderer.coverage
+            && page.order.dither(scene.objects, select, &mut page.bytes)
+        {
+            program = &programs.wash;
+        }
     }
     let payload = if let Some(page) = pages.as_deref_mut() {
         let buffer = g.buffer(INSTANCES, page.desc())?;

@@ -48,7 +48,7 @@ pub struct WatercolorPipeline<E = ()> {
     pub(crate) neutral: Option<ControlMap>,
     pub(crate) casts: Vec<RasterDraw>,
     pub(crate) washes: Vec<RasterDraw>,
-    marker: PhantomData<fn() -> E>,
+    pub(crate) coverage: Option<fn(&Instance<E>) -> f32>,
 }
 
 impl<E> WatercolorPipeline<E> {
@@ -72,7 +72,7 @@ impl<E> WatercolorPipeline<E> {
             neutral: None,
             casts,
             washes,
-            marker: PhantomData,
+            coverage: None,
         })
     }
 }
@@ -224,6 +224,24 @@ pub struct BatchPipeline<E> {
     pages: passes::Pages,
 }
 impl<E> BatchPipeline<E> {
+    /// Select the fraction of camera pixels kept per instance (0 to 1,
+    /// clamped, NaN is opaque). Call after any `with_detail` setup.
+    /// All surfaces share a screen-fixed 16×16 Bayer pattern. Shadow maps,
+    /// reflected sources and the reflecting surface remain intact.
+    pub fn with_dither(
+        mut self,
+        format: sashiko_renderer::core::program::ShaderFormat,
+        read: impl FnMut(&str) -> PipelineResult<Vec<u8>>,
+        coverage: fn(&Instance<E>) -> f32,
+    ) -> PipelineResult<Self> {
+        // Batching always uses points. Reuse the other prepared wash slot
+        // for the matching variant, keeping the original for opaque views.
+        self.inner.base.programs.wash =
+            crate::programs::dither(format, read, self.pages.detail.as_deref())?;
+        self.inner.base.coverage = Some(coverage);
+        Ok(self)
+    }
+
     /// Apply contact shading after paper. Positive instance tint alpha
     /// opts into receiving. The planar surface and clear color never receive.
     /// Radius is in world units and attenuation is a fraction per channel.
@@ -299,12 +317,16 @@ impl<E> BatchPipeline<E> {
         programs: crate::DetailPrograms,
         config: std::rc::Rc<std::cell::Cell<crate::NearShadow>>,
     ) -> PipelineResult<Self> {
+        if self.inner.base.coverage.is_some() {
+            return Err("configure detail before dither".into());
+        }
         let mut draws = Vec::new();
         draws.try_reserve_exact(self.inner.base.limit)?;
         self.pages.detail = Some(Box::new(crate::detail::Detail {
             config,
             draws,
             program: programs.cast,
+            inspection: programs.inspection,
         }));
         self.inner.base.programs.points = programs.wash;
         self.inner.plane.set_batch_program(programs.mirror);

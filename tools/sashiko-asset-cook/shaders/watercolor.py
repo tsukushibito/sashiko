@@ -44,6 +44,10 @@ ABI = {
 
 ABI["contactPaper.frag"] = ABI["paper.frag"]
 ABI["inspect.frag"] = ABI["detail.frag"]
+DITHER = {"dither.vert": "batch.vert", "dither.frag": "batch.frag",
+          "ditherDetail.frag": "detail.frag", "ditherInspect.frag": "inspect.frag"}
+for stage, base in DITHER.items():
+    ABI[stage] = ABI[base]
 
 
 def sources():
@@ -110,6 +114,8 @@ def compile_stage(sdk, name, backend, work, report):
 
 def check_layout(name, backend, text):
     expected = sorted(ABI[name])
+    dither = name in DITHER
+    name = DITHER.get(name, name)
     extended_paper = name == "contactPaper.frag"
     name = "paper.frag" if extended_paper else name
     name = {"inspect.frag": "detail.frag"}.get(name, name)
@@ -126,6 +132,8 @@ def check_layout(name, backend, text):
     brush = ("vec3", "vec3", "vec2", "vec2")
     if batched:
         brush += ("vec4",)
+    if dither:
+        brush += ("float",)
     inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush, "points.frag": brush,
               "mirror.frag": brush, "water.frag": brush}.get(name, ())
     if name.endswith(".vert"):
@@ -193,7 +201,7 @@ def check_layout(name, backend, text):
         head = text.split("; shader hash:", 1)[0]
         for section, interface in zip(head.split("; Output signature:"), (inputs, outputs), strict=True):
             slots = re.findall(r"^; (?:TEXCOORD|SV_Target)\s+(\d+)\s+([xyzw]+)\s+", section, re.M)
-            if [(int(i), f"vec{len(mask)}") for i, mask in slots] != list(enumerate(interface)):
+            if [(int(i), "float" if len(mask) == 1 else f"vec{len(mask)}") for i, mask in slots] != list(enumerate(interface)):
                 raise ValueError(f"{name}: unexpected DXIL interface")
     if sorted(registers) != expected:
         raise ValueError(f"{name}: unexpected {backend} bindings: {registers}")

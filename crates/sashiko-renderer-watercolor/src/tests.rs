@@ -92,6 +92,68 @@ fn reviewed_wgsl_keeps_manual_depth_and_inline_parameters() {
     }
 }
 
+#[cfg(feature = "webgpu")]
+#[test]
+#[ignore = "cargo xtask shaders watercolor --backend webgpu"]
+fn dither_variants_share_the_original_graph_budget() -> sashiko_renderer::PipelineResult<()> {
+    use sashiko_renderer::pipeline::ViewPipeline;
+    use std::num::NonZeroUsize;
+    let format = ShaderFormat::Wgsl;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("cooked/webgpu");
+    let read =
+        |name: &str| -> sashiko_renderer::PipelineResult<_> { Ok(std::fs::read(root.join(name))?) };
+    let ordinary = |name: &str| {
+        assert!(!name.starts_with("dither"));
+        read(name)
+    };
+    let budget = |pipeline: &BatchPipeline<()>| {
+        let mut prep = Preparation::new(NonZeroUsize::MIN);
+        pipeline
+            .reserve(&mut prep, [192, 96], NonZeroUsize::MIN)
+            .unwrap();
+        prep.graph_requirements()
+    };
+    for fragment in ["dither.frag", "ditherDetail.frag", "ditherInspect.frag"] {
+        let mut pipeline = PlanarPipeline::new(
+            WatercolorPipeline::new(WatercolorPrograms::import(format, ordinary)?, 66, 128)?,
+            PlanarPrograms::import(format, ordinary)?,
+            &[[96, 48]],
+            2,
+            1,
+            |_| ReflectionRole::Excluded,
+        )?
+        .batched(BatchPrograms::import(format, ordinary)?)?;
+        if fragment != "dither.frag" {
+            let mut detail = DetailPrograms::import(format, ordinary)?;
+            if fragment == "ditherInspect.frag" {
+                detail = detail.inspection(format, ordinary)?;
+            }
+            pipeline = pipeline.with_detail(
+                detail,
+                std::rc::Rc::new(std::cell::Cell::new(NearShadow {
+                    center: [0.; 3],
+                    radius: 2.,
+                    blur: 0.14,
+                    transition: 0.5,
+                })),
+            )?;
+        }
+        let before = budget(&pipeline);
+        let mut requested = Vec::new();
+        let masked = pipeline.with_dither(
+            format,
+            |name| {
+                requested.push(name.to_owned());
+                read(name)
+            },
+            |_| 0.5,
+        )?;
+        assert_eq!(requested, ["dither.vert.wgsl", &format!("{fragment}.wgsl")]);
+        assert_eq!(budget(&masked), before);
+    }
+    Ok(())
+}
+
 #[test]
 fn artist_controls_reject_nonfinite_and_invalid_values() {
     let mut view = camera();

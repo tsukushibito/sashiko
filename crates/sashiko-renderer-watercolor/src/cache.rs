@@ -89,6 +89,29 @@ impl Cache {
     pub fn paint(&self, at: usize) -> Result<RasterConstants, GraphError> {
         RasterConstants::new(&self.records[self.order[at]].words[..32])
     }
+    // Overlay controls.x in page order, including cache hits. Dilution
+    // still comes from the original draw constants returned by paint().
+    pub fn dither<E>(
+        &self,
+        objects: &[sashiko_renderer::instance::Instance<E>],
+        select: fn(&sashiko_renderer::instance::Instance<E>) -> f32,
+        bytes: &mut [u8],
+    ) -> bool {
+        let mut active = false;
+        for (&index, record) in self.order.iter().zip(bytes.as_chunks_mut::<192>().0) {
+            let obj = &objects[index];
+            let keep = select(obj);
+            let keep = if keep.is_nan() {
+                1.
+            } else {
+                keep.clamp(0., 1.)
+            };
+            active |= obj.camera_visible && keep < 1.;
+            record[112..116].copy_from_slice(&keep.to_le_bytes());
+        }
+        active
+    }
+
     pub fn refresh<E>(
         &mut self,
         scene: &Geometry<'_, E, WatercolorMaterials>,
@@ -186,13 +209,16 @@ mod tests {
         let mesh = meshes.create(MeshData::surface(&vertices, &[0, 2, 1])?)?;
         let mut materials = WatercolorMaterials::default();
         let slot = materials.insert(crate::WatercolorMaterial::new([1.; 3]));
-        let mut objs = [Instance::<()>::new(mesh, slot); 4];
+        let mut objs = [Instance::<f32>::new(mesh, slot); 4];
         let mut view = ViewData {
             bytes: [0; frame::VIEW_BYTES],
             shadow: IDENTITY,
         };
         let mut cache = Cache::new(4)?;
         let mut bytes = [0; 4 * 192];
+        for (obj, keep) in objs.iter_mut().zip([1., 0.25, -1., f32::NAN]) {
+            obj.surface = keep;
+        }
         for i in 0..7 {
             if i == 2 {
                 objs[2].camera_visible = false;
@@ -213,7 +239,12 @@ mod tests {
             if i >= 2 && n == 4 {
                 assert_eq!(cache.order, [2, 0, 1, 3]);
             }
+            // Original pages are untouched unless the pipeline opts in.
+            let mut upload = bytes;
+            assert!(cache.dither(scene.objects, |obj| obj.surface, &mut upload));
             for (at, &id) in cache.order.iter().enumerate() {
+                let keep: f32 = [1., 0.25, 0., 1.][id];
+                assert_eq!(upload[192 * at + 112..192 * at + 116], keep.to_le_bytes());
                 let obj = &objs[id];
                 let expected = frame::paint(obj, materials.get(slot)?)?;
                 assert_eq!(cache.paint(at)?.words(), expected.words());
@@ -223,6 +254,15 @@ mod tests {
                     assert_eq!(bytes[from..from + 4], w.to_le_bytes());
                 }
             }
+            assert!(!cache.dither(scene.objects, |_| 2., &mut upload));
+            assert!(
+                upload
+                    .as_chunks::<192>()
+                    .0
+                    .iter()
+                    .take(n)
+                    .all(|r| r[112..116] == 1_f32.to_le_bytes())
+            );
         }
         Ok(())
     }

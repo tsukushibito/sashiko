@@ -366,6 +366,7 @@ const DETAIL_MIRROR: RasterProgramDescriptor<'static> = RasterProgramDescriptor 
 };
 /// A second, texel-aligned orthographic depth map.
 pub struct DetailPrograms {
+    pub(crate) inspection: bool,
     pub(crate) cast: ManagedRasterProgram,
     pub(crate) wash: ManagedRasterProgram,
     pub(crate) mirror: ManagedRasterProgram,
@@ -377,6 +378,7 @@ impl DetailPrograms {
         format: ShaderFormat,
         mut read: impl FnMut(&str) -> PipelineResult<Vec<u8>>,
     ) -> PipelineResult<Self> {
+        self.inspection = true;
         self.wash = stages(format, &mut read, |build| {
             build(DETAIL, Some("batch.vert"), Some("inspect.frag"), &[(0, 4)])
         })?;
@@ -388,6 +390,7 @@ impl DetailPrograms {
     ) -> PipelineResult<Self> {
         stages(format, &mut read, |build| {
             Ok(Self {
+                inspection: false,
                 cast: build(CAST, Some("near.vert"), None, &[])?,
                 wash: build(DETAIL, Some("batch.vert"), Some("detail.frag"), &[(0, 4)])?,
                 mirror: build(
@@ -399,6 +402,21 @@ impl DetailPrograms {
             })
         })
     }
+}
+
+pub(crate) fn dither(
+    format: ShaderFormat,
+    read: impl FnMut(&str) -> PipelineResult<Vec<u8>>,
+    detail: Option<&crate::detail::Detail>,
+) -> PipelineResult<ManagedRasterProgram> {
+    let (layout, fragment) = match detail {
+        None => (BATCH, "dither.frag"),
+        Some(d) if d.inspection => (DETAIL, "ditherInspect.frag"),
+        Some(_) => (DETAIL, "ditherDetail.frag"),
+    };
+    stages(format, read, |build| {
+        build(layout, Some("dither.vert"), Some(fragment), &[(0, 4)])
+    })
 }
 
 /// Optional instance pages for opaque geometry and its reflection.
@@ -583,7 +601,8 @@ fn stages<T>(
         };
         // SAFETY: Only the fixed pairings above can reach here. Batched
         // vertices clamp the page-relative index to 63 before reading
-        // twelve float4s per instance, and forward a flat pigment. All
+        // twelve float4s per instance, and forward flat pigment and
+        // optional coverage. The camera may discard by pixel rank. All
         // formats are pinned by stage, reviewed against these layouts and
         // the core fullscreen or SurfaceVertex inputs. The extended view has 48 additional
         // float4s. The two planar programs add a second uniform with

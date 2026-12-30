@@ -88,7 +88,23 @@ struct Wash {
     float4 mask : SV_Target1;
 };
 
+#ifdef CAMERA_DITHER
+// All layers share a screen-space Bayer threshold so that overlapping
+// polygons cannot fill each other's holes.
+float screenRank(uint2 p) {
+    uint rank = 0;
+    [unroll] for (uint bit = 0; bit < 4; ++bit) {
+        uint2 b = (p >> bit) & 1u;
+        rank = rank * 4u + (b.x ^ b.y) * 2u + b.y;
+    }
+    return (float(rank) + 0.5) / 256.0;
+}
+#endif
+
 Wash main(Brush input) {
+#ifdef CAMERA_DITHER
+    if (screenRank(uint2(input.clip.xy)) >= input.coverage) discard;
+#endif
     float4 mask = controls.SampleLevel(repeatUV, input.uv, 0);
     float wet = wetness(mask.b);
     float3 n = unitVector(input.normal);

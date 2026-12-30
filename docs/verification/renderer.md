@@ -11,6 +11,34 @@
 [花の静物](../guides/watercolor.md)を Windows x64、Core i5-14600KF、GeForce RTX 3060 12 GB、
 ドライバー 610.88 で検証した。PBR との比較には同じメッシュ、ポーズ、光の向き、カメラを使った。
 
+<a id="watercolor-dither"></a>
+
+### 個体ごとのディザ抜き
+
+`sashiko-o8my`。[まとめ描きの被覆率](../guides/watercolor.md#watercolor-dither)を
+[二枚の板を使った試験](../../verification/scenes/watercolor/src/studio/tests/views/reflected.rs)で確認した。
+Vulkan と D3D12 は開発検証を有効にし、終了時まで検証エラーはなかった。
+WebGPU は Playwright 1.65.0 で Chrome 159.0.8154.108 と Edge 159.0.4402.78 を起動し、
+両方で NVIDIA Ampere アダプターを使った。
+
+- 192×96 の下塗りで被覆率を 1 から 0.5 に変更した。板の内側の 32×24 画素で、
+  座標の和が偶数の 384 画素だけが残った。板を移動しても同じ位置が残り、隣の板の標本値は不変だった。
+  1 に戻したときは下塗りの赤成分が全画素で元に戻った。
+- 被覆率 0 とカメラだけに非表示の個体で、反射と投影した影の赤成分がそれぞれ一致した。
+  反射元から除外した場合と影を落とさない場合には差が出た。
+- `19ea4478` と比べ、既存 21 段の SPIR-V、DXIL、WGSL は全 63 ファイルの SHA-256 が一致した。
+  [取り込み試験](../../crates/sashiko-renderer-watercolor/src/tests.rs)では未登録時に追加の段を読まず、
+  通常、近くの影、照明検査のいずれも登録前後で Graph の予約量が一致した。
+  登録時は被覆率の取得と書き込みがある。処理時間の差は測っていない。
+- PBR 比較を含まない Lab の通常配布は共通の 3 段を含めて WGSL が 24 段で、
+  ディザ用の段は含まない。開発検証時だけ画素試験用に 2 段を加えた。
+  Chrome で両構成の描画結果 20 枚が PNG ファイル単位で一致した（操作画面全体の画像を除く）。
+
+再現には `cargo xtask shaders watercolor --backend all --with-output` と、同じ引数に
+`--verify` を付けた照合を行う。ネイティブは[実機試験](../guides/watercolor.md#watercolor-measure)の
+`instance_tint_and_transform_cross_a_page`、ブラウザーは[開発検証付きの画素試験](../guides/watercolor.md#watercolor-webgpu)を使う。
+取り込みと予約量は `cargo test --locked --lib -p sashiko-renderer-watercolor --features webgpu -- --include-ignored` で調べる。
+
 ### 輪郭とにじみの回帰試験
 
 基準は `eec13ee6`。[手順](../guides/watercolor.md#watercolor-measure)の実機試験に
@@ -110,9 +138,9 @@ Vulkan のコア・同期検証と D3D12 のデバッグレイヤー・GPU 検�
 `sashiko-w5tu`、`sashiko-n59y`。[ブラウザー用の手順](../guides/watercolor.md#watercolor-webgpu)で
 上記と同じ Windows 機を使った。Chrome 159.0.8154.108 と Edge 159.0.4402.78 で
 Lab が取得したアダプターはどちらも NVIDIA Ampere で、フォールバックは無効だった。
-水彩の 7 段は既存の SPIR-V 変換と Naga の検査を通った。
+当時の水彩の 7 段は既存の SPIR-V 変換と Naga の検査を通った。
 WebGPU 専用の変換規則を追加せず、ネイティブ 14 段の承認値を維持した。
-配布する WGSL は共通の SDR 出力 2 段とスキニング 1 段を含め水彩単独で 10 段、
+当時配布した WGSL は共通の SDR 出力 2 段とスキニング 1 段を含め水彩単独で 10 段、
 Forward+ 比較ありで 33 段。
 
 #### 画素の一致と許容差

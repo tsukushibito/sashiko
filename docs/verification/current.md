@@ -123,7 +123,7 @@ Windows x64 で[ゲームの手順](../../examples/rainbound-hart/README.md#ソ�
 
 現在の描画方式は Forward+ と Visibility Buffer です。各検証記録で Forward 単独と Deferred を挙げている箇所は、廃止前にそれらの方式で得た測定値です。
 
-- **水彩**　[画面更新の共通化後](renderer.md#browser-host-results)も、Chrome と Edge で水彩単独の 20 枚、PBR 比較ありの 23 枚が変更前と一致しました。RTX 3060 の Chrome でフル HD・FXAA 有効の水彩を各 3,000 枚再生し、ローカル配信では毎秒 57.22 回の更新に対して 57.05 枚、単一 HTML では 57.62 回に対して 57.58 枚を提出しました。[外部ループからの駆動](renderer.md#自動更新と外部ループ)では毎秒 59.995〜60.002 枚を提出しました。モニターでの表示時刻は未測定です。
+- **水彩**　[個体ごとのディザ抜き](renderer.md#watercolor-dither)で、画面に固定した点の位置と、影・反射が保たれることを Vulkan、D3D12、WebGPU で確認しました。[画面更新の共通化後](renderer.md#browser-host-results)も、Chrome と Edge で水彩単独の 20 枚、PBR 比較ありの 23 枚が変更前と一致しました。RTX 3060 の Chrome でフル HD・FXAA 有効の水彩を各 3,000 枚再生し、ローカル配信では毎秒 57.22 回の更新に対して 57.05 枚、単一 HTML では 57.62 回に対して 57.58 枚を提出しました。[外部ループからの駆動](renderer.md#自動更新と外部ループ)では毎秒 59.995〜60.002 枚を提出しました。モニターでの表示時刻は未測定です。
 
 - **合成材質**　[固定視点の色・深度と事前クック](renderer.md#合成材質の評価)を Vulkan、D3D12、Chrome の WebGPU で確認しました。ネイティブの両方式は移行前後で 128 ファイルが一致しました。ブラウザーは Forward+ で塗装材質の画像と値を差し替え、CPU 参照と照合しています。
 

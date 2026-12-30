@@ -27,13 +27,15 @@ def read(path, digest):
     return data.decode("utf-8")
 
 
-def shaders(output, compare):
+def shaders(output, compare, validation):
     subprocess.run([sys.executable, "-B", ROOT / "xtask/shaders/cook_watercolor.py",
                     "--backend", "webgpu", "--with-output", "--verify"], cwd=ROOT, check=True)
     review = ROOT / "crates/sashiko-renderer-watercolor/shaders.sha256"
+    # Only the development pixel test draws dithered instances.
+    dither = {"dither.vert.wgsl", "ditherDetail.frag.wgsl"} if validation else set()
     stages = {name: read(SHADERS / name, digest)
               for digest, name in map(str.split, review.read_text().splitlines())
-              if name.endswith(".wgsl")}
+              if name.endswith(".wgsl") and (not name.startswith("dither") or name in dither)}
     standard = json.loads((ROOT / "crates/sashiko-renderer-pbr/src/shader_assets/webgpu-manifest.json")
                           .read_bytes())["standard_modules"]
     for module in ("output/sdr.frag", "output/sdr_fxaa.frag", "skin.comp"):
@@ -59,7 +61,7 @@ def shaders(output, compare):
 
 
 def build(args, site):
-    stages = shaders(args.output, args.pbr_compare)
+    stages = shaders(args.output, args.pbr_compare, args.development_validation)
     features = ["webgpu"]
     for feature in ("pbr-compare", "development-validation", "memory-profiling"):
         if getattr(args, feature.replace("-", "_")):

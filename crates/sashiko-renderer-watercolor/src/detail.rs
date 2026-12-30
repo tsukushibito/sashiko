@@ -18,6 +18,7 @@ pub struct NearShadow {
     pub transition: f32,
 }
 pub(crate) struct Detail {
+    pub inspection: bool,
     pub config: Rc<Cell<NearShadow>>,
     pub program: ManagedRasterProgram,
     pub draws: Vec<RasterDraw>,
