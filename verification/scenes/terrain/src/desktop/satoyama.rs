@@ -213,7 +213,8 @@ impl View {
             Self::Footbridge => (site(179., -46., 1.64)?, Vec3::new(179., 5.58, -68.)),
             Self::Confluence => (Vec3::new(208., 22., -63.), Vec3::new(220., 6.4, -81.)),
             Self::Tributary => (site(219.5, -122., 2.)?, Vec3::new(214., 17., -132.)),
-            Self::Switchback => (Vec3::new(174., 33., -165.), Vec3::new(158., 26., -196.)),
+            // Clear the near oak crown and keep the talus and both turns in view.
+            Self::Switchback => (Vec3::new(171.5, 37., -170.), Vec3::new(161., 25., -194.)),
             Self::GranitePass => (site(105., -235., 1.64)?, Vec3::new(130., 59., -215.)),
             Self::Lookout => {
                 let [x, z] = lab::satoyama::valley::climb::LOOKOUT;

@@ -9,6 +9,7 @@ mod rehearsal;
 #[cfg(test)]
 mod tests;
 mod trail;
+mod trek;
 
 use game::Game;
 use sashiko::{
@@ -37,6 +38,9 @@ fn main() -> Result<()> {
     let mut mute = false;
     let mut no_splash = false;
     let mut shots = None;
+    let mut intervals = None;
+    let mut trek = false;
+    let mut every = None;
     while let Some(key) = args.next() {
         match key.to_str() {
             Some("--assets") => {
@@ -45,12 +49,24 @@ fn main() -> Result<()> {
                 ))
             }
             Some("--check") => check = true,
+            Some("--trek") => trek = true,
+            Some("--every") => {
+                every = Some(
+                    args.next()
+                        .ok_or("missing interval in ticks")?
+                        .to_string_lossy()
+                        .parse::<NonZeroU32>()?,
+                );
+            }
             Some("--demo") => demo = true,
             Some("--mute") => mute = true,
             Some("--no-splash") => no_splash = true,
             Some("--vulkan") => vulkan = true,
             Some("--shots") => {
                 shots = Some(PathBuf::from(args.next().ok_or("missing shots directory")?))
+            }
+            Some("--frame-intervals") => {
+                intervals = Some(PathBuf::from(args.next().ok_or("missing intervals file")?))
             }
             Some("--help" | "-h") => {
                 help();
@@ -59,8 +75,14 @@ fn main() -> Result<()> {
             _ => return Err(format!("unknown argument: {}", key.to_string_lossy()).into()),
         }
     }
-    if check && (demo || shots.is_some() || vulkan || mute || no_splash) {
-        return Err("--check runs without a window. Use it alone with --assets.".into());
+    if check && (demo || shots.is_some() || intervals.is_some() || vulkan || mute || no_splash) {
+        return Err("--check runs without a window. Use --assets and optionally --trek.".into());
+    }
+    if every.is_some() && (!trek || shots.is_none()) {
+        return Err("--every requires --trek --shots <new directory>".into());
+    }
+    if intervals.is_some() && (!(demo || trek) || shots.is_some()) {
+        return Err("--frame-intervals requires --demo or --trek without --shots".into());
     }
     let bundled = std::env::current_exe()?.with_file_name("assets");
     let Some(assets) = assets.or_else(|| {
@@ -69,7 +91,7 @@ fn main() -> Result<()> {
             .is_file()
             .then_some(bundled)
     }) else {
-        if check || demo || shots.is_some() || vulkan || mute || no_splash {
+        if check || demo || trek || shots.is_some() || vulkan || mute || no_splash {
             return Err("supply --assets with the Satoyama Valley player directory".into());
         }
         #[cfg(all(windows, feature = "native"))]
@@ -80,11 +102,11 @@ fn main() -> Result<()> {
                 "The Rainbound Hart • control rehearsal on a flat test surface, no Satoyama assets"
             );
             let floor = rehearsal::CLEAR;
-            return pilot::check(App::new(Game::new(&floor)?, RATE), &floor);
+            return pilot::check(App::new(Game::new(&floor)?, RATE), &floor, None);
         }
     };
     #[cfg(all(windows, feature = "native"))]
-    let startup = if !check && !demo && shots.is_none() {
+    let startup = if !check && !demo && !trek && shots.is_none() {
         use sashiko::window::{LoadingScreen, Startup, StartupOptions};
         Some(Startup::begin(
             "雨を曳く鹿   /   The Rainbound Hart",
@@ -121,8 +143,18 @@ fn main() -> Result<()> {
             "雨を曳く鹿 / The Rainbound Hart • Satoyama {}",
             terrain.revision
         );
+        let trek = if trek {
+            let path = ground
+                .scene
+                .tracks
+                .get("saddle")
+                .ok_or("missing saddle trail, rebuild the valley with --valley --publish")?;
+            Some(trek::Trek::new(&app.game, &ground, &path.path)?)
+        } else {
+            None
+        };
         if check {
-            return pilot::check(app, &ground);
+            return pilot::check(app, &ground, trek);
         }
         #[cfg(all(windows, feature = "native"))]
         return play::run(
@@ -135,7 +167,10 @@ fn main() -> Result<()> {
                 vulkan,
                 mute,
                 demo,
+                trek,
+                every: every.unwrap_or(RATE),
                 shots,
+                intervals,
             },
         );
         #[cfg(not(all(windows, feature = "native")))]
@@ -153,6 +188,8 @@ fn help() {
         "雨を曳く鹿 / The Rainbound Hart
     cargo sashiko --project examples/rainbound-hart cook --output <directory>
     cargo sashiko --project examples/rainbound-hart run --assets <directory>/valley/player
-    Options after --    --check  |  [--vulkan] [--mute] [--no-splash] [--demo] [--shots <new directory>]"
+    Options after --    [--trek] [--check | [--vulkan] [--mute] [--no-splash] [--demo] [--shots <new directory>]]
+    --trek goes up to the saddle and returns to the village. With --shots, use --every N to save a picture every N ticks (default 60).
+    With --demo or --trek, use --frame-intervals <new file> without --shots for a JSON array of presentation intervals in ms."
     );
 }

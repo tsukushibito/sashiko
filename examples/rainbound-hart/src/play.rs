@@ -6,7 +6,7 @@ mod models;
 mod shots;
 
 use super::{Game, Result, pilot};
-use crate::{combat::Motion, trail::Chapter};
+use crate::{combat::Motion, trail::Chapter, trek::Trek};
 use sashiko::{
     App,
     environment::{Environment, Keyframe, SECOND, Snapshot, Time, Weather},
@@ -49,7 +49,10 @@ pub struct Options {
     pub vulkan: bool,
     pub mute: bool,
     pub demo: bool,
+    pub trek: Option<Trek>,
+    pub every: std::num::NonZeroU32,
     pub shots: Option<PathBuf>,
+    pub intervals: Option<PathBuf>,
 }
 
 fn weather(climate: Climate, wet: f32) -> Weather {
@@ -89,6 +92,34 @@ fn camera(g: &Game) -> Lens {
     Lens::new(g.view.eye, g.view.yaw, g.view.pitch)
 }
 
+// The two tors hide the morning sun even when much of the frame is
+// bright sky. The foot of the cut and the upper switchbacks are stacked:
+// keep their height ranges separate, easing across the approach to each.
+fn shade(world: &mut TerrainRenderer) -> Result<()> {
+    use sashiko_renderer_pbr::passes::post::{PostProcessProfile, PostProcessVolume, VolumeShape};
+    let base = world.post.camera([0.; 3]).settings();
+    let zones = [
+        ([149., 14., -172.], [4.5, 2., 7.], 1.08),
+        ([159., 25., -190.], [14., 6., 6.], 0.74),
+        ([158., 33., -202.], [9., 4., 3.], 0.66),
+        ([174., 41., -221.], [2., 1.5, 1.5], 0.4),
+        ([108., 55., -204.], [1.5, 3., 4.5], 0.26),
+    ]
+    .into_iter()
+    .map(|(center, half_extent, extra)| PostProcessVolume {
+        center,
+        shape: VolumeShape::Box { half_extent },
+        blend: 9.,
+        priority: 0,
+        grade: None,
+        compensation_ev: Some(base.compensation_ev + extra),
+        bloom: None,
+    })
+    .collect();
+    world.post = PostProcessProfile::new(base, zones)?;
+    Ok(())
+}
+
 pub fn run(
     assets: &Path,
     terrain: &TerrainAsset,
@@ -101,8 +132,12 @@ pub fn run(
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
-    let automated = options.demo || options.shots.is_some();
-    let shots = options.shots.map(shots::Gallery::new).transpose()?;
+    let automated = options.demo || options.shots.is_some() || options.trek.is_some();
+    let intervals = options.intervals.map(shots::Intervals::new).transpose()?;
+    let shots = options
+        .shots
+        .map(|dir| shots::Gallery::new(dir, options.trek.as_ref().map(|_| options.every)))
+        .transpose()?;
     let climate = Climate(ground.scene.daylight);
     let sky = Sky {
         climate,
@@ -166,6 +201,7 @@ pub fn run(
         content,
         models::Models::prepare,
     )?;
+    shade(&mut world)?;
     let prefix = world.objects.len();
     let ui = hud::Hud::new(&mut renderer)?;
     let foley = world
@@ -185,7 +221,9 @@ pub fn run(
         prefix,
         ui,
         foley,
+        trek: options.trek,
         shots,
+        intervals,
         automated,
         window,
         exit: host.input().exit.clone(),
@@ -215,7 +253,9 @@ struct Session {
     prefix: usize,
     ui: hud::Hud,
     foley: Option<foley::Foley>,
+    trek: Option<Trek>,
     shots: Option<shots::Gallery>,
+    intervals: Option<shots::Intervals>,
     shot: Option<PathBuf>,
     automated: bool,
     window: Arc<NativeWindow>,
@@ -245,7 +285,7 @@ impl Session {
 
     fn advance(&mut self, input: &mut input::Controls, elapsed: Duration) -> Result<(bool, bool)> {
         self.paused = input.paused && !self.automated;
-        self.clean = input.clean && !self.paused;
+        self.clean = (input.clean && !self.paused) || (self.trek.is_some() && self.shots.is_some());
         self.capture_mouse(input.active && !self.paused && !self.automated);
         if !self.automated && std::mem::take(&mut input.cancel_draw) {
             self.app.game.hunter.draw = 0;
@@ -262,15 +302,22 @@ impl Session {
         };
         let mut cut = false;
         for _ in 0..steps {
-            let action = if self.automated {
+            let action = if let Some(trek) = &mut self.trek {
+                trek.input(&self.app.game)
+            } else if self.automated {
                 pilot::input(&self.app.game)
             } else {
                 input.take()
             };
             cut |= action.retry;
             let tick = self.app.game.ticks;
+            let old = self.app.game.hunter.feet;
+            let eye = self.app.game.view.eye;
             self.app
                 .try_advance(1, |_, _| action, |g, a| g.step(&self.world.ground, a))?;
+            if let Some(trek) = &mut self.trek {
+                trek.observe(&self.app.game, old, eye, &self.world.ground)?;
+            }
             if tick != self.app.game.ticks
                 && let Some(effects) = &mut self.foley
             {
@@ -282,7 +329,7 @@ impl Session {
             }
             if self.automated {
                 pilot::validate(&self.app.game)?;
-                if pilot::finished(&self.app.game) {
+                if self.finished() {
                     break;
                 }
             }
@@ -290,7 +337,15 @@ impl Session {
         Ok((cut, steps > 0 && self.app.game.hunter.hp != 0))
     }
 
+    fn finished(&self) -> bool {
+        self.trek.as_ref().map_or_else(
+            || pilot::finished(&self.app.game),
+            |t| t.finished(&self.app.game),
+        )
+    }
+
     fn finish(mut self) -> Result<()> {
+        let finished = self.finished();
         #[cfg(feature = "memory-profiling")]
         self.memory.finish();
         let mut runtime = self.renderer.into_runtime()?;
@@ -314,7 +369,7 @@ impl Session {
             self.world.weather.rain_impacts
         );
         if self.automated {
-            if !pilot::finished(game) {
+            if !finished {
                 return Err("the demonstration was interrupted before the ending".into());
             }
             println!("Rain in the meadow • {} contacts", self.contacts);
@@ -324,6 +379,15 @@ impl Session {
         }
         if let Some(gallery) = self.shots {
             gallery.complete(game)?;
+        }
+        if let Some(t) = self.trek {
+            if self.frames != game.ticks {
+                return Err("the trek must present each simulation tick".into());
+            }
+            t.verify(game)?;
+        }
+        if let Some(intervals) = self.intervals {
+            intervals.finish(game.ticks)?;
         }
         Ok(())
     }
@@ -368,7 +432,13 @@ impl WindowGame<input::Controls> for Session {
         #[cfg(feature = "memory-profiling")]
         self.memory.mark(|m| &mut m.landscape);
         self.actors.pose(&mut self.world, self.prefix, game)?;
-        self.shot = self.shots.as_mut().and_then(|gallery| gallery.take(game));
+        if let Some(gallery) = &mut self.shots {
+            self.shot = if let Some(t) = &self.trek {
+                gallery.travel(game, t)
+            } else {
+                gallery.take(game)
+            };
+        }
         #[cfg(feature = "memory-profiling")]
         self.memory.mark(|m| &mut m.game);
         Ok(())
@@ -397,13 +467,15 @@ impl WindowGame<input::Controls> for Session {
         let outcome = match result {
             PresentOutcome::Presented { .. } => {
                 let now = Instant::now();
-                if let Some(path) = self.shot.take() {
-                    shots::record(&mut self.renderer, game.ticks, &path)?;
+                let shot = self.shot.take();
+                if let Some(path) = &shot {
+                    shots::record(&mut self.renderer, game.ticks, path)?;
+                }
+                if let (Some(gallery), Some(trek)) = (&mut self.shots, &self.trek) {
+                    gallery.presented(game, trek, &self.world, shot.is_some())?;
                 }
                 #[cfg(feature = "memory-profiling")]
-                if self.automated
-                    && self.shots.is_none()
-                    && (self.frames == 31 || pilot::finished(game))
+                if self.automated && self.shots.is_none() && (self.frames == 31 || self.finished())
                 {
                     if !self.renderer.wait_idle(Duration::from_secs(60))? {
                         return Err("demonstration retirement timeout".into());
@@ -422,9 +494,12 @@ impl WindowGame<input::Controls> for Session {
         Ok(outcome)
     }
 
-    fn presented(&mut self, _: Duration) {
+    fn presented(&mut self, interval: Duration) {
+        if let Some(intervals) = &mut self.intervals {
+            intervals.record(interval);
+        }
         self.frames += 1;
-        if self.automated && pilot::finished(&self.app.game) {
+        if self.automated && self.finished() {
             self.exit.set(true);
         }
     }

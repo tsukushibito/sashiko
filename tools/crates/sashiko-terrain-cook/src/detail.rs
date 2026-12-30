@@ -30,7 +30,7 @@ impl Track {
 // Shape two wheel paths with a shallow berm and patchy compressed fines.
 // Narrow roads shrink the wheel spacing and the depth together.
 fn wheels(hit: Hit, radius: f32, [broad, grain]: [f32; 2]) -> Track {
-    let half = (radius * 0.39).min(0.82);
+    let half = sashiko_terrain::GroundTrack::wheel_offset(radius);
     let width = (half * 0.28).max(0.04);
     let d = (hit.distance - half - 0.035 * broad).abs() / width;
     let profile = |d: f32| (1. - d * d).max(0.).powi(2);

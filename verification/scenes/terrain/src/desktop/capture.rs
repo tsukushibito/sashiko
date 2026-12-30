@@ -5,7 +5,7 @@ use serde_json::json;
 use std::io::Write;
 
 pub(super) fn part_name(slot: usize) -> String {
-    use geometry::{OBJECTS, OUTCROP, STREAM_BED, STRUCTURES, SURROUND, TILES};
+    use geometry::{OBJECTS, OUTCROP, STREAM_BED, STRUCTURES, SURROUND, TILES, TRAIL_DEBRIS};
     if slot < TILES.len() {
         return format!("tile-{slot:02}");
     }
@@ -14,6 +14,7 @@ pub(super) fn part_name(slot: usize) -> String {
         STRUCTURES => "structures",
         SURROUND => "surround",
         STREAM_BED => "stream-bed",
+        TRAIL_DEBRIS => "trail-debris",
         i if (OBJECTS - 2..OBJECTS).contains(&i) => {
             ["cedar-trunks", "cedar-crowns"][i + 2 - OBJECTS]
         }

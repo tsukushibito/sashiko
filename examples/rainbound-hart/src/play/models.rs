@@ -183,7 +183,7 @@ impl Models {
         let h = &game.hunter;
         if (game.view.eye - h.feet - UP * EYE_HEIGHT).length() > 0.78 {
             art.actor(0, h.facing);
-            art.hunter(h, game.view.pitch)?;
+            art.hunter(h, game.view.pitch, &world.ground)?;
         }
         for (i, foe) in game.foes.iter().enumerate() {
             if (foe.hp == 0 && foe.motion != Motion::Peace)

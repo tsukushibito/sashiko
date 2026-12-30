@@ -532,7 +532,13 @@ impl TerrainRenderer {
             }
             objects.push(object);
         }
-        let mut scenery = textures::Scenery::default();
+        // Landscape sectors can stream the mesh while retaining the
+        // complete height and habitat fields. Both wear and debris need
+        // these immutable fields, independent of mesh residency.
+        let mut scenery = textures::Scenery {
+            fixed_tracks: !interactive && !streamed_fields && !ground.scene.tracks.is_empty(),
+            ..Default::default()
+        };
         if !terrain_only {
             let mut add = |slot: usize, mesh, casts_shadow| -> Result<_> {
                 let graph = graphs.get("boulder").ok_or("missing rough surface")?;
@@ -570,6 +576,11 @@ impl TerrainRenderer {
                 && let Some(bed) = geometry::bed(&ground, area)?
             {
                 scenery.bed = add(geometry::STREAM_BED, bed, false)?;
+            }
+            if scenery.fixed_tracks
+                && let Some(mesh) = geometry::trail_debris(&ground)?
+            {
+                scenery.litter = add(geometry::TRAIL_DEBRIS, mesh, true)?;
             }
         }
         let prefix = objects.len();

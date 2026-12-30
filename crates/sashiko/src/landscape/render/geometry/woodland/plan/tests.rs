@@ -126,6 +126,40 @@ fn stand(behind_eye: usize) -> Result<(Prepared, Lens, Snapshot)> {
 }
 
 #[test]
+fn crowns_shading_the_path_compete_for_the_same_two_slots() -> Result<()> {
+    let (mut p, lens, _) = stand(4)?;
+    let camera = Camera::new(lens, [1280, 720], None);
+    let sun = (Vec3::X + Vec3::Y).normalize_or_zero();
+    let sites = [
+        // A low shrub outside its reach and two nearby trees on the left.
+        ([0., -0.6, -4.5], 1.5, 0.8),
+        ([-7., 2., -3.], 9., 10.),
+        ([-8., 2., -3.], 9., 10.),
+        // Both right-hand crowns meet the ray. Only the first is close enough.
+        ([10., 7., -3.], 15., 10.),
+        ([18., 14., -3.], 20., 10.),
+    ];
+    p.history.begin(None, 1);
+    for (i, (center, height, width)) in sites.into_iter().enumerate() {
+        let s = &mut p.sites[i];
+        s.center = Vec3::from(center);
+        s.height = height;
+        s.width = width;
+        p.history.start(i, true);
+        p.order.push(Candidate {
+            distance_sq: s.center.dot(s.center),
+            ..candidate(i, false, true)
+        });
+    }
+    assert_eq!(Shadows::targets(&p, &camera, sun), [3, 1]);
+    let opposite = (Vec3::Y - Vec3::X).normalize_or_zero();
+    assert_eq!(Shadows::targets(&p, &camera, opposite), [1, 2]);
+    p.sites[3].detail = 0.;
+    assert_eq!(Shadows::targets(&p, &camera, sun), [1, 2]);
+    Ok(())
+}
+
+#[test]
 fn enabling_shadows_behind_the_eye_preserves_visible_lod_and_motion() -> Result<()> {
     let (mut p, lens, env) = stand(DETAILED)?;
     let limit = p.budget.draws + p.shadows.draws();

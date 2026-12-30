@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod block;
 pub use block::{BlockFinish, TerrainBlock};
 mod surround;
+#[cfg(test)]
+mod tests;
 pub use surround::{TerrainRing, TerrainSurround};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +22,10 @@ pub struct TerrainLayout {
     /// Fixed world-space solids, e.g. bridge decks and simple buildings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<TerrainBlock>,
+    /// Named centrelines on the finished ground. Preserve the cooked curves
+    /// for route following and for dressing both margins of a track.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tracks: BTreeMap<String, GroundTrack>,
     /// Bounded area of detailed bed load and local flow around solid rocks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream: Option<StreamReach>,
@@ -38,6 +44,28 @@ pub struct TerrainLayout {
     pub woodland: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meadow: Option<crate::Meadow>,
+}
+
+/// The half width includes the worn shoulders. A cart track has two
+/// wheel grooves, while a footpath wears down the centre.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundTrack {
+    pub path: Vec<[f32; 2]>,
+    pub radius: f32,
+    pub cart: bool,
+}
+
+impl GroundTrack {
+    /// Squared distance to the centre line, including the end caps.
+    pub fn distance_squared(&self, p: [f32; 2]) -> f32 {
+        crate::meadow::path_distance_squared(&self.path, p)
+    }
+
+    /// Matched by the wheel cuts in the detailed collision surface.
+    pub fn wheel_offset(radius: f32) -> f32 {
+        (radius * 0.39).min(0.82)
+    }
 }
 
 /// World-space detail window. The actual water sheet sets the wet limits.
@@ -280,6 +308,27 @@ impl TerrainLayout {
     }
 
     pub fn validate_scenery(&self, g: TerrainGrid) -> Result<(), &'static str> {
+        let mut knots = 0;
+        let mut metres = 0.;
+        for (id, track) in &self.tracks {
+            knots += track.path.len();
+            if !valid_asset_id(id)
+                || !(0.1..=8.).contains(&track.radius)
+                || track.path.len() < 2
+                || knots > 8192
+                || !track.path.iter().all(|&p| g.contains(p))
+            {
+                return Err("invalid ground track");
+            }
+            for segment in track.path.windows(2) {
+                let [[x, z], [a, b]] = [segment[0], segment[1]];
+                let length = (x - a).hypot(z - b);
+                metres += length;
+                if length < 0.001 || metres > 8192. {
+                    return Err("degenerate or excessive ground track");
+                }
+            }
+        }
         if self.surround.as_ref().is_some_and(|s| !s.valid()) {
             return Err("invalid outer terrain rings");
         }

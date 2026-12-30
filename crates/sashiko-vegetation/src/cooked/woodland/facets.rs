@@ -313,7 +313,7 @@ impl Aspect {
     /// Start replacing the light-space image while a broad crown still
     /// fits in view. On retreat, only the *target* gets the exit margin:
     /// a fading branch layer still owns its slot, but can't latch itself.
-    fn branch_reach(&self, height: f32, width: f32) -> f32 {
+    pub fn branch_reach(&self, height: f32, width: f32) -> f32 {
         let close = (3. + 0.36 * height).min(9.);
         let enter = close.max(width.min(16.));
         if self.active == Some(Shadow::Branches) {
@@ -321,24 +321,6 @@ impl Aspect {
         } else {
             enter
         }
-    }
-
-    /// Called in distance order. A bush below the eye must not prevent
-    /// a wide tree behind it from receiving detailed shadows when the
-    /// bush itself is outside its shadow range. Desired layers and slots
-    /// still occupied by a previous owner are accounted for separately.
-    pub fn request_branches(
-        &self,
-        depth: f32,
-        height: f32,
-        width: f32,
-        requests: &mut usize,
-    ) -> bool {
-        if *requests == 0 || depth >= self.branch_reach(height, width) {
-            return false;
-        }
-        *requests -= 1;
-        true
     }
 
     /// Keep one complementary pair, even if the sun turns while the
@@ -586,15 +568,12 @@ mod tests {
     }
 
     #[test]
-    fn only_eligible_crowns_compete_for_the_near_shadow_budget() {
+    fn short_shrubs_and_wide_trees_have_different_shadow_reach() {
         let tree = Aspect::default();
-        let mut requests = 2;
-        assert!(!tree.request_branches(5., 1.7, 3., &mut requests));
-        assert!(!tree.request_branches(6., 2., 4., &mut requests));
-        assert!(tree.request_branches(7., 18., 6., &mut requests));
-        assert!(tree.request_branches(13., 12., 17., &mut requests));
-        assert!(!tree.request_branches(14., 12., 17., &mut requests));
-        assert_eq!(requests, 0);
+        assert!(tree.branch_reach(1.7, 3.) < 5.);
+        assert!(tree.branch_reach(2., 4.) < 6.);
+        assert!(tree.branch_reach(18., 6.) > 7.);
+        assert!(tree.branch_reach(12., 17.) > 13.);
     }
 
     #[test]

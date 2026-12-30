@@ -67,10 +67,45 @@ struct TreePose {
 
 struct Shadows {
     available: usize,
-    requests: usize,
+    targets: [usize; BRANCH_SHADOWS],
 }
 
 impl Shadows {
+    // The branches casting onto a path can belong to a tree beyond
+    // both of the nearest trunks. Estimate the distance to the upper
+    // crown along the sunlight reaching the first few metres of view.
+    // Limit the projection to one tree height and the promotion to 2x.
+    fn targets(p: &Prepared, camera: &Camera, sun: Vec3) -> [usize; BRANCH_SHADOWS] {
+        let mut best = [(f32::INFINITY, usize::MAX); BRANCH_SHADOWS];
+        let forward = camera.forward();
+        for c in p.order.iter().filter(|c| c.casts).take(DETAILED) {
+            let bound = c.distance_sq * 0.25;
+            if bound >= best[BRANCH_SHADOWS - 1].0 {
+                break;
+            }
+            let s = &p.sites[c.index];
+            let light = &p.history.current[c.index].light;
+            let reach = light.branch_reach(s.height, s.width).powi(2);
+            if s.detail <= 0. || bound >= reach {
+                continue;
+            }
+            let crown = s.center + Vec3::Y * (s.lift + 0.2 * s.height) - camera.eye;
+            let ahead = crown.dot(forward).clamp(0., 3.).min(0.25 * s.height);
+            let delta = crown - forward * ahead;
+            let offset = delta - sun * delta.dot(sun).clamp(0., s.height);
+            let score = offset.dot(offset).clamp(bound, c.distance_sq);
+            if score < reach {
+                let mut next = (score, c.index);
+                for slot in &mut best {
+                    if next.0 < slot.0 {
+                        std::mem::swap(slot, &mut next);
+                    }
+                }
+            }
+        }
+        best.map(|(_, index)| index)
+    }
+
     fn emit(
         &mut self,
         p: &mut Prepared,
@@ -117,13 +152,7 @@ impl Shadows {
         } else {
             rest
         };
-        // A wide crown can fill the view well before the eye
-        // reaches the trunk. Switch independently of colour LOD.
-        let nearby = detailed
-            && site.detail > 0.
-            && history
-                .light
-                .request_branches(depth, site.height, site.width, &mut self.requests);
+        let nearby = detailed && self.targets.contains(&index);
         let layers = history
             .light
             .update(local(direction), detailed, nearby, &mut self.available);
@@ -392,7 +421,9 @@ fn cull(
         budget,
         Shadows {
             available,
-            requests: BRANCH_SHADOWS,
+            targets: sun.map_or([usize::MAX; BRANCH_SHADOWS], |d| {
+                Shadows::targets(p, camera, d)
+            }),
         },
     )
 }

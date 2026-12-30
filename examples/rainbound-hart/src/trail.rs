@@ -7,6 +7,8 @@ pub trait Ground {
     fn stand(&self, xz: [f32; 2]) -> Result<Vec3>;
     fn walk(&self, feet: Vec3, step: Vec3) -> Vec3;
     fn hit(&self, origin: Vec3, delta: Vec3) -> Option<Vec3>;
+    fn boom(&self, pivot: Vec3, goal: Vec3, radius: f32) -> Vec3;
+    fn brush(&self) -> crate::game::sight::Brush;
 }
 
 impl Ground for TerrainRuntime {
@@ -23,6 +25,12 @@ impl Ground for TerrainRuntime {
     }
     fn hit(&self, origin: Vec3, delta: Vec3) -> Option<Vec3> {
         self.ray(origin, delta)
+    }
+    fn boom(&self, pivot: Vec3, goal: Vec3, radius: f32) -> Vec3 {
+        self.camera_position(pivot, goal, radius)
+    }
+    fn brush(&self) -> crate::game::sight::Brush {
+        crate::game::sight::Brush::new(self)
     }
 }
 

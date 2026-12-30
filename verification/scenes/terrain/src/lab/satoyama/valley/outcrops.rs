@@ -157,6 +157,83 @@ impl Field<'_> {
         }
         Ok(())
     }
+
+    // Weathered joints dip into the hill. The detached plates rotate
+    // forward onto the actual fall line. Accumulate smaller, less aligned
+    // fragments at its foot, without spilling onto a neighbouring bend.
+    fn scarps(&mut self) -> Result<()> {
+        let mut rng = Seed(30713);
+        for slip in slips::scars() {
+            let [x, z] = slip.head;
+            let [dx, dz] = [slip.toe[0] - x, slip.toe[1] - z];
+            let yaw = dx.atan2(dz);
+            let at = |p| self.bed.height(p).ok_or("missing slide elevation");
+            let drop = at(slip.head)? - at(slip.toe)?;
+            if drop <= 0. {
+                return Err(format!("uphill debris run at {:?}", slip.head).into());
+            }
+            let slope = drop.atan2(dx.hypot(dz));
+            let radius = slip.radius;
+            let relief = drop.sqrt().min(4.);
+            let seam = rng.offset(0.46);
+            for j in 0..(3 + (rng.draw() * 4.) as usize) {
+                let t = rng.draw() * 0.53;
+                let offset = if j == 0 {
+                    0.
+                } else {
+                    rng.offset(radius * 1.23)
+                };
+                let w = radius * (1. - 0.64 * t) * (0.66 + 0.98 * rng.draw());
+                self.place(
+                    slip.at(t, offset),
+                    [w, relief * (0.59 + rng.draw()), 0.94 * w],
+                    yaw + seam + rng.offset(0.19),
+                    -0.24 + rng.offset(0.35),
+                    RockKind::Wall,
+                    (12. * rng.draw()) as u16,
+                )?;
+            }
+            let slabs = 5 + (3. * relief) as u32;
+            for _ in 0..slabs {
+                let t = 0.33 + 0.57 * rng.draw();
+                let p = slip.at(t, rng.offset(radius * t));
+                let w = (0.64 + 1.07 * rng.draw()) * (1.18 - 0.66 * t) * radius;
+                self.place(
+                    p,
+                    [
+                        w,
+                        w * (0.23 + 0.42 * rng.draw()),
+                        w * (0.53 + 0.39 * rng.draw()),
+                    ],
+                    yaw + seam * (1. - t) + rng.offset(0.41),
+                    slope * 0.71 + rng.offset(0.29),
+                    RockKind::Block,
+                    (rng.draw() * 12.) as u16,
+                )?;
+            }
+            for _ in 0..(7 + (4. * radius) as u32) {
+                let t = 0.46 + 0.60 * rng.draw();
+                let offset = rng.offset(radius * (0.08 + 0.86 * t));
+                let size = (0.28 + 0.51 * rng.draw()) * (1.4 - 0.75 * t);
+                for i in 0..5 {
+                    let p = slip.at(t + rng.offset(0.044), offset + rng.offset(0.49));
+                    if self.clear.iter_mut().any(|lane| {
+                        lane.radius = 1.16;
+                        lane.touches(p)
+                    }) {
+                        continue;
+                    }
+                    let w = if i == 0 {
+                        size
+                    } else {
+                        0.067 + size * rng.draw().powi(2) * 0.59
+                    };
+                    self.fragment(&mut rng, p, w, false)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn dress(valley: &Valley, doc: &mut TerrainDocument, bed: &TerrainDetail) -> Result<()> {
@@ -278,5 +355,5 @@ pub(super) fn dress(valley: &Valley, doc: &mut TerrainDocument, bed: &TerrainDet
             field.fragment(&mut rng, p, w, false)?;
         }
     }
-    Ok(())
+    field.scarps()
 }

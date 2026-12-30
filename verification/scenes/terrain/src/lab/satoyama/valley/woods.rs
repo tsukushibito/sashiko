@@ -298,6 +298,95 @@ impl Valley {
             let bank = banks.iter().any(|f| f.touches(p.xz));
             (flank || bank).then(|| (3, 0.48 + 0.8 * p.variation(3)))
         })?;
+        slips::regrow(scene, surface, stock, &roads)?;
+        Self::coppice(scene, stock);
         Ok(())
+    }
+
+    // A maintained opening through the lower branches, including the
+    // outside of hairpins and the turn on the saddle. Leave the pines,
+    // high cedar crowns and the distant canopy in place. On the cut stems
+    // a second storey of azaleas now takes the light.
+    fn coppice(scene: &mut TerrainLayout, stock: &[Stock<'_>]) {
+        let trail = &scene.tracks["saddle"];
+        let road = &scene.tracks["forest"];
+        let shrub = &stock[3];
+        let id = shrub.variants[0];
+        scene
+            .woodland
+            .insert(id.to_owned(), shrub.material.to_owned());
+        let crowns = [&stock[0], &stock[1]].map(|s| {
+            let design = sashiko_vegetation_cook::tree::woodland::Design::preset(s.material)
+                .expect("broadleaf stock");
+            (s.material, 0.5 * design.crown_m)
+        });
+        for tree in &mut scene.plants {
+            let [x, z] = tree.xz;
+            if !(88.0..=360.).contains(&x) || !(-260.0..=19.).contains(&z) {
+                continue;
+            }
+            let distance = trail
+                .distance_squared(tree.xz)
+                .min(road.distance_squared(tree.xz))
+                .sqrt();
+            let lookout = (x - climb::LOOKOUT[0]).hypot(z - climb::LOOKOUT[1]) < 7.5;
+            // Low branches extend further from a konara than from an
+            // arakashi of the same scale. Include the shoulder and the
+            // sideways sweep on a bend in the clear width.
+            let species = scene.woodland.get(&tree.asset).map(String::as_str);
+            let radius = crowns
+                .iter()
+                .find(|(name, _)| Some(*name) == species)
+                .map(|(_, r)| *r);
+            let reach = 2.58 + 0.78 * radius.unwrap_or(3.3) * tree.scale.min(1.3);
+            if distance < reach || lookout {
+                if radius.is_some() {
+                    tree.asset = id.to_owned();
+                    tree.trunk = shrub.trunk;
+                    tree.scale = 0.33 + 0.51 * tree.scale.min(1.);
+                }
+                if tree.trunk == 0. {
+                    let cap = if lookout {
+                        0.43
+                    } else {
+                        (0.34 + 0.24 * (distance - 2.)).clamp(0.29, 1.21)
+                    };
+                    tree.scale = tree.scale.min(cap);
+                }
+            }
+        }
+    }
+
+    // Fit the canopy to its neighbours first. The natural edge form
+    // hangs low over the cut. Only the maintained strip needs the
+    // narrower self-pruned crown, with the same stem and orientation.
+    pub(in super::super) fn prune_cedars(
+        scene: &mut TerrainLayout,
+        first: usize,
+        family: &CrownSet<'_>,
+        counts: &mut [usize; 3],
+    ) {
+        let trail = &scene.tracks["saddle"];
+        let road = &scene.tracks["forest"];
+        let stock = family.stock;
+        for tree in &mut scene.plants[first..] {
+            let Some(form) = stock.variants[..2].iter().position(|&v| v == tree.asset) else {
+                continue;
+            };
+            let reach = 2.58 + 0.39 * family.spread_m * tree.scale.min(1.3);
+            if trail
+                .distance_squared(tree.xz)
+                .min(road.distance_squared(tree.xz))
+                < reach * reach
+            {
+                tree.asset = stock.variants[2].to_owned();
+                scene
+                    .woodland
+                    .entry(tree.asset.clone())
+                    .or_insert_with(|| stock.material.to_owned());
+                counts[form] -= 1;
+                counts[2] += 1;
+            }
+        }
     }
 }

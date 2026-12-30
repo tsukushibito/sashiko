@@ -1,13 +1,14 @@
 //! Satoyama-05. All stations share the meadow's metre coordinates and the
 //! same watershed. +Z leads from the granite shoulder to the rice fields.
 use super::*;
-use sashiko::terrain::TerrainLayout;
+use sashiko::terrain::{GroundTrack, TerrainLayout};
 use sashiko_world_cook::terrain::TerrainLayer;
 
 pub mod climb;
 mod drainage;
 mod outcrops;
 mod relief;
+mod slips;
 mod stream;
 pub use stream::{STREAM_STEPS, stream_run};
 mod structures;
@@ -263,12 +264,41 @@ impl Valley {
         let forks = drainage::carve(doc)?;
         doc.layers[2].name = "草原の踏み跡".into();
         let trail = climb::grade(doc);
+        // Follow the actual cut, including the spacing of the resolved
+        // spline. The worn margins extend beyond the shallow central rut.
+        let meadow = doc.layers[2]
+            .strokes
+            .iter()
+            .find(|s| matches!(s.effect, TerrainEffect::Footpath { .. }))
+            .ok_or("missing meadow footpath")?;
+        for (id, path, radius) in [
+            ("saddle", trail.path.clone(), climb::TREAD_RADIUS),
+            ("meadow", meadow.area.polyline().collect(), 0.46),
+        ] {
+            doc.scene.tracks.insert(
+                id.into(),
+                GroundTrack {
+                    path,
+                    radius,
+                    cart: false,
+                },
+            );
+        }
         let mut lanes = Vec::new();
         let mut roads = TerrainLayer::new(4, "両岸の道と橋詰");
-        for &(knots, width) in TRACKS {
+        for (id, &(knots, width)) in ["west", "east", "forest", "hamlet"].into_iter().zip(TRACKS) {
             let road = line(knots, width, 0.44);
+            let path: Vec<_> = road.polyline().collect();
+            doc.scene.tracks.insert(
+                id.into(),
+                GroundTrack {
+                    path: path.clone(),
+                    radius: width,
+                    cart: true,
+                },
+            );
             lanes.push(GrassStroke {
-                path: road.polyline().collect(),
+                path,
                 radius: width * 0.72,
                 paint: GrassPaint::Exclude(true),
             });
@@ -288,6 +318,7 @@ impl Valley {
         }
         doc.layers.push(roads);
         climb::verges(doc);
+        slips::carve(doc);
         let (river, profile) = stream::river();
         // Resolve the exact same underwater triangles for placement and shipping.
         doc.scene.stream = Some(stream::WINDOW);
@@ -320,6 +351,7 @@ impl Valley {
         doc.scene.surround = Some(surround::hills(land.surface())?);
         let m = doc.scene.meadow.as_mut().ok_or("missing valley grass")?;
         climb::tufts(m);
+        slips::tufts(m);
         // Keep stroke bounds close to the site. A single box around the
         // whole river tests hundreds of segments at every grass sample.
         for line in self

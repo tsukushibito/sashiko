@@ -12,6 +12,7 @@ fn stream_qa_keeps_the_bed_and_banks_separate_from_water_and_plants() {
         (STRUCTURES, "structures"),
         (SURROUND, "surround"),
         (STREAM_BED, "stream-bed"),
+        (TRAIL_DEBRIS, "trail-debris"),
     ] {
         assert_eq!(part_name(slot), name);
         assert!(!WATER_TOKENS.contains(&(slot as u32 + 1)));

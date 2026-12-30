@@ -16,13 +16,16 @@ pub(super) mod joinery;
 mod minerals;
 mod surround;
 mod swatches;
+mod tracks;
 pub use minerals::Minerals;
 
 #[derive(Default)]
 pub(super) struct Scenery {
+    pub fixed_tracks: bool,
     pub structures: Option<MaterialHandle>,
     pub surround: Option<MaterialHandle>,
     pub bed: Option<MaterialHandle>,
+    pub litter: Option<MaterialHandle>,
 }
 
 pub const ROCK_SIZE: usize = 1024;
@@ -1071,6 +1074,9 @@ impl Maps {
         };
         let stone = read("stone")?;
         let mut baked = Baked::for_ground(ground, &stone)?;
+        if scenery.fixed_tracks {
+            baked.tracks(ground)?;
+        }
         // Woodland scenes use immutable terrain. Keep the residency,
         // dimensions and all brush editing of the base level unchanged.
         if let (Some(area), Some(source)) = (ground.scene.stream, woodland) {
@@ -1137,6 +1143,11 @@ impl Maps {
                 (h, desc, r.tint)
             });
         let stones = scenery.bed.map(|h| {
+            let colour = swatches::gravel_desc();
+            descs.push(colour);
+            (h, colour)
+        });
+        let litter = scenery.litter.map(|h| {
             let colour = swatches::gravel_desc();
             descs.push(colour);
             (h, colour)
@@ -1324,7 +1335,7 @@ impl Maps {
                 ],
             )?;
         }
-        let pebble_normal = stones.as_ref().map(|_| tex("stone_n")).transpose()?;
+        let pebble_normal = tex("stone_n")?;
         if let Some((handle, desc, tint)) = hills {
             let rgb = upload(renderer, desc, &surround::cover(tint))?;
             materials.bind_pbr(
@@ -1337,8 +1348,13 @@ impl Maps {
             let rgb = upload(renderer, colour, &swatches::gravel())?;
             materials.bind_pbr(
                 handle,
-                &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal.unwrap())],
+                &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal.clone())],
             )?;
+            images.push(rgb);
+        }
+        if let Some((handle, colour)) = litter {
+            let rgb = upload(renderer, colour, &swatches::litter())?;
+            materials.bind_pbr(handle, &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal)])?;
             images.push(rgb);
         }
         if let Some((handle, colour, normal)) = swatches {

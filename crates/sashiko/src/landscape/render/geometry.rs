@@ -8,6 +8,8 @@ mod bark;
 mod camera;
 pub(super) use camera::Camera;
 mod cover;
+mod litter;
+pub(super) use litter::trail_debris;
 mod sediment;
 pub(super) use sediment::bed;
 mod grove;
@@ -88,7 +90,8 @@ pub const WATER_TOKENS: [u32; 2] = [14, 15];
 pub const STRUCTURES: usize = WATER_TOKENS[1] as usize;
 pub const SURROUND: usize = STRUCTURES + 1;
 pub const STREAM_BED: usize = SURROUND + 1;
-pub(super) const STATIC_DRAWS: usize = OBJECTS + 4;
+pub const TRAIL_DEBRIS: usize = STREAM_BED + 1;
+pub(super) const STATIC_DRAWS: usize = OBJECTS + 5;
 
 #[derive(Default)]
 pub struct Buffer {

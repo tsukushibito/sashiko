@@ -69,8 +69,10 @@ pub fn finished(game: &Game) -> bool {
     game.chapter == Chapter::Rain && game.elapsed >= 360
 }
 
+pub const TICK_LIMIT: u64 = 36_000;
+
 pub fn validate(game: &Game) -> Result<()> {
-    if game.hunter.hp == 0 || game.ticks >= 36_000 {
+    if game.hunter.hp == 0 || game.ticks >= TICK_LIMIT {
         return Err(format!(
             "route interrupted at {:?} tick {} hp {} feet {:?}, guide {:?}, enemies {:?}",
             game.chapter,
@@ -88,7 +90,11 @@ pub fn validate(game: &Game) -> Result<()> {
     Ok(())
 }
 
-pub fn check(mut app: App<Game>, ground: &impl Ground) -> Result<()> {
+pub fn check(
+    mut app: App<Game>,
+    ground: &impl Ground,
+    mut trek: Option<crate::trek::Trek>,
+) -> Result<()> {
     // These are process counters. Only the standalone route owns the heap
     // exclusively. A parallel test harness is not a measurement boundary.
     #[cfg(all(feature = "memory-profiling", not(test)))]
@@ -102,9 +108,17 @@ pub fn check(mut app: App<Game>, ground: &impl Ground) -> Result<()> {
         let chapter = app.game.chapter;
         let previous = app.game.hunter.dodge;
         let old = app.game.hunter.feet;
+        let eye = app.game.view.eye;
         #[cfg(all(feature = "memory-profiling", not(test)))]
         let start = sashiko_heap::HeapSnapshot::now();
-        app.try_advance(1, |_, g| input(g), |g, a| g.step(ground, a))?;
+        app.try_advance(
+            1,
+            |_, g| trek.as_mut().map_or_else(|| input(g), |t| t.input(g)),
+            |g, a| g.step(ground, a),
+        )?;
+        if let Some(t) = &mut trek {
+            t.observe(&app.game, old, eye, ground)?;
+        }
         #[cfg(all(feature = "memory-profiling", not(test)))]
         updates.accumulate(sashiko_heap::HeapSnapshot::now().since(start));
         let g = &app.game;
@@ -128,6 +142,9 @@ pub fn check(mut app: App<Game>, ground: &impl Ground) -> Result<()> {
         }
     }
     let g = &app.game;
+    if let Some(t) = trek {
+        t.verify(g)?;
+    }
     if dodges == 0 || swings == 0 || shots == 0 || g.ticks == ending {
         return Err("missing combat action or return to village".into());
     }

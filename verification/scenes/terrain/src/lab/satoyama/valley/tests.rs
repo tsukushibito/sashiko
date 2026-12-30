@@ -47,9 +47,17 @@ fn both_tributaries_join_the_last_river_pass_at_its_water_level() {
 
 #[test]
 fn trail_bridges_the_open_river_between_two_landings() {
-    let (_, valley) = layout();
+    let (doc, valley) = layout();
     let [x, _, z] = climb::CROSSING;
     let path = &valley.trail.path;
+    let route = &doc.scene.tracks["saddle"];
+    assert_eq!(&route.path, path);
+    assert!(!route.cart);
+    assert_eq!(
+        doc.scene.tracks["forest"].path,
+        valley.lanes[FOREST_LANE].path
+    );
+    assert!(doc.scene.tracks["forest"].cart);
     let fork = path[0];
     assert!(valley.lanes[FOREST_LANE].path.contains(&fork));
     assert_eq!(path.last(), Some(&climb::LOOKOUT));
@@ -63,5 +71,87 @@ fn trail_bridges_the_open_river_between_two_landings() {
         assert_eq!(landing[0], x);
         assert!(!valley.stream.touches(landing));
         assert!((landing[1] - z).abs() < 10.2);
+    }
+}
+
+#[test]
+fn wear_follows_the_graded_lines_across_material_boundaries() {
+    let (doc, valley) = layout();
+    let tracks = &doc.scene.tracks;
+    assert_eq!(tracks.len(), 6);
+    for (index, name) in ["west", "east", "forest", "hamlet"].into_iter().enumerate() {
+        assert!(tracks[name].cart);
+        assert_eq!(tracks[name].path, valley.lanes[index].path);
+        assert_eq!(tracks[name].radius, TRACKS[index].1);
+    }
+    let path = &tracks["meadow"];
+    assert!(!path.cart);
+    assert_eq!(path.path.first(), TRAIL.first());
+    assert_eq!(path.path.last(), TRAIL.last());
+    for knot in TRAIL {
+        assert!(path.distance_squared(knot) < 1e-6);
+    }
+}
+
+#[test]
+fn cedar_boughs_clear_the_turn_onto_the_logging_road() {
+    let (mut doc, _) = layout();
+    let scene = &mut doc.scene;
+    let cedar = &STOCK[2];
+    let edge = cedar.variants[1];
+    scene.woodland.insert(edge.into(), cedar.material.into());
+    // A stem beside the bend and one farther up the same slope.
+    let stems = [[158.6, -6.31], [149.3, -3.5]];
+    let start = scene.plants.len();
+    for (i, xz) in stems.into_iter().enumerate() {
+        scene.plants.push(Plant {
+            id: (start + i + 1) as u64,
+            asset: edge.into(),
+            trunk: cedar.trunk,
+            xz,
+            scale: 1.1,
+            yaw: 0.,
+        });
+    }
+    let crown = CrownSet {
+        stock: cedar,
+        height_m: 18.5,
+        spread_m: 7.7,
+    };
+    let mut counts = [0, 2, 0];
+    Valley::prune_cedars(scene, start, &crown, &mut counts);
+    assert_eq!(counts, [0, 1, 1]);
+    let pair = &scene.plants[start..];
+    assert_eq!(pair[0].asset, cedar.variants[2]);
+    assert_eq!(pair[1].asset, edge);
+    for (tree, xz) in pair.iter().zip(stems) {
+        assert_eq!(tree.xz, xz);
+        assert_eq!(tree.trunk, cedar.trunk);
+        assert_eq!(tree.scale, 1.1);
+    }
+}
+
+#[test]
+fn debris_tongues_leave_both_treads_and_tributary_beds_open() {
+    let (doc, mut valley) = layout();
+    let trail = &doc.scene.tracks["saddle"];
+    let road = &doc.scene.tracks["forest"];
+    for channel in &mut valley.forks {
+        channel.radius = 1.;
+    }
+    for slip in slips::scars() {
+        for k in 0..=10 {
+            let p = slip.at(k as f32 / 10., 0.);
+            assert!(
+                !valley.forks.iter().any(|f| f.touches(p)),
+                "slide obstructs a watercourse at {p:?}"
+            );
+            for lane in [trail, road] {
+                assert!(
+                    lane.distance_squared(p).sqrt() > lane.radius + 1.,
+                    "slide crosses a path at {p:?}"
+                );
+            }
+        }
     }
 }

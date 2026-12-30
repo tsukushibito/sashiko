@@ -17,6 +17,10 @@ cargo sashiko --project examples/rainbound-hart run --assets $assets -- --check
 
 WASD で移動し、F で注目、J を押して離すと射ます。[遊び方と全操作](../../examples/rainbound-hart/README.md#遊び方)。
 `--check` は画面なしで通し検査、`--demo` は画面付きの自動操作です。
+`--trek` では林道から人道橋を渡り、岩峰の鞍部を往復してから神鹿を追います。
+[三人称での撮影手順](../../examples/rainbound-hart/README.md#三人称で岩峰まで往復する)と
+[視点、接地、描画の検証結果](../verification/current.md#三人称の往復)も参照してください。
+
 ゲームは公開データを読み取るだけです。[Terrain Lab](terrain-lab.md) で地形の制作を、[terrain-walk](terrain-runtime.md) で歩行の確認を続けられます。
 描画の QA や性能計測には、以下の検証用プロジェクトを使います。
 <a id="frame-scene"></a>

@@ -1,11 +1,12 @@
 use super::*;
 use crate::combat::DRAW_TIME;
+use crate::{game::foot::Sole, trail::Ground};
 
 impl Art<'_> {
-    pub(super) fn hunter(&mut self, h: &Hunter, pitch: f32) -> Result<()> {
+    pub(super) fn hunter(&mut self, h: &Hunter, pitch: f32, ground: &impl Ground) -> Result<()> {
         let (r, f) = (self.right, self.front);
         let step = (h.speed / 2.8).min(1.);
-        let wave = h.gait.sin() * step;
+        let wave = -h.gait.sin() * step;
         let dodge = (PI * h.dodge as f32 / EVADE as f32).sin();
         let draw = h.draw as f32 / DRAW_TIME as f32;
         let lift = (draw * 4.)
@@ -20,18 +21,33 @@ impl Art<'_> {
         let coat = if h.hurt > 65 { Red } else { Indigo };
         // A split hakama, tied leggings and straw soles.
         for side in [-1., 1.] {
-            let swing = side * wave;
             let hip = waist + r * (side * 0.105);
-            let knee = hip + f * (0.09 + 0.23 * swing + down * 0.69) - UP * (0.416 - down * 0.25);
-            let foot = h.feet
-                + r * (side * 0.129)
-                + f * (0.39 * swing - 0.04)
-                + UP * (0.075 + (-h.gait.cos() * side).max(0.) * step * 0.165);
+            let sole = Sole::at(h, side, ground);
+            let ankle = sole.center + UP * sole.lift + sole.normal * 0.061;
+            let foot = ankle - sole.tangent * 0.045;
+            let reach = (foot - hip).length();
+            let flex = (0.46_f32.powi(2) - 0.25 * reach * reach).max(0.0064).sqrt();
+            let leg = (foot - hip).normalize_or_zero();
+            let bend = (f - leg * leg.dot(f)).normalize_or_zero();
+            let knee = (foot + hip) * 0.5 + bend * (flex + down * 0.14);
             self.taper(Navy, knee - UP * 0.035, hip + UP * 0.1, 0.146, 0.175)?;
             self.rod(Cloth, knee, foot, 0.085)?;
             self.rod(Navy, knee - UP * 0.022, knee - UP * 0.105, 0.093)?;
-            self.ball(Ochre, foot + f * 0.047 - UP * 0.021, [0.079, 0.038, 0.15])?;
-            self.ball(Leather, foot + f * 0.044, [0.075, 0.051, 0.141])?;
+            for (dye, y, x, h, z) in [
+                (Ochre, -0.021, 0.079, 0.038, 0.15),
+                (Leather, 0., 0.075, 0.051, 0.141),
+            ] {
+                self.piece(
+                    Round,
+                    dye,
+                    ankle + sole.normal * y,
+                    [
+                        sole.tangent.cross(sole.normal) * x,
+                        sole.normal * h,
+                        -sole.tangent * z,
+                    ],
+                )?;
+            }
         }
         self.taper(coat, chest + UP * 0.12, waist - UP * 0.16, 0.256, 0.178)?;
         self.taper(Navy, waist + UP * 0.102, waist - UP * 0.06, 0.226, 0.163)?;

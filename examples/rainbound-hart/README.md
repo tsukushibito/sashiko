@@ -7,6 +7,7 @@
 Windows 版は `assets` を隣に置いたまま `rainbound-hart.exe` を開きます。里山の読み込みに時間がかかります。
 集落の道が映ったら操作できます。動きを見たい場合は、実行ファイルのあるフォルダーで PowerShell から
 `.\rainbound-hart.exe --demo` を実行してください。消音は `--mute`、Vulkan を使う場合は `--vulkan` を付けます。
+岩峰の鞍部まで登り、浄化を終えて里へ帰るところまで見るには `.\rainbound-hart.exe --trek` を使います。
 
 ## 遊び方
 
@@ -63,6 +64,38 @@ cargo sashiko --project $p package --assets $assets --output "$taskRun/hart-wind
 - `--demo` は自動操作で最後まで遊び、雨を見届けて終了します。`--mute` は消音、`--vulkan` は描画方式の切り替えです。
 - `--shots` は途中の描画を間引き、節目の画面を20枚、新しいディレクトリに保存します。実機を共有する場合は[共有 GPU の手順](../../docs/development/testing.md#shared-gpu)に従ってください。
 - `package` はこのゲームの `cook` で得た素材を指定します。出力には実行ファイル、地形、描画プログラム、ライセンス情報が入ります。
+
+### 三人称で岩峰まで往復する
+
+落武者を退けた猟師が林道の分岐から人道橋を渡り、岩壁のつづら折りを歩いて登ります。
+鞍部から草原を見下ろしたら、同じ道を走って下ります。神鹿は林道から木橋を渡って草原へ逃げるので、
+下山後に追いつき、角の穢れを三つ祓って雨の中を集落まで戻ります。手動でも同じ登山道を歩けます。
+
+~~~powershell
+cargo sashiko --project $p run --assets $assets -- --trek --check
+cargo sashiko --project $p run --assets $assets -- --trek --mute
+cargo sashiko --project $p run --assets $assets -- --trek --shots "$taskRun/hart-trek" --every 60
+~~~
+
+- `--trek --check` は衝突面に沿って通常の入力で往復し、視点の遮蔽と移動量、足裏の接地を検査します。
+  登山道の中心線を含まない古い谷では素材を作り直してください。
+- `--trek --shots` は案内表示と音を消し、1 回の更新につき必ず 1 画面を描きます。
+  保存間隔は 60 分の 1 秒単位で指定します。既定は 60 で、最初と最後の画面は常に保存します。
+  `--every 1` で全画面を PNG にすると約 50 GB 必要です。保存時の実時間は再生時間より長くなります。
+- 新しい出力先の `route.csv` には保存間隔にかかわらず全画面の記録が入ります。
+  PNG の先頭の数字は `tick` と同じです。時刻は `(tick - 1) / 60` 秒です。
+  `x,y,z` は猟師の足元、`hart_x,hart_y,hart_z` と `hart_motion` は神鹿の足元と動きです。神鹿の登場前は空欄です。
+  [実機の記録](../../docs/verification/current.md#雨を曳く鹿の通しプレイ)で各列の意味と検査の範囲を確認できます。
+
+### 撮影せずに画面の提示間隔を測る
+
+Windows の release 版で `.\rainbound-hart.exe --trek --mute --frame-intervals <新しいファイル.json>` を実行します。
+`--trek` を `--demo` に替えると本編だけを測れます。`--check`、`--shots` とは併用できません。
+提示に成功するたびに前回からの時間を記録し、終了後にミリ秒の配列を JSON で保存します。
+最初の値は起動時の影響を含みます。集計時は先頭 60 件を除き、残りを 61 回目の更新から対応させます。
+自動操作では 1 画面に 1 回だけ進みます。毎秒 60 回の設定や録画の再生速度と、実機の提示頻度は区別してください。
+
+### 描画せずに動作を確認する
 
 GPU や素材がない環境では `cargo run --locked -p rainbound-hart` で、テスト用の平面を使って同じ操作と進行を確認できます。
 この場合、里山の起伏、遮蔽物や橋板との衝突、画面と音は検査しません。

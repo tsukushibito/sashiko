@@ -5,6 +5,7 @@ use super::*;
 use sashiko_world_cook::terrain::RoadGrading;
 
 pub const LAYER: u64 = 9;
+pub(super) const TREAD_RADIUS: f32 = 0.89;
 pub const CROSSING: [f32; 3] = [179., 4.96, -59.];
 pub const LOOKOUT: [f32; 2] = [106., -189.];
 const APPROACH: &[[f32; 3]] = &[
@@ -152,7 +153,7 @@ pub(super) fn grade(doc: &mut TerrainDocument) -> GrassStroke {
         stroke(
             &mut trail,
             BrushPath {
-                radius: 0.89,
+                radius: TREAD_RADIUS,
                 ..area
             },
             TerrainEffect::Footpath { depth_m: 0.035 },

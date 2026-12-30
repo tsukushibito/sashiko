@@ -64,6 +64,8 @@ The game uses the full Satoyama Valley with temporary character models and proce
 cargo sashiko --project examples/rainbound-hart run --assets $assets
 ```
 
+Append `-- --trek` to watch the hunter cross the upper footbridge, climb to the saddle and return to the village after the hunt. The [third-person walk guide](examples/rainbound-hart/README.md#三人称で岩峰まで往復する) explains how to save frames and camera positions.
+
 ## Work with the source
 
 Use [`cargo sashiko`](docs/guides/projects.md) for game projects and [`cargo xtask`](docs/development/tooling.md#repository-tasks) for repository maintenance.

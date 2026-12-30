@@ -449,6 +449,29 @@ fn granite(doc: &mut TerrainDocument, land: &TerrainCook) -> Result<()> {
     Ok(())
 }
 
+const STOCK: [Stock<'static>; 4] = [
+    Stock {
+        material: "konara",
+        variants: &["konara-42", "konara-43", "konara-44"],
+        trunk: 0.235,
+    },
+    Stock {
+        material: "arakashi",
+        variants: &["arakashi-42", "arakashi-43", "arakashi-44"],
+        trunk: 0.19,
+    },
+    Stock {
+        material: "sugi-ravine",
+        variants: &["sugi-ravine-42", "sugi-ravine-43", "sugi-ravine-44"],
+        trunk: 0.215,
+    },
+    Stock {
+        material: "yamatsutsuji",
+        variants: &["yamatsutsuji-42", "yamatsutsuji-43", "yamatsutsuji-44"],
+        trunk: 0.,
+    },
+];
+
 fn forest(
     doc: &mut TerrainDocument,
     surface: &TerrainSnapshot,
@@ -509,28 +532,7 @@ fn forest(
         tree.scale = k;
         scene.plants.push(tree);
     }
-    let stock = [
-        Stock {
-            material: "konara",
-            variants: &["konara-42", "konara-43", "konara-44"],
-            trunk: 0.235,
-        },
-        Stock {
-            material: "arakashi",
-            variants: &["arakashi-42", "arakashi-43", "arakashi-44"],
-            trunk: 0.19,
-        },
-        Stock {
-            material: "sugi-ravine",
-            variants: &["sugi-ravine-42", "sugi-ravine-43", "sugi-ravine-44"],
-            trunk: 0.215,
-        },
-        Stock {
-            material: "yamatsutsuji",
-            variants: &["yamatsutsuji-42", "yamatsutsuji-43", "yamatsutsuji-44"],
-            trunk: 0.,
-        },
-    ];
+    let stock = STOCK;
     let hero = |p: [f32; 2]| p[0].hypot(p[1]);
     // The shallow, exposed granite soil limits the broadleaf overstorey
     // where the pines take root. Recover tree height on the lower flank.
@@ -846,7 +848,10 @@ fn forest(
             spread_m: d.crown_m,
         }
     });
-    let counts = fit_crowns(scene, surface, first, &families)?;
+    let mut counts = fit_crowns(scene, surface, first, &families)?;
+    if valley.is_some() {
+        valley::Valley::prune_cedars(scene, first, &families[2], &mut counts);
+    }
     eprintln!(
         "growth forms: {} open, {} edge, {} interior",
         counts[0], counts[1], counts[2]

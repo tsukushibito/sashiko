@@ -16,6 +16,19 @@ impl Ground for Floor {
         feet + step
     }
     fn hit(&self, start: Vec3, step: Vec3) -> Option<Vec3> {
-        self.wall.then_some(start + step * 0.2)
+        if self.wall {
+            return Some(start + step * 0.2);
+        }
+        if step.y() < 0. && start.y() >= 0. && start.y() + step.y() <= 0. {
+            Some(start + step * (-start.y() / step.y()))
+        } else {
+            None
+        }
+    }
+    fn boom(&self, pivot: Vec3, goal: Vec3, _: f32) -> Vec3 {
+        self.hit(pivot, goal - pivot).unwrap_or(goal)
+    }
+    fn brush(&self) -> crate::game::sight::Brush {
+        Default::default()
     }
 }

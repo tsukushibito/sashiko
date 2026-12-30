@@ -41,6 +41,21 @@ pub struct GrassOverride {
     pub stature: Option<u8>,
     pub excluded: bool,
 }
+pub(crate) fn path_distance_squared(path: &[[f32; 2]], p: [f32; 2]) -> f32 {
+    let Some(mut a) = path.first().copied() else {
+        return f32::INFINITY;
+    };
+    let mut best = f32::INFINITY;
+    for &b in path {
+        let (x, z) = (p[0] - a[0], p[1] - a[1]);
+        let (u, v) = (b[0] - a[0], b[1] - a[1]);
+        let t = ((x * u + z * v) / (u * u + v * v).max(1e-12)).clamp(0., 1.);
+        best = best.min((x - u * t).powi(2) + (z - v * t).powi(2));
+        a = b;
+    }
+    best
+}
+
 impl GrassStroke {
     pub fn bounds(&self) -> [[f32; 2]; 2] {
         let mut b = [[f32::INFINITY; 2], [f32::NEG_INFINITY; 2]];
@@ -56,18 +71,7 @@ impl GrassStroke {
         self.distance_squared(p) <= self.radius * self.radius
     }
     fn distance_squared(&self, p: [f32; 2]) -> f32 {
-        let Some(mut a) = self.path.first().copied() else {
-            return f32::INFINITY;
-        };
-        let mut best = f32::INFINITY;
-        for &b in &self.path {
-            let (x, z) = (p[0] - a[0], p[1] - a[1]);
-            let (u, v) = (b[0] - a[0], b[1] - a[1]);
-            let t = ((x * u + z * v) / (u * u + v * v).max(1e-12)).clamp(0., 1.);
-            best = best.min((x - u * t).powi(2) + (z - v * t).powi(2));
-            a = b;
-        }
-        best
+        path_distance_squared(&self.path, p)
     }
     /// Blend relative to the preceding stroke, preserving placement and
     /// species. A path that doubles back must apply its influence only once.

@@ -5,6 +5,8 @@ use crate::{
     trail::{Chapter, Ground, Trail, flat, forward, heading, turn},
 };
 use sashiko::math::Vec3;
+pub mod foot;
+pub mod sight;
 
 pub const HEARTS: u8 = 5;
 pub const EVADE: u16 = 25;
@@ -48,6 +50,7 @@ pub struct Hunter {
     pub hp: u8,
     pub gait: f32,
     pub speed: f32,
+    pub travel: Vec3,
     pub draw: u16,
     pub release: u16,
     pub slash: u16,
@@ -65,6 +68,7 @@ impl Hunter {
             hp: HEARTS,
             gait: 0.,
             speed: 0.,
+            travel: Vec3::ZERO,
             draw: 0,
             release: 0,
             slash: 0,
@@ -124,8 +128,13 @@ impl Hunter {
         let next = ground.walk(self.feet, step / 60.);
         let distance = flat(next - self.feet).length();
         self.speed += (distance * 60. - self.speed) * 0.23;
-        self.gait += distance * if self.speed > 4. { 3.0 } else { 4.6 };
+        self.travel += (flat(next - self.feet).normalize_or_zero() - self.travel) * 0.32;
+        self.gait += distance * self.stride_rate();
         self.feet = next;
+    }
+
+    pub fn stride_rate(&self) -> f32 {
+        4.6 - 1.6 * ((self.speed - 3.15) / (5.7 - 3.15)).clamp(0., 1.)
     }
 }
 
@@ -146,6 +155,11 @@ pub struct Game {
     checkpoint: Vec3,
     flee: usize,
     zoom: f32,
+    // A contact shortens the arm immediately. Recover the lost distance
+    // gradually when the trunk or wall leaves the line of sight.
+    clearance: Option<f32>,
+    brush: sight::Brush,
+    pan: sight::Pan,
     watch_stag: bool,
 }
 
@@ -163,6 +177,9 @@ impl Game {
                 pitch: -0.14,
             },
             zoom: 0.,
+            clearance: None,
+            brush: ground.brush(),
+            pan: Default::default(),
             watch_stag: false,
             chapter: Chapter::Fields,
             near: 0,
@@ -242,36 +259,52 @@ impl Game {
         let boom = 4.35 - 1.78 * self.zoom;
         let mut yaw = self.view.yaw + a.look[0];
         let mut pitch = self.view.pitch + a.look[1];
+        if !a.focus || self.watch_stag {
+            self.pan = Default::default();
+        }
         if self.watch_stag {
             let d = self.foes[0].body() - center;
             yaw = turn(yaw, heading(d) - 0.22, 0.02);
             pitch = turn(pitch, -0.11, 0.011);
         } else if a.focus {
-            if let Some(aim) = aim {
+            let (target, rate) = if let Some(aim) = aim {
                 let d = aim - center;
                 let h = flat(d).length().max(0.01);
                 let angle = (shoulder / h).min(0.68).asin();
-                yaw = turn(yaw, heading(d) - angle, 0.115);
                 // The camera pivots above the grass. When sighting uphill it
                 // stays at eye level, so include its setback in the pitch.
                 let reach = h * angle.cos() + if d.y() > 0. { boom } else { 0. };
-                pitch = turn(pitch, d.y().atan2(reach), 0.065);
+                ([heading(d) - angle, d.y().atan2(reach)], 0.068)
             } else {
                 let d = self.guide() - self.hunter.feet;
-                yaw = turn(yaw, heading(d), 0.095);
-                pitch = turn(pitch, d.y().atan2(flat(d).length().max(1.)) - 0.18, 0.04);
-            }
+                (
+                    [heading(d), d.y().atan2(flat(d).length().max(1.)) - 0.18],
+                    0.052,
+                )
+            };
+            let [dx, dy] = self.pan.follow([yaw, pitch], target, rate);
+            yaw += dx;
+            pitch += dy;
         }
         pitch = pitch.clamp(-1.09, 0.93);
         let f = forward(yaw);
         let orbit = pitch.min(0.);
         let offset = f.cross(Vec3::Y) * shoulder - (f * orbit.cos() + Vec3::Y * orbit.sin()) * boom;
-        // Pull in before the wall, even when the camera is above the roof line.
-        let eye = if let Some(hit) = ground.hit(center, offset) {
-            center + offset.normalize_or_zero() * ((hit - center).length() - 0.20).max(0.05)
+        // A 16 cm ball covers the near plane corners, including when
+        // orbiting a tree. Projectile and surface rays ignore tree trunks.
+        let goal = center + offset;
+        let stop = ground.boom(center, goal, 0.16);
+        let release = self.clearance.map_or(f32::INFINITY, |r| r + 0.075);
+        let limit = if stop == goal {
+            release
         } else {
-            center + offset
+            release.min(((stop - center).length() - 0.04).max(0.))
         };
+        let limit = limit.min(self.brush.limit(center, stop));
+        self.clearance = (limit < offset.length()).then_some(limit);
+        let eye = self
+            .clearance
+            .map_or(goal, |r| center + offset.normalize_or_zero() * r);
         self.view = View { eye, yaw, pitch };
     }
 
@@ -391,6 +424,7 @@ impl Game {
         self.feedback = None;
         self.elapsed = 0;
         self.zoom = 0.;
+        self.clearance = None;
         self.cleansed = 0;
         self.spawn(ground)?;
         self.camera(ground, Action::default());

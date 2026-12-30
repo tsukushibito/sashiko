@@ -7,7 +7,23 @@ use trail::Chapter;
 
 #[test]
 fn playable_from_the_hamlet_to_the_rain_with_regular_controls() {
-    pilot::check(App::new(Game::new(&CLEAR).unwrap(), RATE), &CLEAR).unwrap();
+    pilot::check(App::new(Game::new(&CLEAR).unwrap(), RATE), &CLEAR, None).unwrap();
+}
+
+#[test]
+fn survey_follows_the_published_detour_then_finishes_the_same_hunt() {
+    let g = Game::new(&CLEAR).unwrap();
+    let p = g.trail.destination(Chapter::Warrior);
+    let start = [p.x(), p.z()];
+    let path = [
+        start,
+        [start[0] + 2., start[1] - 8.],
+        [start[0] - 2., start[1] - 12.],
+    ];
+    assert!(trek::Trek::new(&g, &CLEAR, &path[..1]).is_err());
+    assert!(trek::Trek::new(&g, &CLEAR, &path[1..]).is_err());
+    let trek = trek::Trek::new(&g, &CLEAR, &path).unwrap();
+    pilot::check(App::new(g, RATE), &CLEAR, Some(trek)).unwrap();
 }
 
 #[test]
@@ -72,6 +88,42 @@ fn second_hound_waits_until_the_hunter_comes_into_range() {
         dog.update(&CLEAR, Vec3::Z * 10.);
     }
     assert_eq!(dog.motion, Motion::Approach);
+}
+
+#[test]
+fn manual_orbit_recovers_from_a_wall_without_delaying_the_look_input() {
+    let mut g = Game::new(&CLEAR).unwrap();
+    let arm = |g: &Game| (g.view.eye - (g.hunter.feet + Vec3::Y * game::EYE_HEIGHT)).length();
+    let full = arm(&g);
+    let wall = Floor { wall: true };
+    g.step(&wall, Action::default()).unwrap();
+    let short = arm(&g);
+    // The wall stops the probe a fifth of the way along the arm.
+    assert!((short - (full * 0.2 - 0.04)).abs() < 0.0001);
+    let yaw = g.view.yaw;
+    let turn = Action {
+        look: [0.21, 0.],
+        ..Default::default()
+    };
+    g.step(&CLEAR, turn).unwrap();
+    assert!((g.view.yaw - yaw - 0.21).abs() < 1e-5);
+    assert!((arm(&g) - short - 0.075).abs() < 0.0001);
+    for _ in 0..50 {
+        let previous = arm(&g);
+        g.step(&CLEAR, Action::default()).unwrap();
+        assert!((arm(&g) - (previous + 0.075).min(full)).abs() < 0.0001);
+    }
+    assert!((arm(&g) - full).abs() < 0.0001);
+    g.step(&wall, Action::default()).unwrap();
+    g.step(
+        &CLEAR,
+        Action {
+            retry: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!((arm(&g) - full).abs() < 0.0001);
 }
 
 #[test]
