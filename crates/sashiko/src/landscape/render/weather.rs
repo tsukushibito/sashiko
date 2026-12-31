@@ -166,10 +166,10 @@ impl Storm {
         s: &Snapshot,
         sky: &SkyFrame,
         camera: (Lens, bool),
-        (materials, handles, outcrop): (
+        (materials, handles, exposed): (
             &mut Materials,
             [MaterialHandle; 5],
-            Option<MaterialHandle>,
+            [Option<MaterialHandle>; 2],
         ),
     ) -> Result<()> {
         let (lens, moving) = camera;
@@ -182,7 +182,7 @@ impl Storm {
             r.advance(sampled, s.sun.direction.y(), elapsed);
             WetMaterial::set(materials, handles[i], r.wetness())?;
         }
-        if let Some(handle) = outcrop {
+        for handle in exposed.into_iter().flatten() {
             WetMaterial::set(materials, handle, self.receivers[0].wetness())?;
         }
         #[cfg(feature = "frame-profiling")]

@@ -94,46 +94,97 @@ fn texel(finish: Finish, x: f32, y: f32, key: f32) -> Pigment {
                 roughness: 0.83 - 0.63 * water + 0.19 * stone,
             }
         }
-        Litter => Pigment {
-            rgb: [0.097, 0.059, 0.022],
-            coverage: rim * fade(3.1 * (clump + drift)) * 0.53,
-            relief: 0.84 * relief,
-            roughness: 0.92,
-        },
+        Litter => {
+            let value = 0.77 + 0.25 * grain + 0.32 * sand + 0.19 * drift;
+            Pigment {
+                rgb: [0.074 * value, 0.042 * value, 0.024 * value],
+                coverage: rim * fade(2.7 * (clump + 0.53 * drift + 0.26)) * 0.69,
+                relief: 1.14 * relief,
+                roughness: 0.89 + 0.09 * grain,
+            }
+        }
+        Socket => {
+            let r = x.hypot(y) + 0.084 * clump + 0.064 * sand + 0.09 * drift;
+            let dent = fade((0.71 - r) * 4.9);
+            let ridge = fade((0.14 - (r - 0.54).abs()) * 7.);
+            let fleck = fade((n(24. * x, 23. * y) + 0.35 * sand - 0.48) * 4.);
+            let tone = 0.83 - 0.56 * dent + 0.21 * stone + 0.16 * grain + 0.17 * fleck;
+            Pigment {
+                rgb: [tone * 1.06, tone, tone * 0.91],
+                coverage: rim * fade((0.94 - r) * 2.9),
+                relief: 0.42 * sand + 0.28 * grain + 0.8 * ridge + 0.74 * stone + 0.61 * fleck
+                    - 1.64 * dent,
+                roughness: 0.86 - 0.18 * dent + 0.08 * grain,
+            }
+        }
+        // Low mats between loose soil and the scattered shoots. Leave
+        // bare pockets and fine gaps where gravel can show through.
+        Carpet => {
+            let pocket = 0.67 * drift + 0.71 * clump + 0.28 * sand + 0.21 * grain + 0.11
+                - 0.32 * (x * x + y * y);
+            let patch = fade(4.8 * (pocket + 0.15));
+            let shoots = fade(3.9 * (pocket + 0.44 * grain));
+            let shade = 0.82 + 0.36 * sand + 0.31 * grain + 0.21 * drift;
+            Pigment {
+                rgb: [
+                    (0.052 + 0.027 * shoots) * shade,
+                    (0.060 + 0.046 * shoots) * shade,
+                    (0.019 + 0.011 * shoots) * shade,
+                ],
+                coverage: rim * patch * (0.65 + 0.30 * shoots),
+                relief: patch * 0.82 + 0.53 * shoots + 0.43 * grain + 0.62 * sand,
+                roughness: 0.86 + 0.09 * grain,
+            }
+        }
     }
 }
 
-fn leaves(field: &mut [Pigment], key: u32) {
-    for i in 0..79 {
+// Decomposing scraps lie against the soil. Whole leaves above them
+// use individual curled, shadow-casting meshes with a cut-out silhouette.
+fn fragments(field: &mut [Pigment], key: u32) {
+    for i in 0..470 {
         let seed = hash(key ^ i);
         let (s, c) = (unit(seed) * TAU).sin_cos();
-        let x0 = EDGE as f32 * (0.5 + 0.32 * (unit(seed ^ 94) + unit(seed ^ 37) - 1.));
-        let y0 = EDGE as f32 * (0.15 + 0.7 * unit(seed ^ 89));
-        let length = 5. + 17. * unit(seed ^ 16);
-        let width = length * (0.21 + 0.42 * unit(seed ^ 32));
-        let hue = unit(seed ^ 97);
-        let tone = 0.46 + 0.73 * unit(seed ^ 54);
-        let reach = length.ceil() as usize + 1;
+        let x0 = EDGE as f32 * (0.5 + 0.37 * (unit(seed ^ 94) + unit(seed ^ 37) - 1.));
+        let y0 = EDGE as f32 * (0.5 + 0.39 * (unit(seed ^ 89) + unit(seed ^ 97) - 1.));
+        let twig = i % 6 == 0;
+        let length = if twig {
+            5. + 14. * unit(seed ^ 8)
+        } else {
+            1.6 + 11.2 * unit(seed ^ 8).powi(2)
+        };
+        let width = if twig {
+            0.74
+        } else {
+            length * (0.19 + 0.38 * unit(seed ^ 32))
+        };
+        let tone = 0.25 + 0.86 * unit(seed ^ 54);
+        let tint = match (twig, i % 4) {
+            (true, _) => [0.136, 0.077, 0.039],
+            (_, 0) => [0.31, 0.172, 0.057],
+            (_, 1) => [0.11, 0.062, 0.041],
+            (_, 2) => [0.23, 0.107, 0.053],
+            _ => [0.203, 0.153, 0.083],
+        };
+        let reach = length.ceil() as usize + 2;
         for j in (y0 as usize - reach)..=(y0 as usize + reach) {
             for k in (x0 as usize - reach)..=(x0 as usize + reach) {
                 let (x, y) = (k as f32 - x0, j as f32 - y0);
                 let t = (c * x - s * y) / length;
-                let u = (s * x + c * y) / width + 0.22 * t * t;
-                let edge = 1. - t * t;
-                let d = edge * (0.92 + 0.19 * t + 0.1 * noise(x, y)) - u.abs();
+                let u = (s * x + c * y) / width + 0.42 * t * t;
+                let d = 1. - t * t - u.abs() + 0.26 * noise(x, y);
                 if d <= 0. {
                     continue;
                 }
-                let vein = fade(1. - u.abs() * width * 0.91);
-                let dry = fade(1. - d * 5.);
-                let value =
-                    tone * (0.89 + 0.35 * vein - 0.34 * dry + 0.13 * noise(x * 0.8, y * 0.7));
-                field[j * EDGE + k] = Pigment {
-                    rgb: [0.36 * value, (0.12 + 0.12 * hue) * value, 0.035 * value],
-                    coverage: fade(d * 6.),
-                    relief: 1.2 + edge * 0.46 + u.abs() * 1.33 + 0.72 * vein,
-                    roughness: 0.68 + 0.23 * hue,
-                };
+                let crust =
+                    0.78 + 0.31 * noise(x * 0.52, y * 0.66) + 0.32 * fade(1. - u.abs() * width);
+                let value = tone * crust;
+                let p = &mut field[j * EDGE + k];
+                let mask = fade(d * 4.);
+                p.coverage = p.coverage.max(0.93 * mask);
+                p.rgb = tint.map(|c| c * value);
+                p.relief += mask * (0.69 + 0.62 * value);
+                p.roughness = 0.67 + 0.21 * mask;
             }
         }
     }
@@ -156,7 +207,7 @@ pub(super) fn paint(finish: Finish, variant: u32) -> Vec<Texel> {
     let seed = hash(variant + 97 * finish as u32);
     let mut field = field(|x, y| texel(finish, x, y, unit(seed) * 419.));
     if matches!(finish, Litter) {
-        leaves(&mut field, seed);
+        fragments(&mut field, seed);
     }
     encode(&field)
 }

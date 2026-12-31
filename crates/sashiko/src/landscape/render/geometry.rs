@@ -9,7 +9,7 @@ mod camera;
 pub(super) use camera::Camera;
 mod cover;
 mod litter;
-pub(super) use litter::{sites as trail_sites, trail_debris};
+pub(super) use litter::{TrailPage, trail_debris};
 mod sediment;
 pub(super) use sediment::{bed, hash, unit};
 mod grove;

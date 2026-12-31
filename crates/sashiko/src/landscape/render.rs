@@ -13,6 +13,7 @@ pub mod meadow;
 #[cfg(test)]
 mod shadow_tests;
 pub mod textures;
+mod verge;
 pub mod weather;
 use crate::{
     environment::{Snapshot, sky::SkyFrame},
@@ -251,6 +252,8 @@ pub struct TerrainRenderer {
     pub materials: Materials,
     pub handles: [MaterialHandle; 5],
     pub outcrop: Option<MaterialHandle>,
+    trail_debris: Option<MaterialHandle>,
+    trail_pages: Vec<geometry::TrailPage>,
     decal_receivers: [Option<MaterialHandle>; 3],
     pub objects: Vec<RenderObject>,
     pub maps: Maps,
@@ -468,8 +471,18 @@ impl TerrainRenderer {
             .atlas
             .as_ref()
             .map_or(0, |a| geometry::Region::capacity(a.source()));
-        let capacity =
-            (geometry::STATIC_DRAWS + 1 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
+        let fixed_tracks = !interactive && !streamed_fields && !ground.scene.tracks.is_empty();
+        let trail = if fixed_tracks && !terrain_only {
+            geometry::trail_debris(&ground)?
+        } else {
+            Default::default()
+        };
+        // STATIC_DRAWS already allows for one ground-detail mesh.
+        let extra_pages = trail.len().saturating_sub(1);
+        let capacity = (geometry::STATIC_DRAWS + 1 + grass_slots + rock_slots) * 2
+            + sectors
+            + tree_slots
+            + extra_pages;
         let capacity = capacity
             .checked_add(content.mesh_capacity)
             .ok_or("terrain mesh capacity")?;
@@ -485,7 +498,6 @@ impl TerrainRenderer {
         let water_mesh = geometry::water(&ground, bounds)?
             .map(|data| meshes.create(data))
             .transpose()?;
-        let fixed_tracks = !interactive && !streamed_fields && !ground.scene.tracks.is_empty();
         let full_pages =
             ground_texels_per_metre.is_some() && !ground_hybrid && ground_source_cache.is_none();
         let atlas = match content.decals {
@@ -616,13 +628,14 @@ impl TerrainRenderer {
         // Landscape sectors can stream the mesh while retaining the
         // complete height and habitat fields. Both wear and debris need
         // these immutable fields, independent of mesh residency.
+        let mut trail_pages = Vec::with_capacity(trail.pages.len());
         let mut scenery = textures::Scenery {
             fixed_tracks,
             ..Default::default()
         };
         if !terrain_only {
             let mut add = |slot: usize, mesh, casts_shadow| -> Result<_> {
-                let graph = graphs.get("boulder").ok_or("missing rough surface")?;
+                let graph = graphs.get("boulder").ok_or("missing scenery material")?;
                 let graph = if slot == geometry::STRUCTURES {
                     receiver(graph.clone())
                 } else {
@@ -663,17 +676,36 @@ impl TerrainRenderer {
             {
                 scenery.bed = add(geometry::STREAM_BED, bed, false)?;
             }
-            if scenery.fixed_tracks
-                && let Some(mesh) = geometry::trail_debris(&ground)?
-            {
-                scenery.litter = add(geometry::TRAIL_DEBRIS, mesh, true)?;
+            if trail.len() > 0 {
+                let graph = graphs.get("trail_debris").ok_or("missing trail material")?;
+                let handle = materials.reserve_pbr(graph.clone())?;
+                scenery.litter = Some(handle);
+                let pages = trail.pages.len();
+                for (i, mesh) in trail.pages.into_iter().chain(trail.wood).enumerate() {
+                    let mut draw =
+                        RenderObject::new(meshes.create(mesh)?, handle).with_motion(MotionId {
+                            instance: (geometry::TRAIL_DEBRIS + i) as u64,
+                            generation: 0,
+                        });
+                    if i < pages {
+                        trail_pages.push(geometry::TrailPage::new(
+                            objects.len(),
+                            meshes.source_bounds(draw.mesh)?,
+                        ));
+                    }
+                    if quality {
+                        draw.transform = Transform::IDENTITY
+                            .with_capture_token(geometry::TRAIL_DEBRIS as u32 + 1)?;
+                    }
+                    objects.push(draw);
+                }
             }
         }
         let prefix = objects.len();
         let (draws, game) = build(&mut meshes, &mut materials)?;
-        let game_draws = draws.len();
+        let extra_draws = draws.len() + extra_pages;
         objects.extend(draws);
-        rocks.reserve_game_draws(game_draws)?;
+        rocks.reserve_game_draws(extra_draws)?;
         host.wait_for_surface()?;
         if <[u32; 2]>::from(window.inner_size()) != extent {
             return Err("terrain window extent changed".into());
@@ -924,12 +956,13 @@ impl TerrainRenderer {
         } else {
             Default::default()
         };
-        grass.reserve_game_draws(game_draws)?;
+        grass.reserve_game_draws(extra_draws)?;
         let decal_receivers = if atlas.is_some() {
             [Some(handles[geometry::SOIL]), outcrop, scenery.structures]
         } else {
             [None; 3]
         };
+        let trail_debris = scenery.litter;
         scenery.decals = atlas;
         let maps = Maps::load(
             &mut renderer,
@@ -1010,6 +1043,8 @@ impl TerrainRenderer {
             indices,
             terrain_draws,
             outcrop,
+            trail_debris,
+            trail_pages,
             decal_receivers,
             cover: geo.cover,
             lens,
@@ -1195,7 +1230,11 @@ impl TerrainRenderer {
             &self.snapshot,
             &self.sky,
             (self.lens, moving),
-            (&mut self.materials, self.handles, self.outcrop),
+            (
+                &mut self.materials,
+                self.handles,
+                [self.outcrop, self.trail_debris],
+            ),
         )?;
         // Regional draws carry their own vegetation transforms. No legacy
         // combined cover meshes are allocated for this path.
@@ -1282,6 +1321,12 @@ impl TerrainRenderer {
         let sun = self
             .rock_shadows
             .then(|| Vec3::from(self.sun.direction()).normalize_or_zero());
+        if !self.trail_pages.is_empty() {
+            let camera = geometry::Camera::new(self.lens, self.extent, sun);
+            for page in &self.trail_pages {
+                page.select(&camera, !self.local_lights.is_empty(), &mut self.objects);
+            }
+        }
         let mut crowns = Default::default();
         if !self.terrain_only {
             #[cfg(all(

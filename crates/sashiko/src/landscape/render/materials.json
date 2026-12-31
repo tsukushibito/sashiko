@@ -71,6 +71,16 @@
       ],
       "output": 2
     },
+    "trail_debris": {
+      "version": 1,
+      "coverage": {"mode":"mask","double_sided":true,"opacity":{"texture":{"image":"skin"},"factor":{"fixed":1},"channel":"a"}},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"texture":{"image":"skin"},"factor":{"fixed":[0.85,0.88,0.92]}},"roughness":{"texture":{"image":"grain"},"channel":"a","factor":{"fixed":1}},"metallic":{"fixed":0},"normal":{"texture":{"image":"grain"},"scale":{"fixed":0.91}}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"skin"},"factor":{"fixed":[0.48,0.55,0.53]}},"roughness":{"texture":{"image":"grain"},"channel":"a","factor":{"fixed":0.53}},"metallic":{"fixed":0},"normal":{"texture":{"image":"grain"},"scale":{"fixed":0.78}}}},
+        {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
+      ],
+      "output": 2
+    },
     "shrub": {
       "version": 1,
       "coverage": {"mode":"mask","double_sided":true,"opacity":{"texture":{"image":"leaves"},"factor":{"fixed":1},"channel":"a"}},

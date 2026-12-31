@@ -2,8 +2,9 @@
 //! and contact triangles as the small debris. No per-frame scatter or LOD.
 use super::{
     Ground, Result, Vec3,
-    geometry::{hash, trail_sites, unit},
+    geometry::{hash, unit},
     ir::decal,
+    verge,
 };
 use crate::terrain::{GroundTrack, RockKind};
 use decal::Projector;
@@ -33,11 +34,13 @@ enum Finish {
     Moss,
     Seep,
     Silt,
+    Carpet,
+    Socket,
 }
 use Finish::*;
 
 impl Finish {
-    const ALL: [Self; 5] = [Rut, Litter, Moss, Seep, Silt];
+    const ALL: [Self; 7] = [Rut, Litter, Moss, Seep, Silt, Carpet, Socket];
     fn tile(self, seed: u32) -> u8 {
         self as u8 * 3 + (seed % 3) as u8
     }
@@ -54,16 +57,12 @@ impl Set {
                 set.tiles.push(tiles::paint(finish, variant));
             }
         }
-        for (name, lane) in &land.scene.tracks {
-            let mut key = name.bytes().fold(0xb717, |s, c| hash(s ^ u32::from(c)));
-            let interval = if lane.cart { 1.55 } else { 1.05 };
-            trail_sites(&lane.path, interval, |at, dir| {
-                key = hash(key.wrapping_add(1));
-                set.wear(land, lane, at, dir, key);
-                Ok(())
-            })?;
-        }
+        verge::stations(land, |lane, at, dir, key| {
+            set.wear(land, lane, at, dir, key);
+            Ok(())
+        })?;
         set.banks(land);
+        set.contacts(land)?;
         set.rock_faces(land);
         Ok(set)
     }
@@ -76,8 +75,46 @@ impl Set {
             EDGE,
             &self.tiles,
             &self.marks,
-            1.6,
+            1.0,
         )?))
+    }
+
+    // The same sparse sites drive the relief in the dirt and the geometry
+    // above. Restrict contacts to soil so a stone by a rock face cannot
+    // stain the face. Hoof water, when present, is drawn last.
+    fn contacts(&mut self, land: &Ground) -> Result<()> {
+        use verge::Kind;
+        verge::clusters(land, |cluster| {
+            cluster.scatter(land, |at, _, seed, kind| {
+                let base = Projector {
+                    center: at.to_array(),
+                    right: verge::across(verge::axis(TAU * unit(seed ^ 49))).to_array(),
+                    receivers: SOIL,
+                    relief: 1.,
+                    stain: 1.,
+                    ..Default::default()
+                };
+                let mark = match kind {
+                    Kind::Pebble(chip) if chip.radius >= 0.029 => Projector {
+                        tile: Socket.tile(seed),
+                        size: [3.65 * chip.width, 3.65 * chip.radius],
+                        opacity: 0.81,
+                        ..base
+                    },
+                    Kind::Moss { spread } if spread > 0.072 => Projector {
+                        tile: Carpet.tile(seed),
+                        size: [3.6 * spread, 4.9 * spread],
+                        half_depth: 0.41,
+                        opacity: 0.73,
+                        stain: 0.43,
+                        ..base
+                    },
+                    _ => return Ok(()),
+                };
+                self.marks.push(mark);
+                Ok(())
+            })
+        })
     }
 
     fn wear(&mut self, land: &Ground, lane: &GroundTrack, at: Vec3, dir: Vec3, seed: u32) {
@@ -119,24 +156,18 @@ impl Set {
                 }
             }
         }
-        // Leaves accumulate in pockets on the high shoulder. Short plants
-        // can still grow through a patch; only mineral and soil receive it.
-        let sign = if seed & 1 == 0 { 1. } else { -1. };
-        let pos = at + cross * (sign * lane.radius * (0.64 + 0.56 * unit(seed ^ 56)));
-        let patch = super::textures::noise(pos.x() * 0.36, pos.z() * 0.42);
-        if let Some(p) = ground_mark(pos)
-            && patch + unit(seed ^ 69) > 0.24
-        {
-            let angle = (unit(seed ^ 33) - 0.5) * 1.32;
-            let moss = patch > 0.27 && seed & 4 != 0;
+        if let Some(p) = verge::pocket(land, lane, at, dir, seed) {
             self.marks.push(Projector {
-                tile: if moss { Moss } else { Litter }.tile(seed),
-                right: (cross * angle.cos() + dir * angle.sin()).to_array(),
-                size: [0.56 + 0.87 * unit(seed ^ 116), 1.1 + unit(seed ^ 87)],
-                half_depth: 0.56,
-                relief: 0.48,
-                opacity: 0.62 + 0.30 * unit(seed ^ 21),
-                ..p
+                center: p.at.to_array(),
+                right: p.right.to_array(),
+                receivers: SOIL,
+                tile: if p.moss { Carpet } else { Litter }.tile(seed),
+                size: p.size,
+                half_depth: 0.46,
+                relief: 0.82,
+                opacity: 0.72 + 0.22 * unit(seed ^ 21),
+                stain: if p.moss { 0.39 } else { 0.35 },
+                ..Default::default()
             });
         }
     }

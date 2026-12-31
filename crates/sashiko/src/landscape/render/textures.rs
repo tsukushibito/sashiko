@@ -17,6 +17,7 @@ mod minerals;
 mod surround;
 mod swatches;
 mod tracks;
+mod trail;
 pub use minerals::Minerals;
 
 #[derive(Default)]
@@ -1156,9 +1157,9 @@ impl Maps {
             (h, colour)
         });
         let litter = scenery.litter.map(|h| {
-            let colour = swatches::gravel_desc();
-            descs.push(colour);
-            (h, colour)
+            let pair = trail::descs();
+            descs.extend(pair);
+            (h, pair)
         });
         let swatches = scenery.structures.map(|h| {
             let [colour, normal] = joinery::descs(&ground.scene.blocks);
@@ -1386,16 +1387,15 @@ impl Maps {
         }
         if let Some((handle, colour)) = stones {
             let rgb = upload(renderer, colour, &swatches::gravel())?;
-            materials.bind_pbr(
-                handle,
-                &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal.clone())],
-            )?;
-            images.push(rgb);
-        }
-        if let Some((handle, colour)) = litter {
-            let rgb = upload(renderer, colour, &swatches::litter())?;
             materials.bind_pbr(handle, &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal)])?;
             images.push(rgb);
+        }
+        if let Some((handle, [colour, relief])) = litter {
+            let [skin, bumps] = trail::atlas();
+            let rgb = upload(renderer, colour, &skin)?;
+            let grain = upload(renderer, relief, &bumps)?;
+            materials.bind_pbr(handle, &[("skin", fixed(&rgb)?), ("grain", fixed(&grain)?)])?;
+            images.extend([rgb, grain]);
         }
         images.extend(boards.into_iter().flatten());
         images.extend(projection);
