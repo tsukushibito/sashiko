@@ -8,12 +8,12 @@ const STEP: f32 = 0.17;
 const LIMIT: usize = 32_768;
 const GRIT_LIMIT: usize = 16_384;
 
-pub(super) fn hash(mut x: u32) -> u32 {
+pub(in crate::landscape::render) fn hash(mut x: u32) -> u32 {
     x = (x ^ (x >> 16)).wrapping_mul(0x7feb_352d);
     x = (x ^ (x >> 15)).wrapping_mul(0x846c_a68b);
     x ^ (x >> 16)
 }
-pub(super) fn unit(x: u32) -> f32 {
+pub(in crate::landscape::render) fn unit(x: u32) -> f32 {
     (hash(x) >> 8) as f32 * (1. / 16777216.)
 }
 

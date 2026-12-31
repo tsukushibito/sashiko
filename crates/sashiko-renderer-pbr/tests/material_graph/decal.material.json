@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "coverage": { "double_sided": true },
+  "nodes": [
+    { "op": "surface", "material": { "base_color": [0.06, 0.15, 0.48], "roughness": 0.82 } },
+    { "op": "layer", "base": 0, "layer": {
+      "kind": "decals", "atlas": "decals",
+      "receiver": {"parameter":"decal_receiver", "scope":"instance", "default":1},
+      "sequence": {"parameter":"decal_sequence", "scope":"instance", "default":[1,5,1]}
+    } }
+  ],
+  "output": 1
+}

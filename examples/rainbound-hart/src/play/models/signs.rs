@@ -1,54 +1,10 @@
 use super::*;
-use crate::{
-    combat::Hit,
-    trail::{Chapter, heading},
-};
+use crate::{combat::Hit, trail::heading};
 
 impl Art<'_> {
     pub(super) fn signs(&mut self, game: &Game) -> Result<()> {
         let h = &game.hunter;
         let time = game.ticks as f32 / 60.;
-        let near = game.near;
-        let goal = game.trail.goal(game.chapter);
-        let returning =
-            near > goal || (near == goal && matches!(game.chapter, Chapter::Chase | Chapter::Hart));
-        if game.chapter != Chapter::Rain {
-            let marks = &game.trail.marks;
-            let start = if returning {
-                goal.max(near.saturating_sub(14))
-            } else {
-                near.saturating_sub(2)
-            };
-            let end = if returning {
-                (near + 2).min(marks.len() - 1)
-            } else {
-                goal.min(near + 14)
-            };
-            for (i, mark) in marks.iter().enumerate().take(end + 1).skip(start) {
-                let ahead = mark.direction * if returning { -1. } else { 1. };
-                self.actor(1_000 + i as u64 * 8, heading(ahead));
-                self.shadow = false;
-                let center =
-                    mark.feet + self.right * (if i % 2 == 0 { 0.13 } else { -0.13 }) + UP * 0.019;
-                let glint = (time * 4. - i as f32 * 0.7).sin();
-                for side in [-1., 1.] {
-                    let hoof = center + self.right * (side * 0.053);
-                    self.ball(Water, hoof, [0.047, 0.017, 0.139])?;
-                    self.ball(
-                        Foam,
-                        hoof + UP * 0.015 + ahead * 0.042,
-                        [0.021, 0.007, 0.066],
-                    )?;
-                }
-                if glint > 0. || game.focus {
-                    self.ball(
-                        Foam,
-                        center + UP * (0.28 + 0.071 * glint),
-                        [0.023, 0.045, 0.023],
-                    )?;
-                }
-            }
-        }
         for (n, e) in game.foes.iter().enumerate() {
             if (e.hp == 0 && (e.motion != Motion::Peace || spread(game) >= 1.))
                 || e.feet.distance_squared(h.feet) > 70. * 70.

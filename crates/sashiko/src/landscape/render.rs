@@ -5,6 +5,7 @@ use sashiko_renderer_pbr::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
 pub use geometry::AtlasStats;
+pub mod decals;
 mod distant;
 mod ground_pages;
 pub use ground_pages::{GroundPageStats, GroundSourceStats};
@@ -250,6 +251,7 @@ pub struct TerrainRenderer {
     pub materials: Materials,
     pub handles: [MaterialHandle; 5],
     pub outcrop: Option<MaterialHandle>,
+    decal_receivers: [Option<MaterialHandle>; 3],
     pub objects: Vec<RenderObject>,
     pub maps: Maps,
     distant_sun: Option<distant::Shadow>,
@@ -287,6 +289,9 @@ pub struct TerrainScene<'a> {
 /// require the editor's live material replacements or disable ground paging.
 #[derive(Default)]
 pub struct TerrainContent {
+    /// Optional replacement for the default fixed-track projections. A game
+    /// can append its own marks to [`decals::Set::landscape`] before packing.
+    pub decals: Option<ir::decal::Atlas>,
     pub mesh_capacity: usize,
     pub hud: Option<sashiko_renderer_pbr::canvas::FrameCanvas>,
     pub probe_coverage: ProbeCoverage,
@@ -299,6 +304,20 @@ pub struct TerrainContent {
 }
 
 impl TerrainRenderer {
+    /// Reveal an inclusive interval of numbered projections without touching
+    /// textures, depth, shadow coverage or the underlying terrain collision.
+    pub fn decal_sequence(&mut self, range: [f32; 2], opacity: f32) -> Result<()> {
+        for &handle in self.decal_receivers.iter().flatten() {
+            self.materials.set_parameter(
+                handle,
+                ir::Scope::Instance,
+                ir::decal::SEQUENCE,
+                &[range[0], range[1], opacity],
+            )?;
+        }
+        Ok(())
+    }
+
     /// A discontinuous inspection jump has no outgoing foliage or
     /// lighting history. Keep the resident terrain and water state.
     pub fn cut_camera(&mut self, renderer: &mut WindowRenderer, lens: Lens) -> Result<()> {
@@ -466,6 +485,22 @@ impl TerrainRenderer {
         let water_mesh = geometry::water(&ground, bounds)?
             .map(|data| meshes.create(data))
             .transpose()?;
+        let fixed_tracks = !interactive && !streamed_fields && !ground.scene.tracks.is_empty();
+        let full_pages =
+            ground_texels_per_metre.is_some() && !ground_hybrid && ground_source_cache.is_none();
+        let atlas = match content.decals {
+            Some(_) if !full_pages => return Err("terrain decals require full ground pages".into()),
+            Some(atlas) => Some(atlas),
+            None if full_pages && fixed_tracks => decals::Set::landscape(&ground)?.pack()?,
+            None => None,
+        };
+        let receiver = |graph: ir::MaterialGraph| {
+            if atlas.is_some() {
+                graph.layer(ir::Layer::decals())
+            } else {
+                graph
+            }
+        };
         let mut materials = Materials::default();
         let graphs = ir::MaterialGraph::named_from_json(include_bytes!("render/materials.json"))?;
         let mut handles = Vec::new();
@@ -483,6 +518,11 @@ impl TerrainRenderer {
             } else {
                 graph.clone()
             };
+            let graph = if name == "ground" {
+                receiver(graph)
+            } else {
+                graph
+            };
             handles.push(materials.reserve_pbr(graph)?);
         }
         let handles: [MaterialHandle; 5] =
@@ -499,7 +539,7 @@ impl TerrainRenderer {
             {
                 return Err("mineral atlas period differs from the reviewed projection".into());
             }
-            Some(materials.reserve_pbr(graph.clone())?)
+            Some(materials.reserve_pbr(receiver(graph.clone()))?)
         } else {
             None
         };
@@ -577,13 +617,18 @@ impl TerrainRenderer {
         // complete height and habitat fields. Both wear and debris need
         // these immutable fields, independent of mesh residency.
         let mut scenery = textures::Scenery {
-            fixed_tracks: !interactive && !streamed_fields && !ground.scene.tracks.is_empty(),
+            fixed_tracks,
             ..Default::default()
         };
         if !terrain_only {
             let mut add = |slot: usize, mesh, casts_shadow| -> Result<_> {
                 let graph = graphs.get("boulder").ok_or("missing rough surface")?;
-                let handle = materials.reserve_pbr(graph.clone())?;
+                let graph = if slot == geometry::STRUCTURES {
+                    receiver(graph.clone())
+                } else {
+                    graph.clone()
+                };
+                let handle = materials.reserve_pbr(graph)?;
                 let mut object =
                     RenderObject::new(meshes.create(mesh)?, handle).with_motion(MotionId {
                         instance: slot as u64,
@@ -880,6 +925,12 @@ impl TerrainRenderer {
             Default::default()
         };
         grass.reserve_game_draws(game_draws)?;
+        let decal_receivers = if atlas.is_some() {
+            [Some(handles[geometry::SOIL]), outcrop, scenery.structures]
+        } else {
+            [None; 3]
+        };
+        scenery.decals = atlas;
         let maps = Maps::load(
             &mut renderer,
             source,
@@ -959,6 +1010,7 @@ impl TerrainRenderer {
             indices,
             terrain_draws,
             outcrop,
+            decal_receivers,
             cover: geo.cover,
             lens,
             extent,

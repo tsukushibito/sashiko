@@ -138,6 +138,35 @@ foreach ($api in "vulkan", "d3d12", "webgpu") {
 安全契約を満たす。[実行例](../../crates/sashiko-renderer-pbr/tests/material_graph.rs)はチェックイン済みの一覧と
 実行時に読む全モジュールの照合を初期化時に行う。
 
+<a id="decal-shaders"></a>
+
+### マテリアルデカールの投影を確認する
+
+[地形のプロファイル](../../verification/scenes/terrain/materials.json)では `decal_receivers` に受け側の材質名を列挙する。
+元のグラフに加え、同名に `_decals` を付けた投影版をクックする。地表は全域 VT 版を使う。
+任意の材質には [層を含む JSON](../../crates/sashiko-renderer-pbr/tests/material_graph/decal.material.json)を直接渡せる。
+いずれも [受け側の制約](../design/materials.md#material-decals)がある。
+
+独立した実機試験では、共通シェーダーを準備してから次を実行する。`$decalOut` には
+上記の合成材質の出力先 `$out` とは別の、作業専用の空のディレクトリを指定する。
+生成した一覧を両 API の `decals-<api>.review` と照合する。生成器の変更時は承認前に上記の審査も行う。
+
+```powershell
+$dir = "crates/sashiko-renderer-pbr/tests/material_graph"
+cargo build --locked -p sashiko-asset-cook
+foreach ($api in "vulkan", "d3d12") {
+    target/debug/sashiko-asset-cook shader material --profile "$dir/profile.json" --material "$dir/decal.material.json" --backend $api --output $decalOut
+    if ((Get-FileHash "$decalOut/materials-$api.review").Hash -ne (Get-FileHash "$dir/decals-$api.review").Hash) { throw $api }
+}
+$env:SASHIKO_DECAL_FIXTURE = (Resolve-Path $decalOut).Path
+foreach ($extra in "", ",development-validation") {
+    cargo xtask test --release -p sashiko-renderer-pbr --no-default-features --features "vulkan,d3d12,memory-profiling$extra" --test material_graph decals:: -- --ignored --nocapture --test-threads=1
+}
+```
+
+合成材質の試験もまとめて実行するには `$env:SASHIKO_MATERIAL_FIXTURE = (Resolve-Path $out).Path`
+も設定し、テスト名の指定 `decals::` を外す。
+
 <a id="material-cook"></a>
 ### 材質資産とシェーダーの生成順
 

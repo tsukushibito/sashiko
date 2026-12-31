@@ -114,6 +114,12 @@ pub struct Substrate {
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Operation {
+    Decals {
+        base: usize,
+        atlas: usize,
+        receiver: ValueRef,
+        sequence: ValueRef,
+    },
     MicroVisibility {
         base: usize,
         map: usize,

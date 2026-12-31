@@ -281,7 +281,7 @@ fn chapter(g: &Game) -> (&'static str, &'static str, &'static str) {
         ),
         Chapter::Hounds => (
             "二　水の蹄跡",
-            "青く光る足跡を追い、山犬を退ける",
+            "水の溜まる蹄跡を追い、山犬を退ける",
             "土は乾ききっているのに、蹄の跡にだけ水がある。",
         ),
         Chapter::Mud => (

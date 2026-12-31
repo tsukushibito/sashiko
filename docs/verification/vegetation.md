@@ -442,6 +442,8 @@ UV1 を使うカメラ深度は[合成材質の試験](../../crates/sashiko-rend
 [合成材質をクック](../development/shaders.md#合成材質をコンパイルする)した `$out` を指定し、
 静止・移動に加え、Visibility Buffer と Forward+ に対して太陽の影を CSM と VSM に切り替えます。
 同じ材質、濡れ、点光源の読み戻し値を成分ごとに絶対差 0.002 以内で照合し、通常と開発用検証で各 6 件が通りました。
+現在の `material_graph` には[デカール用の試験](../development/shaders.md#decal-shaders)もあるため、
+以下をまとめて実行するときは、その手順で別途 `SASHIKO_DECAL_FIXTURE` を設定します。
 
 ```powershell
 $env:SASHIKO_MATERIAL_FIXTURE = $out

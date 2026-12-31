@@ -1,5 +1,6 @@
 //! Windows host for a published valley. Authoring tools are only needed by cook.
 mod foley;
+mod hoofprints;
 mod hud;
 mod input;
 mod models;
@@ -123,7 +124,7 @@ fn shade(world: &mut TerrainRenderer) -> Result<()> {
 pub fn run(
     assets: &Path,
     terrain: &TerrainAsset,
-    ground: TerrainRuntime,
+    mut ground: TerrainRuntime,
     app: App<Game>,
     options: Options,
 ) -> Result<()> {
@@ -176,6 +177,7 @@ pub fn run(
     if let Some(s) = &options.startup {
         s.stage("集落と樹木を読み込んでいます")?;
     }
+    let decals = hoofprints::prepare(&mut ground, &app.game.trail)?;
     let scene = TerrainScene {
         models: Some(geometry::Models::project(&ground, assets, package)?),
         water: ground.water(terrain.document.to_bytes(), 30)?,
@@ -185,6 +187,7 @@ pub fn run(
         ground,
     };
     let content = TerrainContent {
+        decals: Some(decals),
         mesh_capacity: models::MESHES,
         hud: Some(hud),
         probe_coverage: ProbeCoverage::Landscape,
@@ -233,6 +236,7 @@ pub fn run(
         renderer,
         world,
         actors,
+        prints: hoofprints::Reveal::default(),
         sky,
         prefix,
         ui,
@@ -265,6 +269,7 @@ struct Session {
     renderer: WindowRenderer,
     world: TerrainRenderer,
     actors: models::Models,
+    prints: hoofprints::Reveal,
     sky: Sky,
     prefix: usize,
     ui: hud::Hud,
@@ -444,6 +449,7 @@ impl WindowGame<input::Controls> for Session {
             self.world.weather.water.advance(&self.world.snapshot)?;
         }
         self.world.simulate(&mut self.renderer, simulate)?;
+        self.prints.update(&mut self.world, game)?;
         if self.automated && game.chapter == Chapter::Rain {
             self.contacts += self.world.weather.drops.stats().hits;
         }

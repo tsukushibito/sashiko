@@ -59,7 +59,7 @@
 - [Renderer の実装方針と受入条件](design/implementation-policy.md)
 - [描画パイプラインと共通基盤](design/renderer-pipelines.md)
 - [ゲームエンジン向けアセットパイプラインの到達設計](design/asset-pipeline.md)
-- [合成材質・材質 LOD とシェーダー](design/materials.md)
+- [合成材質・デカール・材質 LOD とシェーダー](design/materials.md)
 - [静的サーフェスライトマップベイカーの目標設計](design/lightmap-baker.md)
 - [動的拡散GI（DDGI）の設計](design/ddgi.md)
 

@@ -54,6 +54,10 @@ struct Profile {
     targets: Vec<Target>,
     #[serde(default)]
     materials: BTreeMap<String, sashiko_material::MaterialGraph>,
+    /// Also prepare the projected variant of these receivers. Ground
+    /// receivers use the immutable, fully paged substrate.
+    #[serde(default)]
+    decal_receivers: Vec<String>,
     /// Include Vulkan clip-distance alternatives for material-specific VSM
     /// vertices, in addition to the portable fragment-clipped path.
     #[serde(default)]
@@ -79,9 +83,26 @@ fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Selection>
     let mut settings = Vec::new();
     for file in files {
         let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let profile: Profile =
+        let mut profile: Profile =
             serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                 .map_err(|e| format!("{}: {e}", file.display()))?;
+        for name in profile.decal_receivers {
+            let graph = profile
+                .materials
+                .get(&name)
+                .ok_or_else(|| format!("{}: unknown decal receiver {name}", file.display()))?;
+            let variant = graph
+                .paged_ground()
+                .unwrap_or_else(|| graph.clone())
+                .layer(sashiko_material::Layer::decals());
+            if profile
+                .materials
+                .insert(format!("{name}_decals"), variant)
+                .is_some()
+            {
+                return Err(format!("{}: duplicate decal variant {name}", file.display()).into());
+            }
+        }
         let start = settings.len();
         for target in profile.targets {
             let mut matches = false;

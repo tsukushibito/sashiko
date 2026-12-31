@@ -82,6 +82,7 @@
       "output": 2
     }
   },
+  "decal_receivers": ["ground", "outcrop", "boulder"],
   "virtual_shadow_clip_distance": true,
   "targets": [
     {"backends":["vulkan","d3d12"],"settings":{"virtual_shadows":true,"virtual_shadow_meshlets":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true,"local_lights":true},{"techniques":["forward_plus"],"max_transforms":1024,"shadows":true,"local_lights":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5,"ssr":1}}}},

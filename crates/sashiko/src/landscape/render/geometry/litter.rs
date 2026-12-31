@@ -31,7 +31,7 @@ fn uv(tile: u32, u: f32, v: f32) -> [f32; 2] {
 
 // Carry the residual spacing through the knots. Closer control points at
 // a hairpin should not produce a conspicuous heap of gravel.
-fn sites(
+pub(in crate::landscape::render) fn sites(
     path: &[[f32; 2]],
     spacing: f32,
     mut visit: impl FnMut(Vec3, Vec3) -> Result<()>,

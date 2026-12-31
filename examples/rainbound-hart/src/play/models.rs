@@ -57,7 +57,6 @@ palette! {
     Pearl: [0.69,0.72,0.69],
     Horn: [0.54,0.415,0.265],
     Knot: [1.,0.065,0.004],
-    Water: [0.027,0.31,0.47],
     Foam: [0.33,0.91,1.],
 }
 use Dye::*;
@@ -137,9 +136,7 @@ impl Models {
         ];
         let mut palette = Vec::new();
         for (index, &base) in COLORS.iter().enumerate() {
-            let shine = [Dye::Water, Dye::Steel, Dye::Foam]
-                .iter()
-                .any(|&d| d as usize == index);
+            let shine = [Dye::Steel, Dye::Foam].iter().any(|&d| d as usize == index);
             let surface = ir::Material::dielectric()
                 .base_color(base)
                 .roughness(if shine { 0.22 } else { 0.78 })

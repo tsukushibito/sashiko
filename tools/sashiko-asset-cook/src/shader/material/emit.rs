@@ -127,8 +127,12 @@ fn operations(
     rect: &mut String,
 ) {
     // Graph validation guarantees that only surfaces and blends feed this output.
+    let substrate = match t.operations().last() {
+        Some(Operation::Decals { base, .. }) => t.operations().get(*base),
+        other => other,
+    };
     let linear = matches!(
-        t.operations().last(),
+        substrate,
         Some(Operation::GroundPages {
             linear_bed_normals: true,
             ..
@@ -140,7 +144,7 @@ fn operations(
         weights,
         extra,
         ..
-    }) = t.operations().last()
+    }) = substrate
     {
         writeln!(
             body,
@@ -164,6 +168,22 @@ fn operations(
                 response = format!("r{base}*lerp(1.,lit{i},saturate(2.*(1.-cone{i}.w)))");
                 area = format!("r{base}");
                 format!("c{base}; c{i}.ao*=.25+.75*cone{i}.w")
+            }
+            Operation::Decals {
+                base,
+                atlas,
+                receiver,
+                sequence,
+            } => {
+                declarations.push_str(include_str!("decals.hlsli"));
+                let range = rgb(Value {
+                    factor: *sequence,
+                    sample: None,
+                });
+                format!(
+                    "project_decals(c{base},frame.n,world,world_dx,world_dy,map{atlas},state{atlas},{},{range})",
+                    number(*receiver)
+                )
             }
             Operation::Mineral {
                 base,
@@ -404,8 +424,17 @@ void graph_mask(float2 a, float2 b, bool front) {{
         let position = if t
             .operations()
             .iter()
-            .any(|op| matches!(op, Operation::Mineral { .. }))
+            .any(|op| matches!(op, Operation::Mineral { .. } | Operation::Decals { .. }))
         {
+            // The triplanar ABI supplies world gradients in both the raster
+            // and compute callers. Mineral already requests this signature.
+            if t.operations()
+                .iter()
+                .any(|op| matches!(op, Operation::Decals { .. }))
+            {
+                output
+                    .push_str("\n#ifndef SASHIKO_TRIPLANAR\n#define SASHIKO_TRIPLANAR 1\n#endif\n");
+            }
             ", float3 world, float3 world_dx, float3 world_dy"
         } else {
             ""
@@ -445,9 +474,19 @@ float3 graph_rect(RectGeometry rect, float3 v) {{
 mod tests {
     use super::*;
     #[test]
-    fn world_coordinates_are_requested_only_for_mineral_shading() {
+    fn world_coordinates_are_requested_for_projected_shading_only() {
         let g = MaterialGraph::from(Material::dielectric());
         let old = include(&g.compile().unwrap(), false, None).unwrap();
+        let projected = g.clone().layer(Layer::decals()).compile().unwrap();
+        let decal = include(&projected, false, None).unwrap();
+        assert!(decal.contains("#define SASHIKO_TRIPLANAR"));
+        assert!(decal.contains("project_decals(c0,frame.n,world,world_dx,world_dy,"));
+        assert!(decal.contains("float3 r1=material_response(c1,"));
+        assert!(decal.contains("float3 r1=rect_response(rect,v,c1)"));
+        assert_eq!(
+            include(&projected, true, None).unwrap(),
+            include(&g.compile().unwrap(), true, None).unwrap()
+        );
         let mineral = g
             .layer(Layer::Mineral {
                 color: "stone".into(),
@@ -500,7 +539,17 @@ mod tests {
         let text = include(&g.clone().layer(packed).compile().unwrap(), false, None).unwrap();
         assert!(text.contains("ground_compact_site(texel"));
         assert!(!text.contains("ground_site(uv0"));
-        let new = g.layer(pages(true)).compile().unwrap();
+        let bed = g.layer(pages(true));
+        let new = bed.compile().unwrap();
+        let projected = bed.layer(Layer::decals()).compile().unwrap();
+        let stamped = include(&projected, false, None).unwrap();
+        assert!(stamped.contains("c2.n=lerp(c0.n,c1.n,w2);"));
+        assert_eq!(
+            stamped.matches("c2.n=material_world(frame,c2.n);").count(),
+            1
+        );
+        assert!(stamped.contains("c4=project_decals(c3,"));
+        assert_eq!(new.coverage_key(), projected.coverage_key());
         assert_eq!(
             include(&old, true, None).unwrap(),
             include(&new, true, None).unwrap()

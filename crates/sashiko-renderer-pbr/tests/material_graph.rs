@@ -2,6 +2,8 @@
 //! coverage prefix, independent UV1, GGX coating and a Charlie substrate.
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 
+#[path = "material_graph/decals.rs"]
+mod decals;
 #[path = "material_graph/motion.rs"]
 mod motion;
 #[path = "../examples/support/output_assets.rs"]
@@ -60,7 +62,6 @@ fn wide_plain() -> PipelineResult<sashiko_material::MaterialTemplate> {
 }
 
 fn library(format: ShaderFormat, directory: PathBuf) -> PipelineResult<PbrShaderAssets> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
     let approved = match format {
         ShaderFormat::SpirV => include_str!("material_graph/materials-vulkan.review"),
         ShaderFormat::Dxil => include_str!("material_graph/materials-d3d12.review"),
@@ -69,6 +70,21 @@ fn library(format: ShaderFormat, directory: PathBuf) -> PipelineResult<PbrShader
     // SAFETY: This inventory was reviewed for this fixture's graph, immutable
     // stage templates and compiler ABI. Only bytes matching it are imported.
     let inventory = unsafe { ReviewedMaterials::new(approved) };
+    reviewed_library(
+        format,
+        directory,
+        inventory,
+        &[graph().compile()?, plain().compile()?, wide_plain()?],
+    )
+}
+
+fn reviewed_library(
+    format: ShaderFormat,
+    directory: PathBuf,
+    inventory: ReviewedMaterials<'_>,
+    templates: &[sashiko_material::MaterialTemplate],
+) -> PipelineResult<PbrShaderAssets> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
     let assets = PbrShaderAssets::new(format, move |name| {
         let dir = if name.starts_with("materials/") {
             &directory
@@ -80,10 +96,7 @@ fn library(format: ShaderFormat, directory: PathBuf) -> PipelineResult<PbrShader
             .join(format!("{name}.{}", format.extension()));
         std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
     });
-    Ok(assets.with_materials(
-        inventory,
-        &[graph().compile()?, plain().compile()?, wide_plain()?],
-    )?)
+    Ok(assets.with_materials(inventory, templates)?)
 }
 
 fn render(

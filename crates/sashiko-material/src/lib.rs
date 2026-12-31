@@ -1,6 +1,7 @@
 //! Runtime material graph, layout and cooked LOD contract.
 #![forbid(unsafe_code)]
 
+pub mod decal;
 mod graph;
 mod input;
 mod lod;

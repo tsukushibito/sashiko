@@ -92,7 +92,7 @@ door.set(Scope::Instance, "wet", &[0.8])?;
   個々の法線の復号、ディテール合成、地表被覆との合成は従来どおり。途中で正規化しないので、
   向きの異なる法線を何段も混ぜる箇所では、反射の向きが変わり得る。打ち消し合った場合は幾何法線に戻る。
   省略時は各段で正規化する。直接版と併用版はこの指定で変わらない。指定できるのは
-  `surface` と `blend` から成る下地に重ねた出力層に限る。`ground_pages` を直接記述する場合も
+  `surface` と `blend` から成る下地に重ねた出力層、またはその直上に `decals` だけを置いた構成に限る。`ground_pages` を直接記述する場合も
   同名の項目を使用し、`near` との同時指定はできない。
   [Terrain Lab の測定値](../verification/world.md#ground-bed)を参照。
   `ground_cover.hybrid_grid` に重みと同じ寸法の下地マップ名を指定すると、
@@ -104,7 +104,7 @@ door.set(Scope::Instance, "wet", &[0.8])?;
   `hybrid_grid` と `compact_tint` を指定すると、ネイティブ向けに `MaterialGraph::compact_ground`
   もクックする。[合成元を区画配信する固定地形](terrain.md#ground-streaming)で使う。
   `ground_pages.compact_site` が有効なとき、`weights` は下地の線形画像、`extra` は下地の sRGB 色画像。
-  同じ画像・サンプラーを使い、下地と読み取りを共有する。`surface` と `blend` から成る下地の出力層に限る。
+  同じ画像・サンプラーを使い、下地と読み取りを共有する。下地と出力層の制限は `linear_bed_normals` と同じ。
   `near` と併用できず、遠景の草は含めない。
 
   [固定地形の準備](../../crates/sashiko/src/landscape/render/textures/compact.rs)で反射用画像などを作った後、
@@ -119,6 +119,38 @@ door.set(Scope::Instance, "wet", &[0.8])?;
 - 形状を抜く `coverage` は全体に一つ。モードは `opaque`、`mask`、`blend`。
   `opacity` はスカラー入力、`cutoff` はマスク閾値（既定 0.5）、`double_sided` は両面指定。
   閾値と等しい画素は残る。
+
+<a id="material-decals"></a>
+
+### PBR マテリアルデカール
+
+轍や濡れた足跡を面の材質として描くには、受け側のグラフに `Layer::decals()` を重ねる。
+Forward+ と Visibility Buffer が同じ[投影処理](../../tools/sashiko-asset-cook/src/shader/material/decals.hlsli)を使う。
+直射光、矩形光、環境光と DDGI の照度を適用する前に拡散色、法線、粗さ、金属度に応じた反射率を合成する。
+下地の AO と拡散モデルは保ち、完全に覆ったところでは下地の発光を消す。深度、影を落とす輪郭、衝突形状は変わらない。
+DDGI の光線が参照する反射元の材質、オフラインの光輸送と CPU 参照評価には含めない。
+画面に色を重ねる短時間の演出には引き続き [VFX の投影](game-engine.md)を使える。
+
+1. [`decal::Texel`](../../crates/sashiko-material/src/decal.rs) に線形 RGB、被覆率、投影座標での法線 XY、知覚的粗さ、金属度を渡す。
+   同じ大きさの正方形タイルを行優先で用意する。辺は 16～1,024 の 2 の累乗で、最大 256 枚。
+2. `Projector` はワールド座標の中心、受け面から外へ向く法線、右向き、幅と長さ、奥行きの半分で箱を決める。
+   右向きを接平面へ射影した方向が U、法線と U の外積が V。背面、箱の外を除き、深さの端やかすめる角度では薄くする。
+   後の投影ほど上に重なる。`stain` は下地の色を乗算する割合、`relief` は下地の法線の残し方、
+   `f0` は非金属部分の正面反射率である。
+3. 準備時に `Atlas::pack(edge, &tiles, &projectors, cell_metres)` を呼ぶ。
+   返った `pixels` を `extent` と `levels` に合わせて線形 RGBA8 に全段転送し、`decal::ATLAS` に結ぶ。
+   先頭には XZ 格子と投影先の一覧が入るため、sRGB 変換、圧縮、mip の自動生成は行わない。
+   タイルごとに被覆率で重み付けし、4×4 まで縮小する。画素のワールド座標の勾配から読む段を決める。
+4. `decal::RECEIVER` のビットマスクと投影側の `receivers` に共通ビットがあるものだけを描く。
+   `sequence` が 0 のものは常設。1～65,535 はインスタンスの `decal::SEQUENCE` に
+   `[先頭, 末尾, 不透明度]` を設定し、両端を含む範囲を示す。境界の小数部で出入りを滑らかにできる。
+   箱はワールドに固定し、表示範囲の更新で画像や描画オブジェクトを作り直さない。
+
+1 枚のアトラスに収める投影は 65,535 個まで。格子は最大 1,048,576 セル、各セル最大 64 個で、
+上限を超える場合は準備を失敗させる。追加の画像枠を一つ使う。
+受け側は `surface`、`blend`、鉱物層、地表被覆層から選ぶ。独立した反射を持つコートや
+`mix` と組み合わせるときは、各下地に投影してから重ねる。
+[クック手順](../development/shaders.md#decal-shaders)と[実機の比較](../verification/current.md#decal-acceptance)を参照。
 
 <a id="specular-visibility"></a>
 

@@ -453,6 +453,9 @@ GPU の結果をゲームの判定やセーブには使わない。従来の `Ef
 
 `local` で発生済みの粒子を発生源の移動に追従させる。リボンはワールド座標の過去の位置を結び、同じ位置の連続標本は省く。各線分と各デカールは粒子枠を 1 つずつ使う。容量の既定値は再生 128 件、発生記録 128 件、粒子 4,096 個。再生枠不足なら `PlayError::Full`、発生記録・粒子枠不足なら新しい発生分を制限する。`stats()` の `rejected` と `dropped` で区別できる。`recorded_draws()` は GPU で可視数がゼロになる間接コマンドも数える。
 
+この演出の投影は照明後に色を重ねる。濡れた足跡の反射や路面の凹凸を照明に反映する場合は、
+受け面のグラフに [PBR マテリアルデカール](materials.md#material-decals)を指定する。こちらは粒子枠を使わない。
+
 [描画と同期の設計](vulkan.md#game-vfx)・[実装例と調整](https://github.com/tsukushibito/sashiko/blob/28a04fb332e61629d6064ec216fc5344fd957517/examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[計測結果](../verification/renderer.md#game-vfx)
 
 <a id="game-audio"></a>

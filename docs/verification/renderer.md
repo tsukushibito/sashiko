@@ -851,6 +851,57 @@ CPU 参照に対して各成分が `0.004 × max(参照値, 1)` 以内だった�
 同じ材質に局所光を加えたプロファイルは、材質 6、照明など 4、影と参照表 5、タイル 2 の
 合計 17 枚になり、上限 16 と削減後の目安 5 枚を示してクック前に拒否した。
 
+<a id="projected-material-test"></a>
+
+### デカールの投影と反射
+
+`sashiko-6u3l`。Windows、GeForce RTX 3060、ドライバー 610.88、Vulkan SDK 1.4.341.1。
+[独立した試験](../../crates/sashiko-renderer-pbr/tests/material_graph/decals.rs)を
+[クック手順](../development/shaders.md#decal-shaders)に従い、通常構成と開発検証付きで実行した。
+Vulkan と D3D12 のそれぞれで Forward+ と Visibility Buffer を使い、同じ平面に投影した。
+受け面の選択、背面と箱の外、重なる順序、連番の小数境界、不透明度、消灯を含む各 9 条件で
+64 × 32 の RGBA16F と D32 を読み戻した。法線を傾けると拡散光が弱まり、粗さを下げると
+正面の反射が強まった。金属度と[無色の膜](current.md#decal-acceptance)の反射も別々に確認した。
+
+`SASHIKO_MATERIAL_CAPTURE` に構成別の出力先を指定した。全 72 枚の色は有限で、深度は全画素で
+0.35 からの差が 0.00001 未満。線形 RGB の最大絶対差は通常構成と開発検証付きの 36 組、
+通常構成の API 間 18 組、手法間 18 組でいずれも 0 だった。
+各 9 回のうち最初の 3 回を除き、材質パラメーターの変更から読み戻しと回収まで、
+計測対象の Rust と VMA ホストのヒープ操作、描画資源の生成・破棄は 0 件だった。
+
+既存の塗膜と下地についても、同じクックで Vulkan 50、D3D12 50、WebGPU 22 ステージの
+出力と従来の承認一覧を照合した。`SASHIKO_MATERIAL_FIXTURE` と `SASHIKO_DECAL_FIXTURE`
+にそれぞれの出力先を指定し、`material_graph` の実機試験をまとめて実行した。
+通常と開発検証付きで各 8 件が成功し、塗膜と下地の色、濡れ、矩形光の記録は両構成で一致した。
+
+次表は承認一覧の SHA-256。`cargo xtask shaders materials --project terrain --verify` で
+地形のクック計画とファイルを照合した。`ce2cc93c6` にあった Vulkan 188、D3D12 184 ステージは
+バイト単位で一致した。追加は地表、鉱物、構造物のフラグメントシェーダー各 16 本。
+影と深度は元のプログラムを共有する。
+
+| 入力 | API | ステージ数 | 一覧の SHA-256 |
+| --- | --- | ---: | --- |
+| 単一の受け面 | Vulkan | 25 | `2d7c514520f0e69c155a78748499cbcf59a1bf93fff1425fe9516534cf9731aa` |
+| 単一の受け面 | D3D12 | 25 | `4dc21bd28315d394da4e168b0181af49162a8adc3b8e1ba5e4f993be7e7c7f3d` |
+| 地形 | Vulkan | 236 | `2928bbe03487aeec019d99659def805849abf8e432ecd13127c4887769115d02` |
+| 地形 | D3D12 | 232 | `ff1e57cfbd693225382e7ee92f7c342a2f7553e01e4e2757165ad6e53481a6be` |
+
+同じ単一の受け面を `--backend webgpu` でもクックした。出力した 11 本の WGSL に対し、
+Chrome 159.0.8154.108 のハードウェアアダプター（NVIDIA Ampere）で `createShaderModule`、
+`getCompilationInfo` と検証エラーのスコープを確認した。コンパイルと検証のエラーは 0 件。
+このうち `pbr.frag.wgsl` をそのまま WebGPU の描画パイプラインに渡した。
+試験用の頂点シェーダーから画面全体に Z = 0.35、法線 (0, 0, −1) の平面を与え、
+上記の `atlas()` で作った 256 × 96 の 4 段を線形 RGBA8 に転送した。正射影、光源方向 (0, 0, −1) の白色平行光、
+環境光と影なしで、受け面と連番、照明を同じ 9 条件に切り替えた。
+RGBA16F の RGB を D3D12 の Forward+ と比べ、全 18,432 画素で一致した。
+ブラウザーでの対象は単体のマテリアルで、本編と Visibility Buffer の検証はネイティブ版で行った。
+
+さらに[診断用の手順](../guides/profiling.md#material-diagnostics)で 8 モード × 2 API を生成し、
+3,744 ステージを検査した。各一覧から追加の 48 本を除くと、旧版の同じモードの承認値と一致した。
+通常構成とハッシュの異なる投影版は API ごとに被覆を切るモードが 12 本、それ以外は各 36 本で、
+いずれも描画用のフラグメントシェーダーだった。画質検査用のプログラム、深度、影は一致した。
+[診断版の承認一覧](../../crates/sashiko/src/landscape/render/diagnostics.sha256)は配布用と分けている。
+
 ### サンプルの事前クック
 
 [共通ステージとプロファイル](../development/shaders.md#sample-cook)を別に確認した。

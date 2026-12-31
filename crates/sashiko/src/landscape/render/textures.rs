@@ -21,6 +21,7 @@ pub use minerals::Minerals;
 
 #[derive(Default)]
 pub(super) struct Scenery {
+    pub decals: Option<ir::decal::Atlas>,
     pub fixed_tracks: bool,
     pub structures: Option<MaterialHandle>,
     pub surround: Option<MaterialHandle>,
@@ -137,7 +138,8 @@ pub struct Baked {
     pub extra: Vec<u8>,
 }
 
-pub(super) fn noise(x: f32, y: f32) -> f32 {
+/// Smooth deterministic value noise in the range -1..=1.
+pub fn noise(x: f32, y: f32) -> f32 {
     let value = |x: u32, y: u32| {
         let mut n = x.wrapping_mul(0x237b_f2a5) ^ y.wrapping_mul(0x8235_db87);
         n = (n ^ (n >> 16)).wrapping_mul(0x7feb_352d);
@@ -1134,6 +1136,12 @@ impl Maps {
             (plan, [color, relief])
         });
         let mut descs = vec![stars, drops, diffuse, reflection, lut];
+        let decal_atlas = scenery.decals.map(|atlas| {
+            let [w, h] = atlas.extent;
+            let desc = ImageDesc::rgba8(w, h).with_mip_levels(atlas.levels);
+            descs.push(desc);
+            (desc, atlas.pixels)
+        });
         let hills = scenery
             .surround
             .zip(ground.scene.surround.as_ref())
@@ -1309,7 +1317,54 @@ impl Maps {
                 ("sward_relief", tex("sward_relief")?),
             ]);
         }
-        materials.bind_pbr(handles[SOIL], &soil)?;
+        let projection = decal_atlas
+            .map(|(desc, pixels)| upload(renderer, desc, &pixels))
+            .transpose()?;
+        let mut bind = |handle, mask: u8, maps: &mut Vec<(&str, MaterialTexture)>| -> Result<()> {
+            if let Some(atlas) = &projection {
+                maps.push((ir::decal::ATLAS, fixed(atlas)?));
+            }
+            materials.bind_pbr(handle, maps)?;
+            if projection.is_some() {
+                materials.set_parameter(
+                    handle,
+                    ir::Scope::Instance,
+                    ir::decal::RECEIVER,
+                    &[f32::from(mask)],
+                )?;
+            }
+            Ok(())
+        };
+        bind(handles[SOIL], decals::SOIL, &mut soil)?;
+        let minerals = Minerals::prepare(renderer, ground)?;
+        if let Some(handle) = outcrop {
+            let layers = minerals.images(&images);
+            bind(
+                handle,
+                decals::ROCK,
+                &mut vec![
+                    ("mineral", fixed(&layers[0])?),
+                    ("fracture", fixed(&layers[1])?),
+                    ("stain", fixed(&layers[2])?),
+                    ("gravel", tex("gravel")?),
+                    ("gravel_n", tex("gravel_n")?),
+                    ("relief", tex("relief")?),
+                ],
+            )?;
+        }
+        let boards = if let Some((handle, colour, normal)) = swatches {
+            let [texels, relief] = joinery::texels(&ground.scene.blocks);
+            let rgb = upload(renderer, colour, &texels)?;
+            let grain = upload(renderer, normal, &relief)?;
+            bind(
+                handle,
+                decals::STRUCTURES,
+                &mut vec![("rock", fixed(&rgb)?), ("rock_n", fixed(&grain)?)],
+            )?;
+            Some([rgb, grain])
+        } else {
+            None
+        };
         materials.bind_pbr(
             handles[ROCK],
             &[("rock", tex("rock")?), ("rock_n", tex("stone_n")?)],
@@ -1320,21 +1375,6 @@ impl Maps {
             &[("rock", tex("bark")?), ("rock_n", tex("wood_n")?)],
         )?;
         materials.bind_pbr(handles[TWIGS], &[("leaves", tex("twigs")?)])?;
-        let minerals = Minerals::prepare(renderer, ground)?;
-        if let Some(handle) = outcrop {
-            let layers = minerals.images(&images);
-            materials.bind_pbr(
-                handle,
-                &[
-                    ("mineral", fixed(&layers[0])?),
-                    ("fracture", fixed(&layers[1])?),
-                    ("stain", fixed(&layers[2])?),
-                    ("gravel", tex("gravel")?),
-                    ("gravel_n", tex("gravel_n")?),
-                    ("relief", tex("relief")?),
-                ],
-            )?;
-        }
         let pebble_normal = tex("stone_n")?;
         if let Some((handle, desc, tint)) = hills {
             let rgb = upload(renderer, desc, &surround::cover(tint))?;
@@ -1357,16 +1397,8 @@ impl Maps {
             materials.bind_pbr(handle, &[("rock", fixed(&rgb)?), ("rock_n", pebble_normal)])?;
             images.push(rgb);
         }
-        if let Some((handle, colour, normal)) = swatches {
-            let [texels, relief] = joinery::texels(&ground.scene.blocks);
-            let rgb = upload(renderer, colour, &texels)?;
-            let grain = upload(renderer, normal, &relief)?;
-            materials.bind_pbr(
-                handle,
-                &[("rock", fixed(&rgb)?), ("rock_n", fixed(&grain)?)],
-            )?;
-            images.extend([rgb, grain]);
-        }
+        images.extend(boards.into_iter().flatten());
+        images.extend(projection);
         let mut hdr = |name, desc| -> Result<_> {
             let tex = upload(renderer, desc, &source.read(&format!("{name}.hdr16"))?)?;
             let image = tex.snapshot().clone();

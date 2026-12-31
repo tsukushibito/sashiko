@@ -257,8 +257,9 @@ impl ProjectionScratch {
                 }
                 Operation::GroundCover { .. }
                 | Operation::GroundPages { .. }
+                | Operation::Decals { .. }
                 | Operation::Mineral { .. } => {
-                    return reject("terrain layers require the live terrain projection");
+                    return reject("terrain layers and decals require live world-space projection");
                 }
                 Operation::Surface(base) => optics::Sample::base::<DIRECT>(&p, base, &light),
                 Operation::Blend { a, b, weight } => {

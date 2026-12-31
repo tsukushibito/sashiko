@@ -16,6 +16,7 @@ impl Plan {
                         Layer::Coat(c) => c.weight.is_fixed_zero(),
                         Layer::Sheen(s) => s.color.is_fixed_zero(),
                         Layer::MicroVisibility { .. }
+                        | Layer::Decals { .. }
                         | Layer::GroundCover { .. }
                         | Layer::GroundPages { .. }
                         | Layer::Mineral { .. } => false,

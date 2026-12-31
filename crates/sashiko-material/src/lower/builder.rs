@@ -263,6 +263,21 @@ impl Builder {
                 weight: self.unit(weight)?,
             },
             Node::Layer { base, layer } => match layer {
+                Layer::Decals {
+                    atlas,
+                    receiver,
+                    sequence,
+                } => {
+                    let mut map = texture(atlas);
+                    map.sampler.u = Address::Clamp;
+                    map.sampler.v = Address::Clamp;
+                    Operation::Decals {
+                        base: index(*base),
+                        atlas: self.map(&map, SampleKind::Linear)?,
+                        receiver: self.factor(receiver, [1., 255.])?,
+                        sequence: self.factor(sequence, [0., u16::MAX as f32])?,
+                    }
+                }
                 Layer::MicroVisibility { texture } => Operation::MicroVisibility {
                     base: index(*base),
                     map: self.map(texture, SampleKind::Linear)?,

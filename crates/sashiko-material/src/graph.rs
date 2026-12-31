@@ -1,4 +1,4 @@
-use crate::{Color, LodPolicy, MaterialTemplate, NormalMap, Result, Scalar, reject};
+use crate::{Color, Factor, LodPolicy, MaterialTemplate, NormalMap, Result, Rgb, Scalar, reject};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +180,16 @@ impl Default for Sheen {
 pub enum Layer {
     Coat(Coat),
     Sheen(Sheen),
+    /// World-space projections onto this material. The atlas contains both
+    /// the spatial index and PBR maps, see [`crate::decal`].
+    Decals {
+        atlas: String,
+        /// Bit mask of receiver categories (1..=255).
+        receiver: Factor<f32>,
+        /// Inclusive range of numbered stamps and their opacity.
+        /// Unnumbered projections are independent of the sequence.
+        sequence: Factor<Rgb>,
+    },
     /// Local visibility cone. RG is the tangent-space opening axis (XY),
     /// A is the cosine-weighted fraction of the open hemisphere.
     MicroVisibility {
@@ -464,14 +474,32 @@ impl MaterialGraph {
                             ..
                         }
                     );
+                    let projected_output = matches!(&self.nodes[self.output.0],
+                        Node::Layer { layer: Layer::Decals { .. }, base } if base.0 == i);
                     if needs_paged_output
-                        && (self.output.0 != i
+                        && ((!projected_output && self.output.0 != i)
                             || substrate[base.0].is_none()
                             || matches!(layer, Layer::GroundPages { near: Some(_), .. }))
                     {
                         return reject(
                             "linear bed normals and compact sites require a fully paged output over surfaces and blends",
                         );
+                    }
+                    // A coat, sheen, visibility cone or BSDF mix has a separate direct
+                    // response. Never flatten that response outside a projector.
+                    if matches!(layer, Layer::Decals { .. })
+                        && substrate[base.0].is_none()
+                        && !matches!(
+                            self.nodes[base.0],
+                            Node::Layer {
+                                layer: Layer::Mineral { .. }
+                                    | Layer::GroundCover { .. }
+                                    | Layer::GroundPages { .. },
+                                ..
+                            }
+                        )
+                    {
+                        return reject("apply decals to the substrate before BSDF layers or mixes");
                     }
                     None
                 }

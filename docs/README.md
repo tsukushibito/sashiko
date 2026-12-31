@@ -48,7 +48,7 @@
 - [Vulkan の実行基盤](design/vulkan.md)
 - [Renderer の実装方針と受入条件](design/implementation-policy.md)
 - [ゲームエンジン向けアセットパイプラインの到達設計](design/asset-pipeline.md)
-- [合成材質・材質 LOD とシェーダー](design/materials.md)
+- [合成材質・材質 LOD とシェーダー](design/materials.md)、[PBR マテリアルデカール](design/materials.md#material-decals)、[路面と岩肌への配置](design/terrain.md#terrain-decals)
 - [静的サーフェスライトマップベイカーの目標設計](design/lightmap-baker.md)
 - [動的拡散GI（DDGI）の設計](design/ddgi.md)
 

@@ -13,8 +13,9 @@
 # DXIL regeneration hashes configs and byte-compares canonical generated text.
 /xtask/shaders/**/*.json text eol=lf
 /tools/sashiko-asset-cook/shaders/*.json text eol=lf
+/tools/sashiko-asset-cook/src/shader/material/decals.hlsli text eol=lf
 /crates/sashiko-renderer-pbr/src/shader_assets/*.json text eol=lf
-/crates/sashiko-renderer-pbr/tests/material_graph/materials-*.review text eol=lf
+/crates/sashiko-renderer-pbr/tests/material_graph/*.review text eol=lf
 /crates/sashiko-renderer-pbr/tests/fixtures/reflection/** text eol=lf
 /crates/sashiko-renderer-core/tests/fixtures/shaders/** text eol=lf
 /crates/sashiko-renderer-core/fixtures/shaders/dxil/*.hlsl text eol=lf

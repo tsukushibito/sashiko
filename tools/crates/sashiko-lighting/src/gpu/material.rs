@@ -37,8 +37,9 @@ fn registers(ops: &[Operation]) -> Result<Vec<usize>> {
             }
             Operation::GroundCover { .. }
             | Operation::GroundPages { .. }
+            | Operation::Decals { .. }
             | Operation::Mineral { .. } => {
-                return Err("terrain layers require the live terrain projection".into());
+                return Err("terrain layers and decals require live world-space projection".into());
             }
         }
     }
@@ -120,8 +121,9 @@ pub(super) fn encode(
                 }
                 Operation::GroundCover { .. }
                 | Operation::GroundPages { .. }
+                | Operation::Decals { .. }
                 | Operation::Mineral { .. } => {
-                    return Err("cannot bake live terrain layers".into());
+                    return Err("cannot bake live terrain layers or decals".into());
                 }
                 Operation::Surface(s) => {
                     data.extend([
