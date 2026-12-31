@@ -1,4 +1,5 @@
 use super::*;
+use sashiko::landscape::render::ProbeCoverage;
 use sashiko::landscape::{Habitat, StreamSurface, TerrainPhysics, TerrainSurface};
 use sashiko::terrain::{HydrologyMap, TerrainChangeSet, WaterSheet};
 use sashiko_renderer_pbr::passes::water::WaterMesh;
@@ -36,7 +37,7 @@ fn stage_bed(
     let models = rt.models.as_ref();
     let cover = &rt.cover;
     let normals = &rt.stone_normals;
-    let gi = rt.light != Light::Ibl;
+    let gi = (rt.light != Light::Ibl).then_some(ProbeCoverage::Site);
     let (physics, channel, habitat, (geo, surface)) = std::thread::scope(|scope| -> Result<_> {
         let physics = std::thread::Builder::new()
             .name("terrain-physics".into())
@@ -402,7 +403,7 @@ impl Stage {
                 &ground,
                 new_models.as_ref().or(self.rt.models.as_ref()),
                 (!plants_changed).then_some((&changes, &self.rt.cover)),
-                self.rt.light != Light::Ibl,
+                (self.rt.light != Light::Ibl).then_some(ProbeCoverage::Site),
                 mineral
                     .as_ref()
                     .map(|v| &v.0)

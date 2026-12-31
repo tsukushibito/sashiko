@@ -58,7 +58,7 @@ The response lists the available operations. The [live inspector walkthrough](do
 
 In this [playable Windows prototype](examples/rainbound-hart/README.md), you follow water-filled hoofprints from a hillside village to a white stag. Dodge its charge and shoot the black arrows caught in its antlers to bring rain back to the valley.
 
-The game uses the full Satoyama Valley with temporary character models and procedural animation. Follow the [setup guide](examples/rainbound-hart/README.md#ソースから起動する) to prepare the assets. If you already published the valley with Terrain Lab, pass its `player` directory to `--assets`.
+The game uses the full Satoyama Valley with temporary character models and procedural animation. Both D3D12 and Vulkan require hardware ray queries for [dynamic indirect lighting](docs/design/rainbound-hart.md#谷の間接光). Follow the [setup guide](examples/rainbound-hart/README.md#ソースから起動する) to build the valley and the AgX display LUT. Pass the resulting `valley/player` directory to `--assets`.
 
 ```powershell
 cargo sashiko --project examples/rainbound-hart run --assets $assets

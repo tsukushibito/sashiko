@@ -97,6 +97,8 @@ float virtual_compare(float2 uv, float reference) {
 #ifdef SASHIKO_QUALITY
 static float4 quality_sun = float4(1., 0., 0., 0.);
 #endif
+#define SASHIKO_HEIGHT_MAP shadow_image2
+#include "distant_sun.hlsli"
 #include "virtual_shadow_lookup.hlsli"
 float sun_visibility(float3 position, float3 geometric_normal, float3 light) {
     if (!(camera.environment.w > 0.0)) { return 1.0; }
@@ -434,7 +436,8 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
 #ifdef SASHIKO_LEAF_CARDS
     // This component is zero where the full shadow is resolved. A
     // distant cluster still receives light through neighbouring gaps.
-    if (surface.woodland != 0u) direct *= 1. - .89*surface.overhead;
+    if (surface.woodland != 0u)
+        direct *= 1. - .89 * surface.overhead * (1. - distant_weight(length(position - camera.eye.xyz)));
 #endif
     // Reflected and transmitted sunlight share one visibility query.
     float shadow_visibility = 1.0;

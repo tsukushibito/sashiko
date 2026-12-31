@@ -26,9 +26,10 @@ Texture2D<float4> outer_bank : register(t19);
 Texture2D<float4> bank_chart : register(t20);
 Texture2D<float4> grains : register(t21);
 SamplerState tiling : register(s22);
+Texture2D<float4> sun_heights : register(t23);
 #ifdef SASHIKO_QUALITY
-Texture2D<float4> opaque_token : register(t23);
-Texture2D<float4> opaque_sun : register(t24);
+Texture2D<float4> opaque_token : register(t24);
+Texture2D<float4> opaque_sun : register(t25);
 #endif
 
 #include "interface.hlsli"

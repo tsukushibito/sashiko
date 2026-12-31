@@ -6,6 +6,8 @@ use crate::core::{
     graph::{Binding, BindingResource, Graph, GraphError, ImageDesc, ImageHandle, ImageView},
     program::{BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups},
 };
+#[cfg(test)]
+mod tests;
 
 const PASS: &str = "pack virtual shadow table";
 const IMAGE: &str = "virtual shadow table texture";
@@ -44,6 +46,43 @@ impl VirtualShadowPrograms {
     }
 }
 
+/// An orthographic, world-anchored extension to the virtual sun. Each RGBA16F
+/// texel holds the highest world Y on four parallel rays, ordered TL, TR,
+/// BL, BR. The two affine rows project a world position to normalized UV.
+/// Supply only while the caster positions and sun direction match the map.
+#[derive(Clone, Copy, Debug)]
+pub struct DistantSun {
+    uv: [[f32; 4]; 2],
+    bias_m: f32,
+}
+
+impl DistantSun {
+    /// Validate the immutable projection once, independently of per-frame imports.
+    pub fn new(uv: [[f32; 4]; 2], bias_m: f32) -> Result<Self, GraphError> {
+        if !uv.as_flattened().iter().all(|v| v.is_finite()) || !bias_m.is_finite() || bias_m <= 0. {
+            return Err(GraphError::invalid_input("invalid distant sun projection"));
+        }
+        Ok(Self { uv, bias_m })
+    }
+
+    // VSM uses the first three cascade matrices for its clipmap. Replace
+    // the fourth even if the input view previously contained cascades.
+    fn write_camera(camera: &mut [u8; crate::pbr::VIEW_BYTES], extension: Option<Self>) {
+        camera[320..384].fill(0);
+        if let Some(map) = extension {
+            for (word, v) in camera[320..352]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(map.uv.as_flattened())
+            {
+                *word = v.to_le_bytes();
+            }
+            camera[380..384].copy_from_slice(&map.bias_m.to_le_bytes());
+        }
+    }
+}
+
 /// PBR light state for opaque, masked and transparent receivers in this graph.
 #[derive(Clone, Copy, Debug)]
 pub struct VirtualSun {
@@ -59,6 +98,7 @@ pub struct VirtualSun {
     ),
     pub(crate) atlas: ImageView,
     pub(crate) table: ImageView,
+    pub(crate) distant: Option<(ImageView, DistantSun)>,
     projection: [[u32; 4]; 12],
     distance: f32,
 }
@@ -77,6 +117,7 @@ impl VirtualSun {
         {
             *word = value.to_le_bytes();
         }
+        DistantSun::write_camera(&mut result, self.distant.map(|(_, map)| map));
         result[396..400].copy_from_slice(&(-self.distance).to_le_bytes());
         result
     }
@@ -136,6 +177,7 @@ impl VirtualShadowPrograms {
             diagnostic: (requests.mask, pages.slots, requests.origins),
             atlas: graph.image_view(atlas, 0, 0)?,
             table,
+            distant: None,
             projection,
             distance: requests.distance,
         })

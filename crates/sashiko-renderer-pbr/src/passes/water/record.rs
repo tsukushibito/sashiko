@@ -334,6 +334,7 @@ impl WaterFrame<'_> {
             Sample(self.substrate[0]),
             Sample(self.substrate[1]),
             Sampler(SamplerDescriptor::LinearRepeat),
+            Sample(lighting.shadows[2]),
             Sample(qa[0]),
             Sample(qa[1]),
         ]);

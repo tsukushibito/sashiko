@@ -209,6 +209,10 @@ pub struct SceneInput<'a> {
     #[cfg(feature = "vfx")]
     pub(crate) decals: Option<crate::vfx::DrawList<'a>>,
     pub(super) ddgi: Option<(crate::core::graph::ImageView, crate::pbr::DdgiView)>,
+    pub(super) distant_sun: Option<(
+        crate::core::graph::ImageView,
+        crate::passes::virtual_shadow::DistantSun,
+    )>,
     pub(super) surfaces: Option<(&'a ResidentBakedLighting, f32)>,
     pub(crate) poses: Option<&'a std::cell::RefCell<crate::mesh::FramePoses>>,
     pub meshes: &'a Meshes,
@@ -246,6 +250,7 @@ impl<'a> SceneInput<'a> {
     pub fn new(meshes: &'a Meshes, materials: &'a Materials, objects: &'a [RenderObject]) -> Self {
         Self {
             ddgi: None,
+            distant_sun: None,
             surface: None,
             water: None,
             fog: None,
@@ -267,6 +272,17 @@ impl<'a> SceneInput<'a> {
             reflection_probes: None,
         }
     }
+    /// Blend virtual sun shadows into this graph-local static shadow map.
+    #[must_use]
+    pub fn with_distant_sun(
+        mut self,
+        image: crate::core::graph::ImageView,
+        projection: crate::passes::virtual_shadow::DistantSun,
+    ) -> Self {
+        self.distant_sun = Some((image, projection));
+        self
+    }
+
     /// Use the graph-local image returned by PreparedDdgi::publish in this view.
     #[must_use]
     pub fn with_ddgi(

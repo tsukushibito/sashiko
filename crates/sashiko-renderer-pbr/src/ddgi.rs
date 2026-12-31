@@ -21,7 +21,7 @@ mod window;
     feature = "d3d12",
     feature = "presentation"
 ))]
-pub use window::{WetLayout, WindowProbes};
+pub use window::{WetLayout, WindowProbeSchedule, WindowProbes};
 mod kernels;
 mod layout;
 mod placement;

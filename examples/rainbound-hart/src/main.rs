@@ -135,7 +135,7 @@ fn main() -> Result<()> {
         let ground = TerrainRuntime::new(&terrain)?;
         if ground.scene.surround.is_none() || ground.scene.blocks.is_empty() {
             return Err(
-                "Expected the full Satoyama Valley. Prepare with --valley --publish.".into(),
+                "Expected the full Satoyama Valley. Cook the Rainbound Hart project first.".into(),
             );
         }
         let app = App::new(Game::new(&ground)?, RATE);
@@ -148,7 +148,7 @@ fn main() -> Result<()> {
                 .scene
                 .tracks
                 .get("saddle")
-                .ok_or("missing saddle trail, rebuild the valley with --valley --publish")?;
+                .ok_or("missing saddle trail, re-cook the Rainbound Hart project")?;
             Some(trek::Trek::new(&app.game, &ground, &path.path)?)
         } else {
             None
@@ -188,6 +188,7 @@ fn help() {
         "雨を曳く鹿 / The Rainbound Hart
     cargo sashiko --project examples/rainbound-hart cook --output <directory>
     cargo sashiko --project examples/rainbound-hart run --assets <directory>/valley/player
+    Rendering requires hardware ray queries (DDGI) and the game's AgX display LUT.
     Options after --    [--trek] [--check | [--vulkan] [--mute] [--no-splash] [--demo] [--shots <new directory>]]
     --trek goes up to the saddle and returns to the village. With --shots, use --every N to save a picture every N ticks (default 60).
     With --demo or --trek, use --frame-intervals <new file> without --shots for a JSON array of presentation intervals in ms."

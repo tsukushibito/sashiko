@@ -238,8 +238,22 @@ pub struct PostProcessProfile {
     pub(super) zones: Vec<PostProcessVolume>,
 }
 #[derive(Clone, Copy, Debug)]
-pub struct CameraEffects(pub(super) PostProcessSettings);
+pub struct CameraEffects(pub(super) PostProcessSettings, Option<f32>);
 impl CameraEffects {
+    /// Estimate the camera EV before compensation when no metering result
+    /// is available. Affects pre-exposure only, never the measured target.
+    pub fn with_exposure_estimate(mut self, ev: f32) -> Result<Self, GraphError> {
+        if !(-24. ..=24.).contains(&ev) {
+            return Err(GraphError::invalid_input(
+                "invalid camera exposure estimate",
+            ));
+        }
+        self.1 = Some(ev);
+        Ok(self)
+    }
+    pub(crate) fn exposure_estimate(self) -> Option<f32> {
+        self.1
+    }
     /// Apply an authored focus pull. Zero weight bypasses the pass entirely.
     pub fn focus(mut self, distance_m: f32, weight: f32) -> Result<Self, GraphError> {
         if !(0. ..=1.).contains(&weight)
@@ -301,13 +315,26 @@ impl PostProcessProfile {
                 }
             }
         }
-        CameraEffects(s)
+        CameraEffects(s, None)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exposure_estimate_is_local_to_the_camera_and_keeps_metering() {
+        let profile = PostProcessProfile::new(PostProcessSettings::default(), vec![]).unwrap();
+        let camera = profile.camera([0.; 3]);
+        for bad in [f32::NAN, f32::INFINITY, -25., 25.] {
+            assert!(camera.with_exposure_estimate(bad).is_err());
+        }
+        let estimated = camera.with_exposure_estimate(-12.5).unwrap();
+        assert_eq!(estimated.exposure_estimate(), Some(-12.5));
+        assert_eq!(estimated.settings(), camera.settings());
+        assert!(estimated.settings().auto_exposure);
+        assert_eq!(profile.camera([0.; 3]).exposure_estimate(), None);
+    }
     #[test]
     fn lens_limits_and_focus_pulls() {
         let lens = PostProcessSettings {

@@ -15,6 +15,18 @@ bool virtual_address(float2 light_uv, uint level, out float2 atlas_texel) {
 float virtual_visibility(float3 world, float3 normal, float4 eye_distance, float4 axis_x,
                          float3 axis_y, float4 depth_plane, float4 shadow_bias) {
     float distance = length(world - eye_distance.xyz);
+#ifdef SASHIKO_HEIGHT_MAP
+    float weight = distant_weight(distance);
+    float far_visibility = 1.;
+    if (weight > 0.) far_visibility = distant_visibility(world);
+#ifdef SASHIKO_QUALITY
+    quality_sun.x = far_visibility;
+#endif
+    if (weight >= 1.) return far_visibility;
+#else
+    const float weight = 0.;
+    const float far_visibility = 1.;
+#endif
     if (!(distance <= eye_distance.w)) return 1.0;
     float2 uv = float2(dot(axis_x.xyz, world), dot(axis_y, world));
     float2 normal_uv = float2(dot(axis_x.xyz, normal), dot(axis_y, normal));
@@ -54,11 +66,22 @@ float virtual_visibility(float3 world, float3 normal, float4 eye_distance, float
                 visible += virtual_compare((center_address + tap) / 4096.0, reference + dot(gradient, tap));
             }
         }
+        visible = lerp(visible / 9.0, far_visibility, weight);
 #ifdef SASHIKO_QUALITY
-        quality_sun = float4(visible / 9.0, float(level),
+        quality_sun = float4(visible, float(level),
             level > virtual_receiver_level(distance * axis_x.w) ? 1. : 0., 1.);
 #endif
-        return visible / 9.0;
+        return visible;
     }
+#ifdef SASHIKO_HEIGHT_MAP
+    // The coarsest virtual page can also be absent under load.
+    if (camera.shadow_view_projection[3][3].w > 0.) {
+        float fallback = weight > 0. ? far_visibility : distant_visibility(world);
+#ifdef SASHIKO_QUALITY
+        quality_sun.x = fallback;
+#endif
+        return fallback;
+    }
+#endif
     return 1.0;
 }

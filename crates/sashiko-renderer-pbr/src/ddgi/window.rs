@@ -16,6 +16,8 @@ use crate::{
 };
 
 mod streaming;
+#[cfg(test)]
+mod tests;
 mod wet;
 use wet::SurfaceMap;
 pub use wet::WetLayout;
@@ -28,9 +30,47 @@ const NAMES: [&str; 4] = [
 ];
 const IMAGE: &str = "static DDGI";
 
+/// Work to record before publishing the first camera image, including after a cut.
+/// Every later submission records exactly one update.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowProbeSchedule {
+    tracking: DdgiTracking,
+    initial_batches: u8,
+}
+
+impl WindowProbeSchedule {
+    pub fn progressive(tracking: DdgiTracking) -> Self {
+        Self {
+            tracking,
+            initial_batches: 1,
+        }
+    }
+
+    /// Visit every physical slot at a fixed camera position before first publication.
+    /// The shader still classifies probes and can reject unsuitable placements.
+    pub fn sweep(tracking: DdgiTracking) -> Result<Self> {
+        let slots = tracking.near.probe_count();
+        let batches = tracking
+            .budgets
+            .into_iter()
+            .filter(|&budget| budget != 0)
+            // At rest the first run spans the budget. Each next run overlaps
+            // the previous one because the scheduling cursor advances by half.
+            .map(|budget| 1 + (slots - budget).div_ceil(budget.div_ceil(2)))
+            .max()
+            .unwrap_or(1);
+        Ok(Self {
+            tracking,
+            initial_batches: batches
+                .try_into()
+                .map_err(|_| "DDGI initial sweep exceeds 255 batches")?,
+        })
+    }
+}
+
 pub struct WindowProbes {
     plan: PreparedDdgi,
-    tracking: DdgiTracking,
+    schedule: WindowProbeSchedule,
     persistent: [ResourceKey; 4],
     // One prior surface buffer at most. Reclaim it before staging the next
     // paint, so no fallible renderer work follows a durable document commit.
@@ -64,7 +104,13 @@ impl WindowProbes {
         materials: &[u8],
     ) -> Result<Self> {
         Self::prepare_surfaces(
-            renderer, assets, tracking, triangles, receivers, materials, None,
+            renderer,
+            assets,
+            WindowProbeSchedule::progressive(tracking),
+            triangles,
+            receivers,
+            materials,
+            None,
         )
     }
 
@@ -73,12 +119,13 @@ impl WindowProbes {
     pub fn prepare_surfaces(
         renderer: &mut WindowRenderer,
         assets: SceneAssets<'_>,
-        tracking: DdgiTracking,
+        schedule: WindowProbeSchedule,
         triangles: &[[[f32; 3]; 3]],
         receivers: usize,
         materials: &[u8],
         layout: Option<WetLayout<'_>>,
     ) -> Result<Self> {
+        let tracking = schedule.tracking;
         if layout.is_some() && !tracking.regional() {
             return Err("wet surfaces require regional DDGI".into());
         }
@@ -112,25 +159,26 @@ impl WindowProbes {
         } else {
             PreparedDdgi::new(scene, &placement, 1)?
         };
-        Self::install(renderer, assets, tracking, placement, materials, wet, plan)
+        Self::install(renderer, assets, schedule, placement, materials, wet, plan)
     }
 
     fn install(
         renderer: &mut WindowRenderer,
         assets: SceneAssets<'_>,
-        tracking: DdgiTracking,
+        schedule: WindowProbeSchedule,
         placement: DdgiPlacement,
         materials: &[u8],
         wet: Option<SurfaceMap>,
         plan: PreparedDdgi,
     ) -> Result<Self> {
+        let tracking = schedule.tracking;
         let sizes = [
             materials.len() as u64,
             placement.initial_data().len() as u64,
             tracking.atlas_bytes(),
             tracking.convergence_bytes(),
         ];
-        Self::prepare_view(renderer, assets, tracking, &plan, wet.as_ref(), sizes)?;
+        Self::prepare_view(renderer, assets, schedule, &plan, wet.as_ref(), sizes)?;
         let zero = vec![0; sizes[2].max(sizes[3]) as usize];
         let inputs = [
             materials,
@@ -153,7 +201,7 @@ impl WindowProbes {
         Ok(Self {
             plan,
             wet,
-            tracking,
+            schedule,
             persistent: registered.map(Option::unwrap),
             retired_surface: None,
             sizes,
@@ -205,7 +253,7 @@ impl WindowProbes {
         Self::prepare_view(
             renderer,
             assets,
-            self.tracking,
+            self.schedule,
             &self.plan,
             self.wet.as_ref(),
             self.sizes,
@@ -215,14 +263,21 @@ impl WindowProbes {
     fn prepare_view(
         renderer: &mut WindowRenderer,
         assets: SceneAssets<'_>,
-        tracking: DdgiTracking,
+        schedule: WindowProbeSchedule,
         plan: &PreparedDdgi,
         wet: Option<&SurfaceMap>,
         sizes: [u64; 4],
     ) -> Result<()> {
+        let tracking = schedule.tracking;
+        let batches = usize::from(schedule.initial_batches);
         let [w, h] = tracking.image_extent();
-        let uploads =
-            usize::try_from(sizes.into_iter().max().unwrap().max(tracking.frame_bytes()))?;
+        let uploads = usize::try_from(
+            sizes
+                .into_iter()
+                .max()
+                .unwrap()
+                .max(tracking.frame_bytes() * batches as u64),
+        )?;
         renderer.prepare_scene_with_passes(assets, |p| {
             if let Some(mask) = wet {
                 mask.reserve(p)?;
@@ -243,16 +298,19 @@ impl WindowProbes {
             p.add_graph_requirements(GraphRequirements {
                 resources: 6,
                 initial_ranges: 4,
-                passes: 1,
-                accesses: 1,
-                name_bytes: 256,
+                passes: batches,
+                accesses: batches,
+                name_bytes: 256 + (batches - 1) * "DDGI lighting snapshot".len(),
                 upload_bytes: uploads,
                 ..Default::default()
             })?;
-            for (name, program) in plan.update_programs().chain([plan.publication_program()]) {
-                p.reserve_dispatch(name, program)?;
+            for _ in 0..batches {
+                for (name, program) in plan.update_programs() {
+                    p.reserve_dispatch(name, program)?;
+                }
             }
-            Ok(())
+            let (name, program) = plan.publication_program();
+            p.reserve_dispatch(name, program)
         })
     }
 
@@ -284,7 +342,7 @@ impl WindowProbes {
         let [world, placement, atlas, convergence] =
             [import(0)?, import(1)?, import(2)?, import(3)?];
         let g = frame.graph();
-        let config = self.tracking;
+        let config = self.schedule.tracking;
         let b = DdgiBuffers {
             world,
             placement,
@@ -303,22 +361,34 @@ impl WindowProbes {
             )?,
         };
         let wet = self.wet.as_ref().map(|m| m.upload(g)).transpose()?;
-        self.plan.update_tracked(
-            g,
-            b,
-            DdgiCamera { previous, current },
-            DdgiLighting::from_lights(self.frame, 6318, sky, sun, &[]),
-            super::Update {
-                wet,
-                reset_history: false,
-                observation: Some(DdgiObservation {
-                    view_projection: camera.clip_from_world(),
-                    scene_revision: self.wet.as_ref().map_or(0, |m| m.revision),
-                    delta_seconds: tick.saturating_sub(last).max(1) as f32 / 60.,
-                    convergence,
-                }),
-            },
-        )?;
+        let batches = if self.previous.is_none() {
+            self.schedule.initial_batches
+        } else {
+            1
+        };
+        let observation = DdgiObservation {
+            view_projection: camera.clip_from_world(),
+            scene_revision: self.wet.as_ref().map_or(0, |m| m.revision),
+            delta_seconds: tick.saturating_sub(last).max(1) as f32 / (60. * f32::from(batches)),
+            convergence,
+        };
+        // Reuse the ray and schedule buffers in graph order. Only the final
+        // atlas is published. Extra observations never advance game time.
+        let mut next = self.frame;
+        for _ in 0..batches {
+            self.plan.update_tracked(
+                g,
+                b,
+                DdgiCamera { previous, current },
+                DdgiLighting::from_lights(next, 6318, sky, sun, &[]),
+                super::Update {
+                    wet,
+                    reset_history: false,
+                    observation: Some(observation),
+                },
+            )?;
+            next = next.wrapping_add(1);
+        }
         g.export_buffer(atlas)?;
         g.export_buffer(convergence)?;
         let [w, h] = config.image_extent();
@@ -327,7 +397,7 @@ impl WindowProbes {
         // WindowRenderer only calls the draw closure for a new submission.
         // Submission errors end the session, presentation retries skip recording.
         self.previous = Some((current, tick));
-        self.frame = self.frame.wrapping_add(1);
+        self.frame = next;
         Ok(published)
     }
     pub fn release(self, rt: &mut Runtime) -> Result<()> {

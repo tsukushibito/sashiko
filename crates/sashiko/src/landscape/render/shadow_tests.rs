@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn agx_gives_the_meter_more_range_under_direct_sun_only() {
+    let light = |sky, beam| shadow_headroom(ToneCurve::AgX, sky, beam);
+    assert_eq!(light(13188., 61458.), 2.);
+    assert_eq!(light(5671., 3688.), 1.02);
+    assert_eq!(light(0., 0.), 1.02);
+    assert!((light(8000., 16000.) - 3_f32.log2()).abs() < 1e-6);
+    assert_eq!(shadow_headroom(ToneCurve::Neutral, 13188., 61458.), 1.02);
+}
+
+#[test]
 fn shadow_quality_depends_only_on_the_requested_budget_and_extent() {
     assert_eq!(
         TerrainSettings::default().shadow_quality,

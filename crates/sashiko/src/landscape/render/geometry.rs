@@ -14,6 +14,8 @@ mod sediment;
 pub(super) use sediment::bed;
 mod grove;
 mod structures;
+#[cfg(test)]
+mod tests;
 mod woodland;
 pub use grove::{Grove, GroveCounts};
 pub(super) use structures::{structures, surround};
@@ -157,8 +159,36 @@ pub struct Rays {
     pub bounds: [[f32; 2]; 2],
     pub water: [u32; 2],
     pub probes: Option<crate::terrain::ProbeSite>,
+    pub coverage: ProbeCoverage,
 }
 impl Rays {
+    pub(super) fn center(&self) -> [f32; 2] {
+        std::array::from_fn(|i| 0.5 * (self.bounds[0][i] + self.bounds[1][i]))
+    }
+
+    pub(super) fn tracking(&self) -> Result<DdgiTracking> {
+        let [x, z] = self.center();
+        let p = self.probes.unwrap_or(crate::terrain::ProbeSite {
+            min: [x - 15., -5., z - 15.],
+            max: [x + 15., 7., z + 15.],
+            counts: [10, 4, 10],
+            updates: 80,
+        });
+        let volume = DdgiVolume::new(p.min, p.max, p.counts)?;
+        let far = (self.coverage == ProbeCoverage::Landscape).then_some((4, p.updates));
+        Ok(DdgiTracking::new(volume, p.updates, far, true)?.with_rough_reflections())
+    }
+
+    fn includes_tree(&self, root: Vec3, radius: f32) -> bool {
+        if self.coverage == ProbeCoverage::Landscape {
+            return true;
+        }
+        let [x, z] = self.probes.map_or_else(
+            || self.center(),
+            |p| [(p.min[0] + p.max[0]) * 0.5, (p.min[2] + p.max[2]) * 0.5],
+        );
+        (root.x() - x).hypot(root.z() - z) <= 56. + radius
+    }
     fn len(&self) -> u32 {
         self.triangles.len() as u32
     }
@@ -189,18 +219,13 @@ impl Rays {
             self.types.push(kind);
         }
     }
-    fn terrain(&mut self, ground: TerrainSurface<'_>) {
-        let g = ground.detail.base().grid();
-        self.bounds = g.bounds();
-        self.water = ground.drainage.dimensions().map(|n| n as u32);
-        self.probes = ground.scene.probes;
-        // Cover the stream, bank, valley walls and visible sheltering rocks.
-        let point = |i, j| {
-            let [x, z] = g.world([i, j]);
-            Vec3::new(x, ground.detail.height([x, z]).unwrap(), z)
-        };
+    fn receiver_grid(&self, g: crate::terrain::TerrainGrid) -> ([Range<usize>; 2], usize) {
         let [a, b] = g.bounds();
         let limits = |k: usize| {
+            let last = g.dimensions()[k] - 1;
+            if self.coverage == ProbeCoverage::Landscape {
+                return 0..last;
+            }
             let (lo, hi) = self.probes.map_or_else(
                 || {
                     let mid = (a[k] + b[k]) * 0.5;
@@ -208,20 +233,39 @@ impl Rays {
                 },
                 |p| (p.min[k * 2] - 41., p.max[k * 2] + 41.),
             );
-            let last = g.dimensions()[k] - 1;
             let start = (((lo - a[k]) / g.spacing()).floor() as usize).min(last - 1);
             let end = (((hi - a[k]) / g.spacing()).ceil() as usize).clamp(start + 1, last);
-            (start, end)
+            start..end
         };
-        let (left, right) = limits(0);
-        let (top, bottom) = limits(1);
+        let axes = std::array::from_fn(limits);
+        // One static ray scene, never re-centred or rebuilt on camera movement.
+        // Bound the receiver count even for finer heightfields.
+        let cells = match self.coverage {
+            ProbeCoverage::Site => 256,
+            ProbeCoverage::Landscape => 640,
+        };
         let step = ((1. / g.spacing()).round() as usize)
             .max(1)
-            .max((right - left).max(bottom - top).div_ceil(256));
-        for j in (top..bottom).step_by(step) {
-            for i in (left..right).step_by(step) {
-                let u = (i + step).min(right);
-                let v = (j + step).min(bottom);
+            .max(axes[0].len().max(axes[1].len()).div_ceil(cells));
+        (axes, step)
+    }
+    fn terrain(&mut self, ground: TerrainSurface<'_>) {
+        let g = ground.detail.base().grid();
+        self.bounds = g.bounds();
+        self.water = ground.drainage.dimensions().map(|n| n as u32);
+        self.probes = ground.scene.probes;
+        let point = |i, j| {
+            let [x, z] = g.world([i, j]);
+            Vec3::new(x, ground.detail.height([x, z]).unwrap(), z)
+        };
+        let ([columns, rows], step) = self.receiver_grid(g);
+        let faces = 2 * columns.len().div_ceil(step) * rows.len().div_ceil(step);
+        self.triangles.reserve(faces);
+        self.materials.reserve(faces * 32);
+        for j in rows.clone().step_by(step) {
+            for i in columns.clone().step_by(step) {
+                let u = (i + step).min(columns.end);
+                let v = (j + step).min(rows.end);
                 let a = point(i, j);
                 let b = point(u, j);
                 let c = point(i, v);
@@ -299,14 +343,17 @@ impl Geometry {
         ground: &Ground,
         models: Option<&Models>,
         previous: Option<(&TerrainChangeSet, &Cover)>,
-        gi: bool,
+        gi: Option<ProbeCoverage>,
         normals: &textures::Texture,
     ) -> Result<Self> {
         if ground.atlas.is_some() {
+            if gi == Some(ProbeCoverage::Landscape) {
+                return Err("a terrain atlas supplies its own regional ray scene".into());
+            }
             let cover = Cover::default();
             // Regional probes take their occluders and materials from
             // resident sectors. Only the receiver surface is shared.
-            let rays = gi.then(|| {
+            let rays = gi.map(|_| {
                 let mut data = Rays::default();
                 data.terrain(ground.surface());
                 data
@@ -323,7 +370,7 @@ impl Geometry {
         ground: TerrainSurface<'_>,
         models: Option<&Models>,
         previous: Option<(&TerrainChangeSet, &Cover)>,
-        gi: bool,
+        gi: Option<ProbeCoverage>,
         normals: &textures::Texture,
     ) -> Result<Self> {
         let surface = ground.detail.base();
@@ -395,7 +442,7 @@ impl Geometry {
         } else {
             Cover::default()
         };
-        let rays = gi.then(|| cover.surface_rays(ground));
+        let rays = gi.map(|coverage| cover.surface_rays(ground, coverage));
         // Terrain-only draws include exposed bedrock even without decorative props.
         pages.sort_unstable_by_key(|p| (p.slot >= TILES.len() && p.slot != OUTCROP, p.slot));
         Ok(Self { pages, rays, cover })

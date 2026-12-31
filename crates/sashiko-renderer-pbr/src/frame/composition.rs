@@ -143,7 +143,7 @@ impl<'a> Frame<'a> {
         let gain = if self.film_capture || !self.standard_radiance {
             1.
         } else if let Some(eye) = &self.eye {
-            eye.pre_exposure(scale, sun)
+            eye.pre_exposure(scale, sun, self.post.and_then(|p| p.exposure_estimate()))
         } else {
             scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
         };

@@ -83,7 +83,7 @@ mod cull;
 mod invalidate;
 mod lighting;
 mod receiver;
-pub use lighting::VirtualSun;
+pub use lighting::{DistantSun, VirtualSun};
 mod scene;
 pub(crate) use scene::{CacheTargets, ProjectedCaster, ReceiverBatch, SceneShadows};
 

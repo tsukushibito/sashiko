@@ -7,6 +7,8 @@
 
 [初夏の里山で神鹿を追うゲーム](../design/rainbound-hart.md)の[プロジェクト](../../examples/rainbound-hart/README.md)です。
 猟師を操作して蹄の跡を追い、神鹿の角に刺さった黒い矢を祓います。画面は Windows x64 の D3D12 と Vulkan に対応しています。
+[間接光に DDGI を使う](../design/rainbound-hart.md#谷の間接光)ため、描画にはハードウェアの Ray Query が必要です。
+本編は[遠景の木々の影と自動露出](../design/rainbound-hart.md#林の奥の影と露出)を使い、AgX で画面に表示します。
 最初に[里山の生成手順](../../examples/rainbound-hart/README.md#ソースから起動する)で `$assets` を用意します。
 
 ```powershell

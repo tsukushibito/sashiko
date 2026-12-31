@@ -85,6 +85,12 @@ impl PreparedScene {
             (crate::pbr::DirectionalShadows::Virtual { .. }, SunShadows::Virtual(sun)) => {
                 graph.image_desc(sun.atlas.image())?;
                 graph.image_desc(sun.table.image())?;
+                if let Some((map, _)) = sun.distant
+                    && graph.image_desc(map.image())?.format
+                        != crate::core::ImageFormat::Rgba16Float
+                {
+                    return Err(GraphError::invalid_input("invalid distant sun height map"));
+                }
             }
             (crate::pbr::DirectionalShadows::Cascades(settings), SunShadows::Cascades(sources)) => {
                 validate_shadow_sources(graph, sources, shadow_desc(settings))?;

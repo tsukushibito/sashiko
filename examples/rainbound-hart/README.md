@@ -4,7 +4,9 @@
 猟師の弓を手に、初夏の里山で白い神鹿を追う三人称アクションの試作です。
 人物と獣は簡易モデルで、手足や弓をプログラムで動かしています。
 
-Windows 版は `assets` を隣に置いたまま `rainbound-hart.exe` を開きます。里山の読み込みに時間がかかります。
+Windows 版は間接光に DDGI を使います。描画にはハードウェアの Ray Query に対応する GPU とドライバーが必要です。
+日なたと木陰を行き来すると、カメラが明るさを自動で調整します。表示には AgX Base sRGB を使います。
+`assets` を隣に置いたまま `rainbound-hart.exe` を開きます。里山の読み込みと光線追跡の準備に時間がかかります。
 集落の道が映ったら操作できます。動きを見たい場合は、実行ファイルのあるフォルダーで PowerShell から
 `.\rainbound-hart.exe --demo` を実行してください。消音は `--mute`、Vulkan を使う場合は `--vulkan` を付けます。
 岩峰の鞍部まで登り、浄化を終えて里へ帰るところまで見るには `.\rainbound-hart.exe --trek` を使います。
@@ -35,6 +37,7 @@ Windows 版は `assets` を隣に置いたまま `rainbound-hart.exe` を開き�
 
 Windows x64 の D3D12 または Vulkan を使用します。[初回の準備](../../docs/guides/terrain-lab.md#初回の準備)を済ませ、
 PowerShell 7 でリポジトリのルートから実行します。`$taskRun` は[自分の作業の出力先](../../docs/guides/getting-started.md#出力を分ける)です。
+どちらの描画方式でも[谷の間接光](../../docs/design/rainbound-hart.md#谷の間接光)を計算します。`--check` は描画を省くので Ray Query は不要です。
 
 ~~~powershell
 $p = 'examples/rainbound-hart'
@@ -48,8 +51,12 @@ $assets = $cooked.assets
 cargo sashiko --project $p run --assets $assets
 ~~~
 
-初回は固定した地表素材を取得して、樹木・草・地形を生成します。以後は出力先の `valley/player` を `--assets` に指定すれば再生成は不要です。
-同じ版の [Terrain Lab の谷](../../verification/scenes/terrain/README.md#satoyama-valley)を `--valley --publish` で作ってあれば、その `player` も直接読み込めます。草原だけの版には集落や橋がありません。
+初回は地表素材と Blender 4.5.0 の AgX Base sRGB LUT を取得して照合し、樹木・草・地形と表示用 LUT を生成します。
+以後は出力先の `valley/player` を `--assets` に指定すれば再生成は不要です。
+[Terrain Lab の谷](../../verification/scenes/terrain/README.md#satoyama-valley)だけを公開したフォルダーには本編用の `agx-base.rgba16f` がありません。
+上記の本編用クックを使ってください。元の `AgX_Base_sRGB.cube` を手元から読む場合は環境変数 `SASHIKO_AGX_CUBE` にそのパスを指定します。
+変換した LUT はローカルのパッケージに含めます。原本と変換後の LUT は Git に含めていません。
+出典は `assets/notices/AgX.txt` と [AgX の変換手順](../../docs/development/renderer-examples.md)に記載しています。
 
 ~~~powershell
 cargo sashiko --project $p run --assets $assets -- --check

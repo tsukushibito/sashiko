@@ -7,7 +7,8 @@
 ## サンプルゲーム
 
 [雨を曳く鹿](examples.md#雨を曳く鹿)は集落と木橋を含む初夏の里山の公開データを読み込みます。
-ゲームの `cook` で準備するか、同じ版の Terrain Lab で公開した谷の `player` を指定します。
+[ゲームの `cook`](../../examples/rainbound-hart/README.md#ソースから起動する) で地形と表示用の AgX LUT をまとめて準備し、
+生成した `valley/player` を指定します。Terrain Lab で谷だけを公開すると、この LUT は含まれません。
 里山の地形を `terrain-walk` に渡す手順は[地形をゲームに組み込む](terrain-runtime.md)を参照してください。
 <a id="audio-demo"></a>
 

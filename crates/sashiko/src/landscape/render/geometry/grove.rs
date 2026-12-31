@@ -133,19 +133,13 @@ impl Source {
     pub(in crate::landscape::render) fn rays(&self, rays: &mut Rays) {
         let shadow = &self.detail.shadow;
         let (wood, crown) = shadow.faces.split_at(shadow.wood);
-        let dims = rays.bounds;
-        let center = rays
-            .probes
-            .map(|p| [(p.min[0] + p.max[0]) * 0.5, (p.min[2] + p.max[2]) * 0.5])
-            .unwrap_or_else(|| std::array::from_fn(|i| 0.5 * (dims[0][i] + dims[1][i])));
         for (faces, kind, rgb) in [
             (wood, ROCK, [0.10, 0.055, 0.033]),
             (crown, SHRUB, [0.038, 0.079, 0.019]),
         ] {
             let first = rays.len();
             for site in &self.sites {
-                let [x, z] = [site.root.x(), site.root.z()];
-                if (x - center[0]).hypot(z - center[1]) > 56. + site.radius {
+                if !rays.includes_tree(site.root, site.radius) {
                     continue;
                 }
                 for &face in faces {

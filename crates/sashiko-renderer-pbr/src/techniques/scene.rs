@@ -387,7 +387,8 @@ impl PreparedScene {
         };
         let (shadow_views, shadow_images) = match (self.config.shadows, frame.sun_shadows) {
             (crate::pbr::DirectionalShadows::Virtual { .. }, SunShadows::Virtual(sun)) => {
-                ([sun.atlas, sun.table, sun.atlas, sun.atlas], None)
+                let distant = sun.distant.map_or(sun.atlas, |(image, _)| image);
+                ([sun.atlas, sun.table, distant, sun.atlas], None)
             }
             (crate::pbr::DirectionalShadows::Cascades(settings), SunShadows::Cascades(sources)) => {
                 let views =

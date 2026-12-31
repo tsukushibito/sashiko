@@ -84,6 +84,10 @@ impl PbrConfig {
 
 /// Graph-local shadow inputs matching the prepared recipe's shadow setting.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one inline sun per view keeps graph recording allocation-free"
+)]
 pub enum SunShadows<'a> {
     Cascades([ShadowSource<'a>; CASCADE_COUNT]),
     Virtual(crate::passes::virtual_shadow::VirtualSun),

@@ -35,9 +35,19 @@ Terrain Walk の[起動ロゴ](../design/game-engine.md#startup)は Esc、Enter�
 
 [雨を曳く鹿](../../examples/rainbound-hart/src/play.rs) では、公開済みの谷を読み込むときに
 `TerrainRenderer::open_with_content` にゲーム用のメッシュ数と画面表示用の `FrameCanvas` を渡します。
+同じ `TerrainContent` の `agx_lut` に[変換済みの LUT](assets.md#サンプルゲーム) のバイト列を渡すと、
+カメラの表示に AgX Base sRGB を使います。指定しない場合は Neutral です。
+このゲームは `TerrainSettings::light` を `Light::Dynamic` にして、
+`probe_coverage` に `ProbeCoverage::Landscape`、`distant_sun` に `true` を指定します。
+[谷全体で間接光と固定した太陽の影を使う](../design/rainbound-hart.md#谷の間接光)ため、地形は一括で読み込みます。
+
 初期化時のコールバックでメッシュと材質を登録し、同時に描く最大数の物体を用意します。
 返された `world.objects` の長さを控えておき、各フレームではその後ろにその時点の姿勢の物体を追加します。
 手前の地形と植生は残してください。[モデルの登録と更新例](../../examples/rainbound-hart/src/play/models.rs)
+
+地表の転送は画面の描画とは別に完了します。計測を終了する前や `renderer.into_runtime()` で
+描画を終える前に、`world.drain_ground_pages(&mut renderer)?` で最後の転送を回収してください。
+[ゲームの終了処理](../../examples/rainbound-hart/src/play.rs)では、その後に DDGI のバッファを解放します。
 
 地形の編集用オーバーレイとゲーム用の表示は別々に使います。追加の描画がなければ `TerrainRenderer::open` で起動できます。
 

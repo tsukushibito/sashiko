@@ -168,7 +168,7 @@ impl Kernel {
                     image,
                     depth,
                     image,
-                    depth,
+                    image,
                     depth,
                     image,
                     image,

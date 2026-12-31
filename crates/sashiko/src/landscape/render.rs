@@ -5,6 +5,7 @@ use sashiko_renderer_pbr::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
 pub use geometry::AtlasStats;
+mod distant;
 mod ground_pages;
 pub use ground_pages::{GroundPageStats, GroundSourceStats};
 pub mod meadow;
@@ -25,8 +26,10 @@ use sashiko_renderer_pbr::{
     mesh::{MeshCapacity, MeshData, MeshHandle, Meshes},
     passes::{
         froxel::{FroxelPrograms, FroxelSettings},
-        output::{DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve},
-        post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
+        output::{
+            CameraDisplay, DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve,
+        },
+        post::{ColorGrade, PostProcessProfile, PostProcessPrograms, PostProcessSettings},
         temporal,
         virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
         water::{WaterOptics, WaterPrograms, WaterSurface, WaterView},
@@ -40,7 +43,7 @@ use sashiko_renderer_pbr::{
     view::{CameraView, ViewId},
 };
 use sashiko_renderer_pbr::{
-    ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WetLayout, WindowProbes},
+    ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WetLayout, WindowProbeSchedule, WindowProbes},
     material::MaterialHandle,
 };
 use textures::Maps;
@@ -115,6 +118,32 @@ pub enum Light {
     Ibl,
     Dynamic,
     Fixed,
+}
+
+/// Ray-scene coverage and tracking policy for landscape DDGI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProbeCoverage {
+    /// Single inspection volume around a site, or placement data for streamed sectors.
+    #[default]
+    Site,
+    /// Near and far lattices moving across an immutable, fully resident heightfield.
+    /// The authored probe site defines the near lattice, not a travel limit.
+    Landscape,
+}
+
+impl ProbeCoverage {
+    fn sky(self, lux: f32, color: [f32; 3]) -> DdgiSky {
+        let radiance = lux / std::f32::consts::PI;
+        DdgiSky::UpperHemisphere(match self {
+            Self::Site => [radiance; 3],
+            Self::Landscape => {
+                // Use the atmosphere's diffuse chromaticity at constant illuminance.
+                let [r, g, b] = color;
+                let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(1e-6);
+                color.map(|c| c * (radiance / y))
+            }
+        })
+    }
 }
 const MAX_EXPOSURE_EV: f32 = 4.;
 const NIGHT_GRAIN: f32 = 0.025;
@@ -223,6 +252,7 @@ pub struct TerrainRenderer {
     pub outcrop: Option<MaterialHandle>,
     pub objects: Vec<RenderObject>,
     pub maps: Maps,
+    distant_sun: Option<distant::Shadow>,
     pub stone_normals: textures::Texture,
     pub bounds: Bounds,
     pub sun: Sun,
@@ -230,6 +260,7 @@ pub struct TerrainRenderer {
     pub local_lights: Vec<LocalLight>,
     pub light: Light,
     pub probes: Option<WindowProbes>,
+    probe_coverage: ProbeCoverage,
     pub gi_groups: Vec<usize>,
     pub indirect: bool,
     pub terrain_only: bool,
@@ -237,6 +268,7 @@ pub struct TerrainRenderer {
     pub snapshot: Snapshot,
     pub sky: SkyFrame,
     pub post: PostProcessProfile,
+    curve: ToneCurve,
     pub tick: u64,
     pub water_mesh: Option<MeshHandle>,
     pub water_view: WaterView,
@@ -257,6 +289,13 @@ pub struct TerrainScene<'a> {
 pub struct TerrainContent {
     pub mesh_capacity: usize,
     pub hud: Option<sashiko_renderer_pbr::canvas::FrameCanvas>,
+    pub probe_coverage: ProbeCoverage,
+    /// Extend the near virtual shadow with static casters for a fixed sun.
+    pub distant_sun: bool,
+    /// Select AgX Base sRGB by supplying the packed Blender 4.5 LUT.
+    pub agx_lut: Option<Vec<u8>>,
+    /// Prepare the game's color grade before choosing post-processing passes.
+    pub grade: ColorGrade,
 }
 
 impl TerrainRenderer {
@@ -336,6 +375,11 @@ impl TerrainRenderer {
         if interactive && (content.hud.is_some() || content.mesh_capacity != 0) {
             return Err("game content requires an immutable landscape".into());
         }
+        if interactive
+            && (content.probe_coverage == ProbeCoverage::Landscape || content.distant_sun)
+        {
+            return Err("landscape lighting requires an immutable heightfield".into());
+        }
         let streamed_fields = ground.atlas.as_ref().is_some_and(|a| !a.resident_fields());
         if streamed_fields && ground_source_cache.is_none() {
             return Err("terrain atlas requires streamed ground sources".into());
@@ -378,17 +422,14 @@ impl TerrainRenderer {
         if let Some(woodland) = &woodland_source {
             woodland.forest_floor(&mut ground);
         }
-        let mut geo = Geometry::build(
-            &ground,
-            models.as_ref(),
-            None,
-            light != Light::Ibl,
-            &stone_normals,
-        )?;
+        let distant = content.distant_sun && shadow_quality.is_some();
+        let coverage = if distant {
+            Some(ProbeCoverage::Landscape)
+        } else {
+            (light != Light::Ibl).then_some(content.probe_coverage)
+        };
+        let mut geo = Geometry::build(&ground, models.as_ref(), None, coverage, &stone_normals)?;
         if let (Some(src), Some(rays)) = (&grove_source, &mut geo.rays) {
-            src.rays(rays);
-        }
-        if let (Some(src), Some(rays)) = (&woodland_source, &mut geo.rays) {
             src.rays(rays);
         }
         let tree_slots = usize::from(grove_source.is_some()) * geometry::Grove::MESHES
@@ -595,6 +636,7 @@ impl TerrainRenderer {
         window.set_resizable(false);
         let settings = PostProcessSettings {
             quality: sashiko_renderer_pbr::passes::post::PostProcessQuality::High,
+            grade: content.grade,
             auto_exposure: automatic_exposure,
             compensation_ev: ground.scene.daylight.map_or(-0.33, |d| d.compensation_ev),
             sharpen: 0.12,
@@ -677,6 +719,15 @@ impl TerrainRenderer {
         };
         let mut config = StandardConfig::new(extent);
         config.fxaa = false;
+        let curve = if content.agx_lut.is_some() {
+            ToneCurve::AgX
+        } else {
+            ToneCurve::Neutral
+        };
+        config.display = Some(CameraDisplay {
+            curve,
+            ..Default::default()
+        });
         if let Some(quality) = shadow_quality {
             let groups = MeshletOptions {
                 // Cover is merged by material. Keep trees and rocks partitioned
@@ -696,7 +747,7 @@ impl TerrainRenderer {
         }
         let mut wc = WindowRendererConfig::new(2usize.try_into()?);
         wc.capture = capture;
-        wc.transfer_slot = ground_texels_per_metre.is_some();
+        wc.transfer_slot = ground_texels_per_metre.is_some() || distant;
         if matches!(backend, RuntimeConfig::Vulkan(_)) {
             wc.presentation.max_frames = 1;
         }
@@ -726,7 +777,7 @@ impl TerrainRenderer {
             .with_lights(&local_lights)
             .with_pbr_shaders(pbr)
             .with_output_programs(programs)
-            .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
+            .with_display_programs(DisplayPrograms::import(curve, fmt, read)?)
             .with_water_programs(WaterPrograms::import(
                 fmt,
                 read,
@@ -740,6 +791,7 @@ impl TerrainRenderer {
                 read,
             )?)
             .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
+        scene_assets.agx_lut = content.agx_lut.as_deref();
         rocks.register(&mut scene_assets, &meadow::Grass::default());
         if let Some((_, handles)) = &woodland_source {
             handles.preload(&mut scene_assets);
@@ -783,12 +835,13 @@ impl TerrainRenderer {
                 )
             })
             .transpose()?;
-        let extra = if let Some(plan) = &pages {
+        if let Some(plan) = &pages {
             plan.prepare(&mut prep)?;
-            Some(prep)
-        } else {
-            None
-        };
+        }
+        if distant {
+            distant::Shadow::reserve(&mut prep)?;
+        }
+        let extra = (pages.is_some() || distant).then_some(prep);
         host.loading_stage("GPU とシェーダーを準備しています")?;
         host.wait_for_surface()?;
         let mut renderer = WindowRenderer::new_configured(
@@ -836,6 +889,21 @@ impl TerrainRenderer {
             (interactive, moonlit, pages),
             (&grass, woodland_source.as_ref().map(|(source, _)| source)),
         )?;
+        let sky = maps.sky.at(&snapshot);
+        let trees = woodland_source.as_ref().map(|(s, _)| s);
+        // Use the actual light-facing foliage for direct light. Append the
+        // coarse, opaque DDGI proxies only after the static map is complete.
+        let distant_sun = if distant && let Some(rays) = &geo.rays {
+            host.loading_stage("谷と樹木の影を準備しています")?;
+            distant::Shadow::prepare(&mut renderer, rays, trees, sky.light_direction)?
+        } else {
+            None
+        };
+        if light == Light::Ibl {
+            geo.rays = None;
+        } else if let (Some(src), Some(rays)) = (trees, &mut geo.rays) {
+            src.rays(rays);
+        }
         host.loading_stage("樹木を準備しています")?;
         let grove = if let Some((source, contact)) = grove_source {
             geometry::Grove::prepare(
@@ -871,7 +939,6 @@ impl TerrainRenderer {
         if geo.rays.is_none() {
             renderer.prepare_scene(ready)?;
         }
-        let sky = maps.sky.at(&snapshot);
         host.loading_stage("環境音と天候を準備しています")?;
         let mut weather = weather::Storm::new(water, audio)?;
         if ground.scene.stream.is_some() {
@@ -902,6 +969,7 @@ impl TerrainRenderer {
             handles,
             objects,
             maps,
+            distant_sun,
             stone_normals,
             bounds,
             sun: Sun::from_lux(
@@ -912,6 +980,7 @@ impl TerrainRenderer {
             light,
             local_lights,
             probes: None,
+            probe_coverage: content.probe_coverage,
             gi_groups: Vec::new(),
             indirect,
             terrain_only,
@@ -919,6 +988,7 @@ impl TerrainRenderer {
             snapshot,
             sky,
             post,
+            curve,
             tick: 0,
             water_view: WaterView::default(),
             screen_reflections,
@@ -971,18 +1041,10 @@ impl TerrainRenderer {
             return Err("DDGI requires hardware ray queries".into());
         }
         let [a, b] = geo.bounds;
-        let [x, z] = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let p = geo.probes.unwrap_or(crate::terrain::ProbeSite {
-            min: [x - 15., -5., z - 15.],
-            max: [x + 15., 7., z + 15.],
-            counts: [10, 4, 10],
-            updates: 80,
-        });
-        let volume = DdgiVolume::new(p.min, p.max, p.counts)?;
-        let tracking = DdgiTracking::new(volume, p.updates, None, true)?.with_rough_reflections();
+        let tracking = geo.tracking()?;
         let wet = WetLayout {
             extent: geo.water,
-            center_xz: [x, z],
+            center_xz: geo.center(),
             size_xz: [b[0] - a[0], b[1] - a[1]],
             ground: geo.soil,
             saturated_to_dry: 0.48,
@@ -992,7 +1054,10 @@ impl TerrainRenderer {
         let probes = WindowProbes::prepare_surfaces(
             renderer,
             assets,
-            tracking,
+            match geo.coverage {
+                ProbeCoverage::Site => WindowProbeSchedule::progressive(tracking),
+                ProbeCoverage::Landscape => WindowProbeSchedule::sweep(tracking)?,
+            },
             &geo.triangles,
             geo.receivers,
             &geo.materials,
@@ -1113,17 +1178,25 @@ impl TerrainRenderer {
         let night = ((-self.sky.sun.direction.y() - 0.105) / 0.204).clamp(0., 1.);
         if !post.settings().auto_exposure || night > 0. || self.ground.scene.daylight.is_some() {
             let mut settings = post.settings();
+            let mut estimate = None;
             if !settings.auto_exposure {
                 settings.exposure_ev = survey_ev(&self.sky);
             } else if self.ground.scene.daylight.is_some() {
-                // A patch of deep shade should not bleach the sunlit
-                // forest behind it. Meter relative to the incident sky.
-                settings.adaptation[1] = (survey_ev(&self.sky) + 1.02)
-                    .clamp(settings.adaptation[0] + 0.1, MAX_EXPOSURE_EV);
+                let survey = survey_ev(&self.sky);
+                let min = settings.adaptation[0] + 0.1;
+                let beam = self.sky.direct_lux * self.sky.light_direction.y().max(0.);
+                let extra = shadow_headroom(self.curve, self.sky.sky_lux, beam);
+                settings.adaptation[1] = (survey + extra).clamp(min, MAX_EXPOSURE_EV);
+                if self.curve == ToneCurve::AgX {
+                    estimate = Some((survey + 1.02).clamp(min, MAX_EXPOSURE_EV));
+                }
             }
             // Dither the dark ramp to reduce quantisation of the SDR output.
             settings.grain = NIGHT_GRAIN * night;
             post = PostProcessProfile::new(settings, vec![])?.camera(eye);
+            if let Some(ev) = estimate {
+                post = post.with_exposure_estimate(ev)?;
+            }
         }
         frame.set_post_process(post)?;
         frame.set_sky(self.sky, self.maps.atlas.snapshot())?;
@@ -1247,6 +1320,11 @@ impl TerrainRenderer {
             scene = scene.with_meadow(draw);
         }
         scene.environment = Some(&self.maps.ibl);
+        if let Some(map) = &self.distant_sun
+            && let Some((image, projection)) = map.view(frame.graph(), self.sky.light_direction)?
+        {
+            scene = scene.with_distant_sun(image, projection);
+        }
         if !self.terrain_only
             && !self.indirect
             && let Some(mesh) = self.water_mesh
@@ -1279,7 +1357,9 @@ impl TerrainRenderer {
         if self.light != Light::Ibl
             && let Some(p) = &mut self.probes
         {
-            let sky = DdgiSky::UpperHemisphere([self.sky.sky_lux / std::f32::consts::PI; 3]);
+            let sky = self
+                .probe_coverage
+                .sky(self.sky.sky_lux, self.sky.sky_color);
             scene = scene.with_ddgi(
                 p.update(frame, self.sun, sky, self.tick)?,
                 if self.indirect {
@@ -1296,6 +1376,16 @@ impl TerrainRenderer {
         Ok(())
     }
 }
+// Let the meter follow a move from full sun into skylight. AgX can
+// accommodate more of that contrast, but a view of dark bark should not
+// bleach sunlit gaps. Keep the normal ceiling in diffuse weather.
+fn shadow_headroom(curve: ToneCurve, sky_lux: f32, beam_lux: f32) -> f32 {
+    match curve {
+        ToneCurve::Neutral => 1.02,
+        ToneCurve::AgX => (1. + beam_lux / sky_lux.max(1.)).log2().clamp(1.02, 2.),
+    }
+}
+
 pub fn survey_ev(sky: &SkyFrame) -> f32 {
     let lux = sky.sky_lux + sky.direct_lux * sky.light_direction.y().abs();
     // Never brighten a night survey beyond the studio's adaptation limit.

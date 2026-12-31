@@ -151,7 +151,7 @@ const BOX_FILTER: RasterProgramDescriptor = RasterProgramDescriptor {
 };
 
 const VIEW: u64 = crate::pbr::VIEW_BYTES as u64;
-const INPUTS: [BindingLayout; 25] = [
+const INPUTS: [BindingLayout; 26] = [
     slot(0, Uniform, froxel::PARAM_BYTES, FRAG),
     slot(1, Uniform, VIEW, FRAG),
     slot(2, Uniform, PARAMS, FRAG),
@@ -177,11 +177,13 @@ const INPUTS: [BindingLayout; 25] = [
     slot(22, Sampler, 0, FRAG),
     sample(23),
     sample(24),
+    sample(25),
 ];
-const SIZES: [u64; 25] = [
+const SIZES: [u64; 26] = [
     froxel::PARAM_BYTES,
     VIEW,
     PARAMS,
+    0,
     0,
     0,
     0,
@@ -247,7 +249,11 @@ impl WaterPrograms {
         let range = fullscreen(format, BOUNDS, &read(BOUNDS)?, REDUCE)?;
         let filter = fullscreen(format, FILTER, &read(FILTER)?, GLOSSY)?;
         let area = fullscreen(format, AREA, &read(AREA)?, BOX_FILTER)?;
-        let n = if quality { 25 } else { 23 };
+        let n = if quality {
+            INPUTS.len()
+        } else {
+            INPUTS.len() - 2
+        };
         let descriptor = RasterProgramDescriptor {
             bindings: &INPUTS[..n],
             binding_bytes: &SIZES[..n],

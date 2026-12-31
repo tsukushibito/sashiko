@@ -2,7 +2,7 @@
 // point depth at the sample, then accumulate visibility across jittered frames.
 Texture2D<float> shadow0 : register(t6,space0);
 Texture2D<float4> shadow1 : register(t7,space0);
-Texture2D<float> shadow2 : register(t8,space0);
+Texture2D<float4> shadow2 : register(t8,space0);
 Texture2D<float> shadow3 : register(t9,space0);
 
 float fog_cascade(uint i, float3 world) {
@@ -21,16 +21,22 @@ float fog_cascade(uint i, float3 world) {
     float d;
     if (i==0u) d=shadow0.Load(at);
     else if (i==1u) d=shadow1.Load(at).r;
-    else if (i==2u) d=shadow2.Load(at);
+    else if (i==2u) d=shadow2.Load(at).r;
     else d=shadow3.Load(at);
     return q.z-camera.shadow_texel_world[i]*camera.shadow_depth_scale[i]*camera.shadow_bias.x <= d ? 1. : 0.;
 }
 
 #include "virtual_shadow_math.hlsli"
+#define SASHIKO_HEIGHT_MAP shadow2
+#include "distant_sun.hlsli"
 
 float fog_virtual(float3 world, out float missing) {
     missing = 0.;
     float distance_m = length(world-eye.xyz);
+    float weight = distant_weight(distance_m);
+    float far_visibility = 1.;
+    if (weight > 0.) far_visibility = distant_visibility(world);
+    if (weight >= 1.) return far_visibility;
     if (!(distance_m <= -camera.shadow_splits.w)) return 1.;
     uint2 atlas, table;
     shadow0.GetDimensions(atlas.x,atlas.y);
@@ -52,9 +58,11 @@ float fog_virtual(float3 world, out float missing) {
         if (!(value >= 1. && value <= VSM_CAPACITY)) continue;
         uint2 at = virtual_tile_origin(uint(value)-1u)+VSM_GUTTER+(uint2(texel)&127u);
         float reference = depth-bias.x*bias.w*(float(1u<<level)/3200.);
-        return reference <= shadow0.Load(int3(at,0)) ? 1. : 0.;
+        return lerp(reference <= shadow0.Load(int3(at,0)) ? 1. : 0., far_visibility, weight);
     }
     missing = 1.;
+    if (camera.shadow_view_projection[3][3].w > 0.)
+        return weight > 0. ? far_visibility : distant_visibility(world);
     return 1.;
 }
 

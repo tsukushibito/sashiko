@@ -37,7 +37,15 @@ impl WindowProbes {
             profile.wet_bytes = w.size();
         }
         let plan = PreparedDdgi::from_profile(profile, &placement)?;
-        Self::install(renderer, assets, tracking, placement, materials, wet, plan)
+        Self::install(
+            renderer,
+            assets,
+            WindowProbeSchedule::progressive(tracking),
+            placement,
+            materials,
+            wet,
+            plan,
+        )
     }
 
     /// Complete one bounded change, including its TLAS and surface patches.

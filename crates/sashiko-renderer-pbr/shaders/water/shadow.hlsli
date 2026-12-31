@@ -12,6 +12,8 @@ float virtual_compare(float2 uv,float reference) {
 #ifdef SASHIKO_QUALITY
 static float4 quality_sun=float4(1.,0.,0.,0.);
 #endif
+#define SASHIKO_HEIGHT_MAP sun_heights
+#include "distant_sun.hlsli"
 #include "virtual_shadow_lookup.hlsli"
 float surface_visibility(float3 p) {
     if(camera.environment.w<=0. || camera.shadow_splits.w>=0.)return 1.;

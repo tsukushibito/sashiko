@@ -176,12 +176,21 @@ impl Eye {
             ExposureMode::Fixed(ev) => Some(ev),
         }
     }
-    pub(crate) fn pre_exposure(&self, scale: f32, sun: crate::pbr::Sun) -> f32 {
+    pub(crate) fn pre_exposure(
+        &self,
+        scale: f32,
+        sun: crate::pbr::Sun,
+        estimate: Option<f32>,
+    ) -> f32 {
         let base = match self.settings.mode {
             ExposureMode::Fixed(ev) => ev,
             ExposureMode::Auto => {
-                // Bootstrap a daylight view before its first measurement retires.
+                // Nonlinear grading works on pre-exposed values. Use the
+                // camera's incident-light estimate until its meter retires.
                 let seed = || {
+                    if let Some(ev) = estimate {
+                        return ev;
+                    }
                     let [r, g, b] = sun.rgb_lux();
                     let lux = r * 0.2126 + g * 0.7152 + b * 0.0722;
                     -(lux / std::f32::consts::PI).max(1.).log2()

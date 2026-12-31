@@ -337,7 +337,7 @@ impl StandardPipeline {
                 self.config.extent,
                 state.pages.programs(),
             )?;
-            let sun = state.pages.append(
+            let mut sun = state.pages.append(
                 graph,
                 input,
                 sun,
@@ -355,6 +355,7 @@ impl StandardPipeline {
                     Ok(())
                 },
             )?;
+            sun.distant = scene.and_then(|s| s.distant_sun);
             (SunShadows::Virtual(sun), receivers)
         } else if self.config.shadows.cascades().is_some() {
             let shadows = std::array::from_fn(|i| {

@@ -7,7 +7,7 @@ use sashiko::{
     math::{Vec2, Vec3},
 };
 use sashiko_renderer_pbr::{
-    ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WindowProbes},
+    ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WindowProbeSchedule, WindowProbes},
     pbr::DdgiView,
 };
 use serde_json::json;
@@ -267,7 +267,7 @@ impl Lab {
             Some(WindowProbes::prepare_surfaces(
                 renderer,
                 assets,
-                tracking,
+                WindowProbeSchedule::progressive(tracking),
                 &geo.triangles,
                 geo.receivers,
                 &geo.records,

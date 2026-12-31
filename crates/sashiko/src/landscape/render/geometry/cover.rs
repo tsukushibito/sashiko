@@ -308,10 +308,18 @@ impl Cover {
     }
 
     pub fn rays(&self, surface: &Ground) -> Rays {
-        self.surface_rays(surface.surface())
+        self.surface_rays(surface.surface(), ProbeCoverage::Site)
     }
-    pub(super) fn surface_rays(&self, surface: TerrainSurface<'_>) -> Rays {
-        let mut g = Rays::default();
+    pub(super) fn surface_rays(
+        &self,
+        surface: TerrainSurface<'_>,
+        coverage: ProbeCoverage,
+    ) -> Rays {
+        let full_terrain = coverage == ProbeCoverage::Landscape;
+        let mut g = Rays {
+            coverage,
+            ..Default::default()
+        };
         g.terrain(surface);
         let first = g.len();
         for &Instance {
@@ -321,7 +329,9 @@ impl Cover {
         } in self.rocks.iter().flatten()
         {
             if scale > 0.4
-                && (!surface.scene.rocks.is_empty() || p.x().abs() < 44. && p.z().abs() < 44.)
+                && (full_terrain
+                    || !surface.scene.rocks.is_empty()
+                    || p.x().abs() < 44. && p.z().abs() < 44.)
             {
                 proxy(
                     &mut g,
@@ -356,7 +366,10 @@ impl Cover {
             ..
         } in self.plants.iter().flatten()
         {
-            if !surface.scene.plants.is_empty() || p.x().abs() < 39. && p.z().abs() < 39. {
+            if full_terrain
+                || !surface.scene.plants.is_empty()
+                || p.x().abs() < 39. && p.z().abs() < 39.
+            {
                 // Alpha-tested cards cannot serve as opaque ray occluders.
                 proxy(
                     &mut g,
@@ -374,7 +387,10 @@ impl Cover {
             ..
         } in &self.trees
         {
-            if !surface.scene.plants.is_empty() || p.x().abs() < 42. && p.z().abs() < 42. {
+            if full_terrain
+                || !surface.scene.plants.is_empty()
+                || p.x().abs() < 42. && p.z().abs() < 42.
+            {
                 proxy(
                     &mut g,
                     p,

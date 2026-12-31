@@ -11,6 +11,7 @@ mod pages;
 mod plan;
 mod reflections;
 mod ridge;
+mod sun;
 use crate::vegetation::{
     Mesh,
     cooked::{TreeMap, renderer as recipe, woodland as bank},
@@ -220,16 +221,11 @@ impl Source {
         self.budget.motion
     }
     pub(in crate::landscape::render) fn rays(&self, rays: &mut Rays) {
-        let p = rays.probes;
-        let center = p.map_or_else(
-            || std::array::from_fn(|i| 0.5 * (rays.bounds[0][i] + rays.bounds[1][i])),
-            |a| [(a.min[0] + a.max[0]) * 0.5, (a.min[2] + a.max[2]) * 0.5],
-        );
         let from = rays.len();
         for tree in &self.sites {
             let a = tree.root;
             let h = tree.height;
-            if (a.x() - center[0]).hypot(a.z() - center[1]) > 56. + tree.radius {
+            if !rays.includes_tree(a, tree.radius) {
                 continue;
             }
             if tree.trunk > 0. {

@@ -2289,6 +2289,7 @@
         "meadow.hlsli",
         "meadow_collar.hlsli",
         "forward/meadow_water.hlsli",
+        "shadow/distant_sun.hlsli",
         "shadow/virtual_shadow_lookup.hlsli",
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",

@@ -12,7 +12,7 @@ use sashiko::{
     environment::{Environment, Keyframe, SECOND, Snapshot, Time, Weather},
     landscape::{
         Climate, TerrainAsset, TerrainRenderer, TerrainRuntime, TerrainSettings,
-        render::{Lens, TerrainContent, TerrainScene, geometry},
+        render::{Lens, Light, ProbeCoverage, TerrainContent, TerrainScene, geometry},
     },
     math::{Vec2, Vec3},
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
@@ -128,7 +128,10 @@ pub fn run(
     options: Options,
 ) -> Result<()> {
     let backend = if options.vulkan {
-        RuntimeConfig::Vulkan(VulkanConfig::default())
+        RuntimeConfig::Vulkan(VulkanConfig {
+            window_ray_query: true,
+            ..Default::default()
+        })
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
@@ -150,6 +153,7 @@ pub fn run(
         )?,
     };
     let settings = TerrainSettings {
+        light: Light::Dynamic,
         shadow_quality: Some(sashiko::landscape::ShadowQuality::Lightweight),
         ground_texels_per_metre: Some(960),
         extent: SIZE,
@@ -183,6 +187,18 @@ pub fn run(
     let content = TerrainContent {
         mesh_capacity: models::MESHES,
         hud: Some(hud),
+        probe_coverage: ProbeCoverage::Landscape,
+        distant_sun: true,
+        agx_lut: Some(std::fs::read(assets.join("agx-base.rgba16f")).map_err(|e| {
+            format!("AgX LUT (agx-base.rgba16f): {e}. Re-cook the Rainbound Hart assets.")
+        })?),
+        grade: sashiko_renderer_pbr::passes::post::ColorGrade {
+            saturation: 1.12,
+            gamma: [1.12; 3],
+            gain: [0.94; 3],
+            lift: [0.0008; 3],
+            ..Default::default()
+        },
     };
     let mut host = WindowHost::attach(
         options.startup.as_ref(),
@@ -346,6 +362,8 @@ impl Session {
 
     fn finish(mut self) -> Result<()> {
         let finished = self.finished();
+        // Ground uploads own separate submissions from draws and presentation.
+        self.world.drain_ground_pages(&mut self.renderer)?;
         #[cfg(feature = "memory-profiling")]
         self.memory.finish();
         let mut runtime = self.renderer.into_runtime()?;
@@ -477,6 +495,7 @@ impl WindowGame<input::Controls> for Session {
                 #[cfg(feature = "memory-profiling")]
                 if self.automated && self.shots.is_none() && (self.frames == 31 || self.finished())
                 {
+                    self.world.drain_ground_pages(&mut self.renderer)?;
                     if !self.renderer.wait_idle(Duration::from_secs(60))? {
                         return Err("demonstration retirement timeout".into());
                     }
