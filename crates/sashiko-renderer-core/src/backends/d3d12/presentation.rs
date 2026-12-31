@@ -3,7 +3,6 @@
 //! DXGI owns display-side references to accepted buffers. Our queue marker only
 //! establishes application GPU completion; it never proves scanout completion.
 
-use crate::ImageFormat;
 use crate::capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKind};
 use crate::presentation::HostWindow;
 use raw_window_handle::HasWindowHandle;
@@ -574,7 +573,7 @@ impl D3D12Runtime {
         Ok(D3D12Presenter { inner: Some(inner) })
     }
 
-    /// Sample linear RGBA8 output into the current Window's SRGB RTV. The source
+    /// Sample linear RGBA8 or RGBA16F output into the current Window's SRGB RTV. The source
     /// extent must match; contents and revision are preserved. Same-queue ordering
     /// consumes pending Graph output without a CPU wait. NotReady leaves the
     /// request unaccepted; the next call may retry or replace its source image.
@@ -600,12 +599,10 @@ impl D3D12Runtime {
         }
         let prepare_started = inner.profiling.then(Instant::now);
         let extent = inner.chain.as_ref().expect("ready chain").extent;
-        if image.desc().format != ImageFormat::Rgba8Unorm
-            || !image.desc().is_single_subresource()
-            || (image.desc().width, image.desc().height) != extent
+        if !image.desc().is_display_source() || (image.desc().width, image.desc().height) != extent
         {
             return Err(Error::invalid(
-                "presentation requires matching single-subresource linear RGBA8 extent",
+                "presentation requires a matching single-sample, single-subresource linear RGBA8 or RGBA16F image",
             ));
         }
         let owner = Arc::clone(&inner.owner);

@@ -19,11 +19,13 @@ const WRITE_SDR: &str = "write_sdr";
 /// Sampler used by the Neutral tone-mapping pass.
 pub const TONE_MAP_SAMPLER: SamplerDescriptor = SamplerDescriptor::NearestClamp;
 
-/// Encoding written to the RGBA8 UNORM output image.
+/// Encoding and storage of the SDR output image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SdrEncoding {
     /// Store linear RGB for a Presenter that encodes into its sRGB target.
     Linear,
+    /// Keep display-linear RGB in RGBA16F until the window's sRGB target.
+    Linear16,
     /// Store sRGB-encoded bytes for capture or transfer to an sRGB-aware consumer.
     Srgb,
 }
@@ -42,6 +44,27 @@ impl SdrOutput {
             encoding: SdrEncoding::Linear,
             fxaa,
         }
+    }
+
+    /// Preserve dark tones through presentation. The same linear fragment
+    /// writes to a floating-point attachment; the Presenter applies sRGB.
+    pub const fn display_f16(fxaa: bool) -> Self {
+        Self {
+            encoding: SdrEncoding::Linear16,
+            fxaa,
+        }
+    }
+
+    /// The output attachment must agree with the imported raster program.
+    pub const fn format(self) -> ImageFormat {
+        match self.encoding {
+            SdrEncoding::Linear16 => ImageFormat::Rgba16Float,
+            SdrEncoding::Linear | SdrEncoding::Srgb => ImageFormat::Rgba8Unorm,
+        }
+    }
+
+    pub const fn image_desc(self, [width, height]: [u32; 2]) -> ImageDesc {
+        ImageDesc::texture_2d(width, height, self.format())
     }
 
     /// Store sRGB-encoded bytes for readback.
@@ -105,7 +128,7 @@ fn encode_sdr(
     output: SdrOutput,
     program: &ManagedRasterProgram,
 ) -> Result<SdrImage, GraphError> {
-    let color = output_view(graph, name, source, destination, ImageFormat::Rgba8Unorm)?;
+    let color = output_view(graph, name, source, destination, output.format())?;
     append(
         graph,
         name,
@@ -116,7 +139,7 @@ fn encode_sdr(
         RasterConstants::default(),
     )?;
     Ok(match output.encoding {
-        SdrEncoding::Linear => SdrImage::Display(DisplaySdr(destination)),
+        SdrEncoding::Linear | SdrEncoding::Linear16 => SdrImage::Display(DisplaySdr(destination)),
         SdrEncoding::Srgb => SdrImage::Capture(CaptureSdr(destination)),
     })
 }
@@ -212,8 +235,8 @@ impl SdrImage {
         }
     }
 
-    /// Access the image for custom Graph operations. Both variants use
-    /// RGBA8 UNORM, so the caller must preserve its encoding.
+    /// Access the image for custom Graph operations. Preserve the encoding
+    /// even when linear and sRGB outputs share RGBA8 UNORM storage.
     pub const fn raw_image(self) -> ImageHandle {
         match self {
             Self::Display(image) => image.raw_image(),
@@ -392,7 +415,7 @@ impl PreparedOutput {
         programs: OutputPrograms,
     ) -> Result<Self, GraphError> {
         let display_linear = ImageDesc::rgba16_float(width, height);
-        let sdr = ImageDesc::rgba8(width, height);
+        let sdr = programs.options().image_desc([width, height]);
         let count = preparation.frames_in_flight().get();
         let resources = [display_linear, sdr].map(|desc| ResourceClass::Image { desc, count });
         let mut tone_map = programs.tone_pipeline();

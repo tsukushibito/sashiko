@@ -19,7 +19,7 @@ mod frame_canvas;
 #[path = "../examples/support/output_assets.rs"]
 mod output_assets;
 use sashiko_renderer_core::{
-    PresentOutcome,
+    ImageFormat, PresentOutcome,
     capacity::RuntimeCapacityKind,
     graph::{RasterRect, SampleCount},
     runtime::{ExecutionError, RuntimeConfig},
@@ -29,6 +29,7 @@ use sashiko_renderer_pbr::{
     canvas::{Layer, Paint},
     material::Materials,
     mesh::{MeshCapacity, Meshes},
+    passes::output::SdrOutput,
     pbr::{Projection, ViewInput},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
     view::{CameraView, IDENTITY, ViewId},
@@ -68,6 +69,41 @@ impl ApplicationHandler for Host {
 }
 
 const WAIT: Duration = Duration::from_secs(20);
+
+#[test]
+fn half_float_capture_preserves_every_srgb_code() -> PipelineResult<()> {
+    // Decode in double precision, as if sampling an sRGB texture into a
+    // linear render target. Even codes 1 through 6 must survive the trip.
+    let mut bytes = Vec::new();
+    for code in 0..=255u8 {
+        let v = f64::from(code) / 255.;
+        let linear = if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        };
+        for channel in [linear, 0., 1., 1.] {
+            bytes.extend(half::f16::from_f64(channel).to_le_bytes());
+        }
+    }
+    let capture = sashiko_renderer_pbr::WindowCapture {
+        tag: 0,
+        extent: [256, 1],
+        plane: CapturePlane::DisplayColor,
+        exposure: None,
+        format: ImageFormat::Rgba16Float,
+        bytes: &bytes,
+        scene_depth: None,
+        #[cfg(feature = "quality-capture")]
+        quality: None,
+    };
+    let mut rgb = [0; 256 * 3];
+    capture.copy_srgb8(&mut rgb)?;
+    for (code, pixel) in (0..=255u8).zip(rgb.as_chunks::<3>().0) {
+        assert_eq!(*pixel, [code, 0, 255]);
+    }
+    Ok(())
+}
 
 #[test]
 #[ignore = "requires native GPUs for the configured backends"]
@@ -176,13 +212,26 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
     ] {
         #[cfg(feature = "quality-capture")]
         quality::exercise(&mut events, backend)?;
-        for (samples, plane, initial_capture) in [
-            (SampleCount::X4, CapturePlane::DisplayColor, true),
-            (SampleCount::X4, CapturePlane::DisplayColor, false),
-            (SampleCount::X1, CapturePlane::SceneDepth, false),
-            (SampleCount::X1, CapturePlane::SceneDepth, true),
-            (SampleCount::X1, CapturePlane::DisplayAndDepth, true),
-            (SampleCount::X1, CapturePlane::DisplayAndDepth, false),
+        let rgba8 = SdrOutput::display(false);
+        for (samples, plane, initial_capture, output) in [
+            (SampleCount::X4, CapturePlane::DisplayColor, true, rgba8),
+            (SampleCount::X4, CapturePlane::DisplayColor, false, rgba8),
+            (SampleCount::X1, CapturePlane::SceneDepth, false, rgba8),
+            (SampleCount::X1, CapturePlane::SceneDepth, true, rgba8),
+            (SampleCount::X1, CapturePlane::DisplayAndDepth, true, rgba8),
+            (SampleCount::X1, CapturePlane::DisplayAndDepth, false, rgba8),
+            (
+                SampleCount::X1,
+                CapturePlane::DisplayColor,
+                true,
+                SdrOutput::display_f16(false),
+            ),
+            (
+                SampleCount::X1,
+                CapturePlane::DisplayAndDepth,
+                false,
+                SdrOutput::display_f16(true),
+            ),
         ] {
             let mut host = Host::default();
             let deadline = Instant::now() + WAIT;
@@ -210,6 +259,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
             };
             let mut config = StandardConfig::new(extent);
             config.samples = samples;
+            config.fxaa = output.fxaa;
             let mut window_config = WindowRendererConfig::new(NonZeroUsize::MIN);
             window_config.capture = initial_capture.then_some(plane);
             if initial_capture && plane == CapturePlane::SceneDepth {
@@ -236,10 +286,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     .with_render_scale_options(&[full])
                     .with_display_programs(display::neutral(backend)?)
                     .with_pbr_shaders(output_assets::pbr(backend)?)
-                    .with_output_programs(output_assets::load(
-                        backend,
-                        sashiko_renderer_pbr::passes::output::SdrOutput::display(false),
-                    )?)
+                    .with_output_programs(output_assets::load(backend, output)?)
                     .with_frame_canvas(frame_canvas::load(backend, true, true)?),
                 window_config,
                 |_| Ok(()),
@@ -290,7 +337,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     if plane == CapturePlane::DisplayAndDepth {
                         let (size, depth) = image.scene_depth.expect("same-frame D32");
                         assert_eq!(extent, size);
-                        assert_eq!(depth.len(), image.bytes.len());
+                        assert_eq!(depth.len(), (size[0] * size[1] * 4) as usize);
                         assert!(
                             depth
                                 .as_chunks::<4>()
@@ -302,6 +349,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                         assert!(image.scene_depth.is_none());
                     }
                     if plane == CapturePlane::SceneDepth {
+                        assert_eq!(image.format, ImageFormat::Depth32Float);
                         assert_eq!(
                             image.bytes.len(),
                             first_extent[0] as usize * first_extent[1] as usize * 4
@@ -315,8 +363,22 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                                 .all(|v| f32::from_le_bytes(*v) == 1.0)
                         );
                     } else {
-                        assert_eq!(&image.bytes[..4], &[64, 0, 0, 255]);
-                        assert_eq!(&image.bytes[image.bytes.len() - 4..], &[0, 0, 255, 255]);
+                        assert_eq!(image.format, output.format());
+                        let count = (first_extent[0] * first_extent[1]) as usize;
+                        let mut rgb = vec![0; count * 3];
+                        assert!(image.copy_srgb8(&mut rgb[1..]).is_err());
+                        image.copy_srgb8(&mut rgb)?;
+                        assert_eq!(&rgb[rgb.len() - 3..], &[0, 0, 255]);
+                        if image.format == ImageFormat::Rgba16Float {
+                            assert_eq!(image.bytes.len(), count * 8);
+                            // These two dark channels would both round to zero in linear RGBA8.
+                            assert_eq!(&rgb[..3], &[137, 3, 5]);
+                        } else {
+                            assert_eq!(image.bytes.len(), count * 4);
+                            assert_eq!(&rgb[..3], &[137, 0, 0]);
+                            assert_eq!(&image.bytes[..4], &[64, 0, 0, 255]);
+                            assert_eq!(&image.bytes[image.bytes.len() - 4..], &[0, 0, 255, 255]);
+                        }
                     }
                     if let Some(exact) = window_config.scene_extent {
                         assert_eq!(r.render_extent(), exact);
@@ -338,7 +400,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                                 Layer {
                                     rect: RasterRect::new(0, 0, size[0], size[1] / 2),
                                     clip: None,
-                                    paint: Paint::Color([0.25, 0., 0., 1.]),
+                                    paint: Paint::Color([0.25, 0.001, 0.0015, 1.]),
                                 },
                                 Layer {
                                     rect: RasterRect::new(0, size[1] / 2, size[0], size[1] / 2),

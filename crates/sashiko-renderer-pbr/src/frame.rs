@@ -54,6 +54,9 @@ pub struct WindowCapture<'a> {
     pub extent: [u32; 2],
     pub plane: CapturePlane,
     pub exposure: Option<DisplayExposure>,
+    /// Layout of `bytes`. Display captures preserve the prepared linear
+    /// attachment (RGBA8 or little-endian RGBA16F). Depth remains D32.
+    pub format: crate::core::ImageFormat,
     pub bytes: &'a [u8],
     /// D32 at its native scene extent, from the same submission as the color.
     /// Present only for the paired capture planes.
@@ -163,22 +166,15 @@ impl FrameDestination {
         }
     }
 
-    fn encoding(&self, fxaa: bool) -> SdrOutput {
+    fn accepts(&self, output: SdrOutput, fxaa: bool) -> bool {
         match self {
-            Self::Capture(_) => SdrOutput::capture(fxaa),
+            Self::Capture(_) => output == SdrOutput::capture(fxaa),
             #[cfg(all(
                 windows,
                 feature = "presentation",
                 any(feature = "vulkan", feature = "d3d12")
             ))]
-            Self::Window(_) => SdrOutput::display(fxaa),
-            #[cfg(all(
-                windows,
-                feature = "presentation",
-                feature = "window-capture",
-                any(feature = "vulkan", feature = "d3d12")
-            ))]
-            Self::CaptureWindow(..) => SdrOutput::display(fxaa),
+            _ => output == SdrOutput::display(fxaa) || output == SdrOutput::display_f16(fxaa),
         }
     }
 }
@@ -363,7 +359,12 @@ impl Renderer {
         setup.additional_objects = Self::additional_objects(&assets);
         let mut plan = setup.prepare(assets)?;
         let [w, h] = camera.extent;
-        let target = ImageDesc::rgba8(w, h);
+        let output = programs.output()?;
+        let encoding = output.options();
+        if !destination.accepts(encoding, config.fxaa) {
+            return Err("SDR shader differs from the frame destination or FXAA setting".into());
+        }
+        let target = encoding.image_desc([w, h]);
         let readback_size =
             if programs.film.is_some() && matches!(destination, FrameDestination::Capture(_)) {
                 let film = ImageDesc::rgba16_float(scene.extent[0], scene.extent[1]);
@@ -418,11 +419,6 @@ impl Renderer {
             prep.reserve_sampler(output::BACKDROP_SAMPLER);
         }
         prep.reserve_sampler(output::TONE_MAP_SAMPLER);
-        let output = programs.output()?;
-        let encoding = destination.encoding(config.fxaa);
-        if output.options() != encoding {
-            return Err("SDR shader differs from the frame destination or FXAA setting".into());
-        }
         prep.reserve_sampler(encoding.sampler());
         prep.reserve_transient_image(LINEAR, ImageDesc::rgba16_float(w, h))?;
         if let Some(surface) = canvas.surface() {
@@ -1429,11 +1425,10 @@ impl Frame<'_> {
         }
         let linear = self.linear.expect("initialized frame");
         let source = self.graph().image_view(linear, 0, 0)?;
-        let [w, h] = self.output_extent;
-        let target = self.graph().image(OUTPUT, ImageDesc::rgba8(w, h))?;
-        self.programs
-            .output()?
-            .write_sdr(self.recording.graph(), TRANSFER, source, target)
+        let output = self.programs.output()?;
+        let graph = self.recording.graph();
+        let target = graph.image(OUTPUT, output.options().image_desc(self.output_extent))?;
+        output.write_sdr(graph, TRANSFER, source, target)
     }
 
     fn exposure_readback(&mut self) -> Result<Option<ExposureReadback>, GraphError> {

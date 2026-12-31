@@ -1,13 +1,39 @@
 use super::*;
 
 #[test]
-fn agx_gives_the_meter_more_range_under_direct_sun_only() {
-    let light = |sky, beam| shadow_headroom(ToneCurve::AgX, sky, beam);
-    assert_eq!(light(13188., 61458.), 2.);
-    assert_eq!(light(5671., 3688.), 1.02);
-    assert_eq!(light(0., 0.), 1.02);
-    assert!((light(8000., 16000.) - 3_f32.log2()).abs() < 1e-6);
-    assert_eq!(shadow_headroom(ToneCurve::Neutral, 13188., 61458.), 1.02);
+fn only_the_extra_range_depends_on_the_bright_part_of_the_view() {
+    let limits = |curve, survey, sky, beam| {
+        let mut settings = PostProcessSettings {
+            adaptation: [-15.75, MAX_EXPOSURE_EV, 3., 1.5],
+            ..Default::default()
+        };
+        let estimate = daylight_meter(&mut settings, curve, survey, sky, beam);
+        let protected = settings.highlight_protection_ev;
+        let [_, ceiling, down, up] = settings.adaptation;
+        (estimate, [ceiling - protected, ceiling, down, up])
+    };
+    let seed = Some(-12. + 1.02);
+    assert_eq!(
+        limits(ToneCurve::AgX, -12., 13188., 61458.),
+        (seed, [-10., -8., 5., 2.])
+    );
+    let (initial, [lo, hi, ..]) = limits(ToneCurve::AgX, -12., 5671., 3688.);
+    assert_eq!(initial, seed);
+    assert!((lo + 10.98).abs() < 0.00001 && (hi + 9.96).abs() < 0.00001);
+    let (_, [lo, hi, ..]) = limits(ToneCurve::AgX, -12., 8000., 16000.);
+    assert!((hi - lo - 3_f32.log2()).abs() < 1e-6);
+    assert_eq!(
+        limits(ToneCurve::AgX, 1., 1., 5.),
+        (Some(2.02), [3., 4., 5., 2.])
+    );
+    assert_eq!(
+        limits(ToneCurve::AgX, 4., 0., 0.),
+        (Some(4.), [4., 4., 5., 2.])
+    );
+    assert_eq!(
+        limits(ToneCurve::Neutral, -12., 13188., 61458.),
+        (None, [-12. + 1.02, -12. + 1.02, 3., 1.5])
+    );
 }
 
 #[test]

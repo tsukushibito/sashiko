@@ -65,6 +65,7 @@ pub struct WindowRenderer {
 #[cfg(feature = "window-capture")]
 struct CaptureBuffer {
     plane: super::CapturePlane,
+    display: crate::core::ImageFormat,
     exposure: Option<super::DisplayExposure>,
     bytes: Vec<u8>,
     depth: Option<Vec<u8>>,
@@ -101,10 +102,58 @@ impl super::CapturePlane {
 }
 
 #[cfg(feature = "window-capture")]
+impl super::WindowCapture<'_> {
+    /// Encode display-linear RGB once, discarding alpha. The caller owns
+    /// exactly three bytes per pixel, in the same row order as the capture.
+    pub fn copy_srgb8(&self, rgb: &mut [u8]) -> PipelineResult<()> {
+        use crate::core::ImageFormat;
+        fn encode(x: f32) -> u8 {
+            let y = if x <= 0.0031308 {
+                x * 12.92
+            } else {
+                1.055 * x.powf(1. / 2.4) - 0.055
+            };
+            (255. * y).round() as u8
+        }
+        let [w, h] = self.extent;
+        let (dst, tail) = rgb.as_chunks_mut::<3>();
+        if !tail.is_empty()
+            || dst.len() as u64 != u64::from(w) * u64::from(h)
+            || self.format.packed_byte_len(w, h) != Some(self.bytes.len() as u64)
+        {
+            return Err("RGB conversion size differs from the window capture".into());
+        }
+        match self.format {
+            ImageFormat::Rgba16Float => {
+                for (out, pixel) in dst.iter_mut().zip(self.bytes.as_chunks::<8>().0) {
+                    for (channel, bytes) in out.iter_mut().zip(pixel.as_chunks::<2>().0) {
+                        *channel = encode(half::f16::from_le_bytes(*bytes).to_f32());
+                    }
+                }
+            }
+            ImageFormat::Rgba8Unorm => {
+                let table = std::array::from_fn::<_, 256, _>(|i| encode(i as f32 / 255.));
+                for (out, &[r, g, b, _]) in dst.iter_mut().zip(self.bytes.as_chunks::<4>().0) {
+                    *out = [r, g, b].map(|c| table[c as usize]);
+                }
+            }
+            _ => return Err("sRGB conversion requires a linear color plane".into()),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "window-capture")]
 impl CaptureBuffer {
-    fn new(paired: bool, extent: [u32; 2], scene: Option<[u32; 2]>) -> PipelineResult<Self> {
+    fn new(
+        paired: bool,
+        extent: [u32; 2],
+        scene: Option<[u32; 2]>,
+        display: crate::core::ImageFormat,
+    ) -> PipelineResult<Self> {
         let mut buffer = Self {
             plane: super::CapturePlane::DisplayColor,
+            display,
             exposure: None,
             bytes: Vec::new(),
             depth: paired.then(Vec::new),
@@ -126,14 +175,22 @@ impl CaptureBuffer {
         if let Some(qa) = &mut self.quality {
             qa.reserve(extent)?;
         }
-        let size = usize::try_from(u64::from(extent[0]) * u64::from(extent[1]))?
-            .checked_mul(4)
-            .ok_or("window capture dimensions overflow")?;
-        for buf in std::iter::once(&mut self.bytes).chain(self.depth.iter_mut()) {
-            if size > buf.len() {
-                buf.try_reserve_exact(size - buf.len())?;
-                buf.resize(size, 0);
-            }
+        let reserve_plane =
+            |buf: &mut Vec<u8>, format: crate::core::ImageFormat| -> PipelineResult<()> {
+                let size = usize::try_from(
+                    format
+                        .packed_byte_len(extent[0], extent[1])
+                        .ok_or("window capture dimensions overflow")?,
+                )?;
+                if size > buf.len() {
+                    buf.try_reserve_exact(size - buf.len())?;
+                    buf.resize(size, 0);
+                }
+                Ok(())
+            };
+        reserve_plane(&mut self.bytes, self.display)?;
+        if let Some(depth) = &mut self.depth {
+            reserve_plane(depth, crate::core::ImageFormat::Depth32Float)?;
         }
         Ok(())
     }
@@ -289,7 +346,12 @@ impl WindowRenderer {
         #[cfg(feature = "window-capture")]
         let capture = capture
             .map(|plane| -> PipelineResult<CaptureBuffer> {
-                let buffer = CaptureBuffer::new(plane.paired(), camera.extent, scene_extent)?;
+                let buffer = CaptureBuffer::new(
+                    plane.paired(),
+                    camera.extent,
+                    scene_extent,
+                    frame_programs.output()?.options().format(),
+                )?;
                 #[cfg(feature = "quality-capture")]
                 if plane == super::CapturePlane::Quality {
                     let mut buffer = buffer;
@@ -933,6 +995,7 @@ impl WindowRenderer {
             paired,
             self.renderer.camera.extent,
             self.renderer.scene_extent,
+            self.renderer.programs.output()?.options().format(),
         )?;
         let FrameDestination::Window(config) = self.renderer.destination else {
             return Err("expected a window presentation target".into());
@@ -980,7 +1043,8 @@ impl WindowRenderer {
     }
 
     /// Poll once and borrow tightly packed top-down texels. Display color is
-    /// linear RGBA8. SceneColorAndDepth captures only the native scene color.
+    /// linear RGBA8 or RGBA16F according to the prepared SDR program.
+    /// SceneColorAndDepth captures only the native scene color.
     /// Scene depth is D32 before compositing.
     #[cfg(feature = "window-capture")]
     pub fn take_capture(&mut self) -> PipelineResult<Option<super::WindowCapture<'_>>> {
@@ -991,6 +1055,11 @@ impl WindowRenderer {
                 tag,
                 extent,
                 plane: buffer.plane,
+                format: match buffer.plane {
+                    super::CapturePlane::SceneDepth => crate::core::ImageFormat::Depth32Float,
+                    super::CapturePlane::SceneColorAndDepth => crate::core::ImageFormat::Rgba8Unorm,
+                    _ => buffer.display,
+                },
                 #[cfg(feature = "quality-capture")]
                 quality: buffer.quality.as_mut().and_then(|q| q.take()),
                 exposure: buffer.exposure,

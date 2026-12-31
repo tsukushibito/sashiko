@@ -42,12 +42,23 @@ fn tracked_probes_keep_receivers_and_trees_beyond_the_authored_site() -> Result<
     assert!(!columns.contains(&x) && !rows.contains(&z));
     assert!(scene.includes_tree(Vec3::ZERO, 4.));
     assert!(!scene.includes_tree(bank, 4.));
+    let (site, far) = scene.probe_layout();
+    assert_eq!(far, None);
     let local = scene.tracking()?;
     assert_eq!((local.probes(), local.updates()), (720, 80));
 
     scene.coverage = ProbeCoverage::Landscape;
     assert_eq!(scene.receiver_grid(grid), ([0..640, 0..640], 1));
     assert!(scene.includes_tree(bank, 4.));
+    let (near, far) = scene.probe_layout();
+    let scale = far.expect("two tracked levels") as f32;
+    for axis in 0..3 {
+        let width = site.max[axis] - site.min[axis];
+        let focused = near.max[axis] - near.min[axis];
+        assert!((near.min[axis] + near.max[axis] - site.min[axis] - site.max[axis]).abs() < 1e-5);
+        assert!((focused - 0.8 * width).abs() < 1e-5);
+        assert!((focused * scale - 4. * width).abs() < 1e-4);
+    }
     let tracked = scene.tracking()?;
     assert_eq!((tracked.probes(), tracked.updates()), (1440, 160));
     Ok(())

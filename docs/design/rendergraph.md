@@ -1037,7 +1037,7 @@ configは同時表示枠`max_frames`、退役世代上限`max_retired_swapchains
 
 両Presenterは`prepare`、`extent`、`resize`、`set_present_mode`／`present_mode`、`poll`、
 `wait_idle(timeout)`、`close(timeout)`と明示的な旧世代回収を同じ意味で提供する。
-`prepare`で変更を進め、readyなextentと同寸法の完全なlinear RGBA8画像をGraphでexportして
+`prepare`で変更を進め、readyなextentと同寸法の完全な表示リニア RGBA8 または RGBA16F 画像を Graph で export して
 runtimeの`present`へ渡す。同queueへの別submitでsRGB出力へ変換し、Graph完了のCPU waitは挟まない。
 HDR表示、拡大縮小、tone mapping、transparent Windowはこの入口に含めない。
 
@@ -1146,7 +1146,7 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 | `techniques::unlit::PreparedForward` | `ForwardConfig`と最大draw数に応じた要求を`Preparation`へ登録し、フレームごとに`SceneColor`を構築する |
 | `techniques::GeometryPipeline` | Forward+（1×／4×）または Visibility Buffer（ネイティブ 1×）を準備し、材質・太陽光・局所光源・IBL を評価する。RGBA16F の HDR、任意の4カスケードの影と SDR 出力を構築する |
 | `OutputPrograms::tone_map` | scene-linear RGBA16Fに露出倍率とKhronos Neutralを適用し、同寸のdisplay-linear RGBA16Fへ書く |
-| `OutputPrograms::write_sdr` | 指定したcolor viewから同寸のRGBA8_UNORMへ書く。`SdrOutput`でFXAAの有無と出力encodingを選ぶ |
+| `OutputPrograms::write_sdr` | 指定した color view から同寸の `SdrOutput::image_desc` に書く。FXAA の有無と出力の符号化・精度を選ぶ |
 | `passes::output::PreparedOutput` | 寸法と`SdrOutput`に応じた要求を登録し、HDR入力にトーンマッピングとSDR変換を追加する。トーンマッピング後の線形画像とSDR画像を返す |
 
 `pbr::LocalLights` は借用したスライスと、影を落とす矩形光源の数を一緒に保持する。
@@ -1204,7 +1204,9 @@ Forward+ は不透明・マスク描画の後にalpha blendを行い、透明な
 標準PBRの材質係数は型付きアップロードで登録し、そのアップロードから得たアルファ分類を使って
 不透明・マスク・半透明の入力先を検査する。材質の係数を変更するときはアップロード境界から新しい入力を使う。
 通常フレームでGPUの係数を読み戻したり、分類を求めるために資源のバイト列を走査したりしない。
-表示用の線形SDRと保存用のsRGBは、どちらもRGBA8 UNORMに格納し、標準出力の戻り値では用途を型で区別する。
+表示用の線形 SDR は `SdrOutput::display` なら RGBA8 UNORM、`display_f16` なら RGBA16F に格納する。
+後者は暗部の精度を保ち、Windows の提示先で sRGB に変換するときに 8 ビットへ量子化する。
+保存用の `SdrOutput::capture` は sRGB 符号化済みの RGBA8 UNORM。標準出力の戻り値では表示と保存を型で区別する。
 表示には受理済みexportを使う。通常のGraph依存、資源の版、GPUの寿命管理はどちらの出力にも適用する。
 独自のblend・depth設定を使う描画部品は、trusted Raster descriptorと`Graph::raster`で定義できる。
 独自graphics shaderや任意stateの提供を、固定Program群や標準部品の公開だけで完成扱いにしない。

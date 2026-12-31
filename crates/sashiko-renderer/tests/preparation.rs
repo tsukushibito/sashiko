@@ -12,6 +12,12 @@ use sashiko_renderer_core::program::SamplerDescriptor;
 
 #[test]
 fn prepared_recipes_fit_their_declaration_budget_in_a_shared_graph() {
+    for output in [SdrOutput::display(true), SdrOutput::display_f16(true)] {
+        check_prepared_output(output);
+    }
+}
+
+fn check_prepared_output(options: SdrOutput) {
     let mut preparation = Preparation::new(NonZeroUsize::MIN);
     let forward = PreparedForward::prepare(
         &mut preparation,
@@ -28,7 +34,7 @@ fn prepared_recipes_fit_their_declaration_budget_in_a_shared_graph() {
     let output = PreparedOutput::prepare_with_programs(
         &mut preparation,
         [4, 3],
-        sashiko_renderer::passes::output::OutputPrograms::metadata(SdrOutput::display(true)),
+        sashiko_renderer::passes::output::OutputPrograms::metadata(options),
     )
     .unwrap();
     let samplers = preparation.working_set().samplers;
@@ -67,6 +73,10 @@ fn prepared_recipes_fit_their_declaration_budget_in_a_shared_graph() {
     );
     let display = images.sdr.display().unwrap();
     assert!(images.sdr.capture().is_none());
+    assert_eq!(
+        graph.image_desc(display.raw_image()).unwrap(),
+        options.image_desc([4, 3])
+    );
     graph
         .readback_image("capture", display.raw_image())
         .unwrap();

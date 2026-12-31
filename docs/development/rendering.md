@@ -153,7 +153,7 @@ Graphでは同じProgramで `draw_fullscreen`、`draw`、`dispatch` する。差
 1. 起動時に同時フレーム数で `Preparation` を作る。標準部品の `prepare` へ描画寸法・方式・最大入力数を渡すと、Programと一時資源が登録される。
 2. 独自のRasterパスは `reserve_raster_pass` でアタッチメント、Programと最大描画数を宣言する。メッシュを取り込むなら `Meshes::reserve_imports` も呼ぶ。バインディング、定数、アクセス、ラベルの必要量はこれらの宣言から計算する。Computeには `reserve_dispatch`、コピーには `reserve_copy`、読み戻しには `reserve_readback` がある。
 3. `preparation.runtime_limits(base)?` で得た値を `Runtime::new` に、同じ値の `.graph` を `GraphPool::new` に渡す。CPUでGraphだけを組み立てるときは `graph_capacity(base)?` を使う。追加アップロード、部分範囲の分割、同時に保持する読み戻し結果、バックエンドの転送領域にはアプリの上限を指定する。
-4. 各フレームで `pool.begin()?` からGraphを受け取る。レシピから得たHDRを独自パスへ渡し、保存には `SdrOutput::capture(fxaa)` と `CaptureSdr::readback`、Windows表示には `SdrOutput::display(fxaa)` を使う。HDRだけを使う場合はSDR出力を省ける。
+4. 各フレームで `pool.begin()?` からGraphを受け取る。レシピから得たHDRを独自パスへ渡し、保存には `SdrOutput::capture(fxaa)` と `CaptureSdr::readback`、Windows 表示には `SdrOutput::display(fxaa)`（RGBA8）または `SdrOutput::display_f16(fxaa)`（RGBA16F）を使う。後者は暗部の精度を sRGB への変換まで保つ。描画先は `output.image_desc(extent)` で用意する。HDR だけを使う場合は SDR 出力を省ける。
 
 たとえば独自のメッシュ描画パスに必要な容量は次のように申告できる。各ラベルには記録時と同じ名前を使う。
 

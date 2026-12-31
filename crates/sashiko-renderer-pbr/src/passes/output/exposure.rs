@@ -249,7 +249,7 @@ impl Eye {
         pre_exposure: f32,
         delta: Option<f32>,
         metered: Option<ImageHandle>,
-        limits: [f32; 4],
+        effects: Option<crate::passes::post::CameraEffects>,
     ) -> Result<Option<Update>, GraphError> {
         let scale = (scale * self.settings.compensation_ev.exp2()) / pre_exposure;
         let mut update = None;
@@ -276,6 +276,8 @@ impl Eye {
                     self.clock
                         .map_or(0., |t| now.duration_since(t).as_secs_f32())
                 });
+                let settings = effects.map(|p| p.settings()).unwrap_or_default();
+                let limits = settings.adaptation;
                 let reset = if self.clock.is_none() {
                     2u32
                 } else {
@@ -289,8 +291,10 @@ impl Eye {
                     &[binding(g, meter, 0, 0)?, binding(g, previous, 0, 1)?],
                     &[
                         dt.to_bits(),
-                        reset,
-                        u32::from(self.locked),
+                        // Bits 0–1 distinguish a cut from the uninitialized
+                        // history. Bit 2 locks metering after the first frame.
+                        reset | (u32::from(self.locked) << 2),
+                        settings.highlight_protection_ev.to_bits(),
                         pre_exposure.log2().to_bits(),
                         limits[0].to_bits(),
                         limits[1].to_bits(),

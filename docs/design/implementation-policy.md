@@ -141,6 +141,10 @@ Forward+ と Visibility Buffer は共通の PBR 関数を使う。4 箱までは
 
 標準のウィンドウ描画は、シーンの HDR と空・物理カメラの線形応答を合成した後で測光する。レンダー解像度に依存しない 32×32 のサンプルを中央ほど重く数え、64 区間の対数輝度ヒストグラムの両端を各 10% 除く。残った対数平均を露出後の線形 0.18 に合わせる。初回と明示的なカメラカットは即応し、通常は −24〜+4 EV の範囲を、暗くするとき毎秒 3 EV、明るくするとき毎秒 1 EV で追従する。測光できる画素がなければ直前の EV を使う。初回の暗転は 0 EV から始まる。暗夜を扱うプロファイルは自動露出の上限を +9 EV まで指定できる。既定値は +4 EV。[軽量シーン](../guides/examples.md#env-scene)で固定露出と比較できる。
 
+`PostProcessSettings::highlight_protection_ev` は自動露出の上限から何段分を明部の保護に使うかを指定する。既定は 0 で、下限から上限までの幅を超える値は受け付けない。
+同じヒストグラムの 90～98 パーセンタイルの対数平均が線形 0.5 になる EV を求め、上限をその値まで指定した幅の中で下げる。上位 2% の小さな反射は除外する。
+明部の測光値も格納前の輝度に戻してから使う。露出補正はこの上限の計算に含めず、履歴の更新速度やカットの扱いは共通とする。
+
 各カメラが 1×1 の GPU 履歴画像を 2 枚持つ。Graph の画像アクセスと通常のキュー順序で同期し、受理した submit だけが次フレーム用の履歴を進める。Forward+ と Visibility Buffer は、RGBA16F に格納する前に RGB へ露出倍率を掛ける。自己発光、ベイク照明、背景、空も同じ倍率を使い、アルファは被覆率を保つ。自動露出では直近で完了したフレームの EV を使い、初回とカットでは太陽照度から初期倍率を推定する。固定 EV では当該フレームの設定を使う。格納倍率には露出補正を含め、±24 EV に収める。ヒストグラムから求めた EV を格納前の輝度基準へ戻し、表示時は当該フレームの実効倍率を格納倍率で割った残差だけを掛ける。
 
 自動露出では、カメラ定数・クリア色・空の定数を同じ倍率で組み立てるため、1×1 RGBA16F の順応結果（8 バイト）を予約済み readback にコピーする。GPU の履歴だけを参照する実装ではクリア・空・各材質に別途 GPU 入力が要るため、ここでは通常のフレーム退役時に完了分を消費する。次のフレームは測光完了を待たず、遅れて返った古い値は採用しない。独自材質を登録したビューは、シェーダーの出力単位が任意なので格納倍率を 1 とする。固定 EV は測光と順応を省略する。Khronos PBR Neutral または AgX を適用した後に HUD を合成し、SDR 転送を一度だけ適用する。線形フィルムの計測値は表示用の露出とカーブから独立している。[カメラ設定と操作](../development/renderer-examples.md#camera-display)
@@ -1713,7 +1717,7 @@ D3D12だけの構成へVulkanのruntimeやash／VMAを追加しない。
 内部を一つのRHI traitへ先に統合する代わりに、既にあるnative所有を維持して観測可能な意味を揃える選択である。
 
 Win32の`HWND`について一つのflip-discard swapchainを作り、作成APIにはDeviceではなくDIRECT queueを渡す。
-backbufferはRGBA8_UNORM、RTVはRGBA8_SRGBとし、既存fullscreen shaderで同寸法のlinear RGBA8 sourceをsampleする。
+backbufferはRGBA8_UNORM、RTVはRGBA8_SRGBとし、既存fullscreen shaderで同寸法の表示リニア RGBA8_UNORM または RGBA16F の SRV を読み取る。
 sRGB変換を無変換copyで代用せず、現在の単一sample／不透明Window契約を保つ。
 sourceはCOMMON→PIXEL_SHADER_RESOURCE→COMMON、backbufferはPRESENT→RENDER_TARGET→PRESENTと遷移する。
 Graphも同queueでCOMMONへ戻すため、pendingなGraph出力から表示へのCPU waitは不要である。

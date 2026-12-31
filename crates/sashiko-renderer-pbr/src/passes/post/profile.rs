@@ -79,6 +79,9 @@ pub struct PostProcessSettings {
     pub exposure_ev: f32,
     pub compensation_ev: f32,
     pub adaptation: [f32; 4],
+    /// Upper stops of the automatic exposure range available only when
+    /// the bright part of the frame leaves room. Zero disables protection.
+    pub highlight_protection_ev: f32,
     pub grade: ColorGrade,
     pub bloom: f32,
     pub threshold: f32,
@@ -112,6 +115,7 @@ impl Default for PostProcessSettings {
             exposure_ev: 0.,
             compensation_ev: 0.,
             adaptation: [-24., 4., 3., 1.],
+            highlight_protection_ev: 0.,
             grade: Default::default(),
             bloom: 0.,
             threshold: 1.,
@@ -150,6 +154,7 @@ impl PostProcessSettings {
         let [lo, hi, down, up] = self.adaptation;
         if !((-24. ..=9.).contains(&lo)
             && (lo..=9.).contains(&hi)
+            && (0. ..=hi - lo).contains(&self.highlight_protection_ev)
             && [down, up].iter().all(|x| (0. ..=64.).contains(x))
             && [self.compensation_ev, self.exposure_ev]
                 .iter()
@@ -322,6 +327,25 @@ impl PostProcessProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn highlights_can_only_reserve_the_available_range() {
+        for (ev, valid) in [
+            (-0.01, false),
+            (0., true),
+            (2., true),
+            (2.01, false),
+            (f32::NAN, false),
+            (f32::INFINITY, false),
+        ] {
+            let settings = PostProcessSettings {
+                adaptation: [-12., -10., 3., 1.],
+                highlight_protection_ev: ev,
+                ..Default::default()
+            };
+            assert_eq!(PostProcessProfile::new(settings, vec![]).is_ok(), valid);
+        }
+    }
+
     #[test]
     fn exposure_estimate_is_local_to_the_camera_and_keeps_metering() {
         let profile = PostProcessProfile::new(PostProcessSettings::default(), vec![]).unwrap();

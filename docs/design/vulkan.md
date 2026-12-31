@@ -1178,11 +1178,11 @@ engineのupload jobは固定staging容量・cache atom整列・未回収submissi
 自動露出のウィンドウは各フレームの 1×1 順応画像を予約済み領域に転送し、通常の退役時に readback を消費する。描画時は最後に完了した EV を使う。GPU 側の順応履歴はキュー上で更新し、PreExposure の決定のために追加の fence 待機を行わない。[露出の設計](implementation-policy.md#ゲームカメラの露出と表示変換)
 
 開発用 `window-capture` では、明示的な `prepare_capture` 時にウィンドウ寸法の readback と
-CPU バッファを一枠予約する。採取する Graph は UI と MSAA resolve 後の同じ RGBA8 出力を
+CPU バッファを一枠予約する。採取する Graph は UI と MSAA resolve 後の同じ表示出力を
 readback と表示へ渡す。Graph の転送・host read の依存、既存の submit 完了と invalidate を
-共有し、swapchain 画像の転送用途を要求しない。ピクセルは上段から並ぶ display-linear RGBA8
-で、sRGB ファイルへの変換は消費側が行う。結果を取得するまで次の採取枠は空かず、通常描画は
-継続できる。resize は旧寸法の未読結果を保持する。終了時は表示と Graph の完了後に解放する。
+共有し、swapchain 画像の転送用途を要求しない。ピクセルは上段から並ぶ表示リニア RGBA8 または RGBA16F で、
+`WindowCapture::format` で形式を確認できる。`copy_srgb8` は確保済みの RGB 領域に sRGB へ変換してから 8 ビットで書き込む。
+結果を取得するまで次の採取枠は空かず、通常描画は継続できる。resize は旧寸法の未読結果を保持する。終了時は表示と Graph の完了後に解放する。
 
 <a id="world-review-readback"></a>
 
@@ -1255,7 +1255,7 @@ Renderer 内では Vulkan・DXGI 共通の HWND 登録を初期化・破棄時�
 [ネイティブウィンドウと Swapchain の関連付け](https://docs.vulkan.org/refpages/latest/refpages/source/vkCreateSwapchainKHR.html)
 
 `Presenter::prepare`で再作成を進め、`extent`に合うGraph出力を作る。
-Graphのlinear RGBA8_UNORM出力を`present`へ渡し、BGRA8_SRGBまたはRGBA8_SRGB、
+Graph の表示リニア RGBA8_UNORM または RGBA16F 出力を`present`へ渡し、BGRA8_SRGBまたはRGBA8_SRGB、
 SRGB_NONLINEARのSwapchainへfullscreen描画する。形式の違いを無変換copyで隠さない。
 既存shaderのtexelFetchを使うためsourceとSwapchainのextentは一致を要求し、resize時は再構築する。
 composite alphaはOPAQUE対応を要求する。straight RGBAをPRE_MULTIPLIED等へ無検証で流す

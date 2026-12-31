@@ -129,7 +129,8 @@ pub enum ProbeCoverage {
     #[default]
     Site,
     /// Near and far lattices moving across an immutable, fully resident heightfield.
-    /// The authored probe site defines the near lattice, not a travel limit.
+    /// The authored site sets the center and scale. Focus the near lattice
+    /// on the forest floor while the far lattice covers four site widths.
     Landscape,
 }
 
@@ -149,6 +150,9 @@ impl ProbeCoverage {
 }
 const MAX_EXPOSURE_EV: f32 = 4.;
 const NIGHT_GRAIN: f32 = 0.025;
+// A uniform half-code offset on each side of the sRGB rounding boundary
+// near 1% display-linear gray, before compositing the HUD.
+const SDR_DITHER: f32 = 0.006;
 
 /// Explicit shadow budget chosen by the application. The renderer never
 /// changes page selection when grass or tree assets enter or leave the scene.
@@ -758,7 +762,11 @@ impl TerrainRenderer {
                 &[],
             )?
         };
-        let output = SdrOutput::display(false);
+        let output = if content.agx_lut.is_some() {
+            SdrOutput::display_f16(false)
+        } else {
+            SdrOutput::display(false)
+        };
         let programs = OutputPrograms::import(
             fmt,
             output,
@@ -1273,17 +1281,20 @@ impl TerrainRenderer {
             if !settings.auto_exposure {
                 settings.exposure_ev = survey_ev(&self.sky);
             } else if self.ground.scene.daylight.is_some() {
-                let survey = survey_ev(&self.sky);
-                let min = settings.adaptation[0] + 0.1;
                 let beam = self.sky.direct_lux * self.sky.light_direction.y().max(0.);
-                let extra = shadow_headroom(self.curve, self.sky.sky_lux, beam);
-                settings.adaptation[1] = (survey + extra).clamp(min, MAX_EXPOSURE_EV);
-                if self.curve == ToneCurve::AgX {
-                    estimate = Some((survey + 1.02).clamp(min, MAX_EXPOSURE_EV));
-                }
+                estimate = daylight_meter(
+                    &mut settings,
+                    self.curve,
+                    survey_ev(&self.sky),
+                    self.sky.sky_lux,
+                    beam,
+                );
             }
-            // Dither the dark ramp to reduce quantisation of the SDR output.
-            settings.grain = NIGHT_GRAIN * night;
+            settings.grain = if self.curve == ToneCurve::AgX {
+                SDR_DITHER
+            } else {
+                NIGHT_GRAIN * night
+            };
             post = PostProcessProfile::new(settings, vec![])?.camera(eye);
             if let Some(ev) = estimate {
                 post = post.with_exposure_estimate(ev)?;
@@ -1473,14 +1484,34 @@ impl TerrainRenderer {
         Ok(())
     }
 }
-// Let the meter follow a move from full sun into skylight. AgX can
-// accommodate more of that contrast, but a view of dark bark should not
-// bleach sunlit gaps. Keep the normal ceiling in diffuse weather.
-fn shadow_headroom(curve: ToneCurve, sky_lux: f32, beam_lux: f32) -> f32 {
-    match curve {
-        ToneCurve::Neutral => 1.02,
-        ToneCurve::AgX => (1. + beam_lux / sky_lux.max(1.)).log2().clamp(1.02, 2.),
+// Match the normal ceiling to the contrast between daylight and open
+// shade. A dark view can use the same number of stops again under canopy.
+fn daylight_meter(
+    settings: &mut PostProcessSettings,
+    curve: ToneCurve,
+    survey: f32,
+    sky_lux: f32,
+    beam_lux: f32,
+) -> Option<f32> {
+    const OPEN_SHADE: f32 = 1.02;
+    let floor = settings.adaptation[0] + 0.1;
+    let range = match curve {
+        ToneCurve::Neutral => OPEN_SHADE,
+        ToneCurve::AgX => (1. + beam_lux / sky_lux.max(1.))
+            .log2()
+            .clamp(OPEN_SHADE, 2.),
+    };
+    let baseline = (survey + range).clamp(floor, MAX_EXPOSURE_EV);
+    settings.adaptation[1] = baseline;
+    if curve == ToneCurve::Neutral {
+        return None;
     }
+    let reserve = range.min(MAX_EXPOSURE_EV - baseline);
+    settings.adaptation[1] += reserve;
+    settings.highlight_protection_ev = reserve;
+    settings.adaptation[2] = 5.;
+    settings.adaptation[3] = 2.;
+    Some((survey + OPEN_SHADE).clamp(floor, MAX_EXPOSURE_EV))
 }
 
 pub fn survey_ev(sky: &SkyFrame) -> f32 {

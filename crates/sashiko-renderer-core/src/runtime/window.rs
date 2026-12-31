@@ -136,7 +136,7 @@ impl Runtime {
         Ok(WindowPresenter::new(self, inner))
     }
 
-    /// Queue an exported linear RGBA8 image for display. Same-queue ordering
+    /// Queue an exported linear RGBA8 or RGBA16F image for display. Same-queue ordering
     /// handles its producer; this operation adds no CPU wait for the Graph.
     pub fn present(
         &mut self,

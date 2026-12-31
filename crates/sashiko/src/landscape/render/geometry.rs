@@ -166,16 +166,33 @@ impl Rays {
         std::array::from_fn(|i| 0.5 * (self.bounds[0][i] + self.bounds[1][i]))
     }
 
-    pub(super) fn tracking(&self) -> Result<DdgiTracking> {
+    fn probe_layout(&self) -> (crate::terrain::ProbeSite, Option<u32>) {
         let [x, z] = self.center();
-        let p = self.probes.unwrap_or(crate::terrain::ProbeSite {
+        let mut p = self.probes.unwrap_or(crate::terrain::ProbeSite {
             min: [x - 15., -5., z - 15.],
             max: [x + 15., 7., z + 15.],
             counts: [10, 4, 10],
             updates: 80,
         });
+        if self.coverage == ProbeCoverage::Site {
+            return (p, None);
+        }
+        // Keep the outer volume at four site widths. Shorter near cells
+        // resolve more variation between crowns with the same update budget.
+        const FAR_SCALE: u32 = 5;
+        let inset = (1. - 4. / FAR_SCALE as f32) * 0.5;
+        for (lo, hi) in p.min.iter_mut().zip(&mut p.max) {
+            let margin = (*hi - *lo) * inset;
+            *lo += margin;
+            *hi -= margin;
+        }
+        (p, Some(FAR_SCALE))
+    }
+
+    pub(super) fn tracking(&self) -> Result<DdgiTracking> {
+        let (p, scale) = self.probe_layout();
         let volume = DdgiVolume::new(p.min, p.max, p.counts)?;
-        let far = (self.coverage == ProbeCoverage::Landscape).then_some((4, p.updates));
+        let far = scale.map(|scale| (scale, p.updates));
         Ok(DdgiTracking::new(volume, p.updates, far, true)?.with_rough_reflections())
     }
 

@@ -171,15 +171,20 @@ float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampl
     float directionalWeight=smoothstep(0.25,0.45,roughness)*(1.0-broad);
     diffuseWeight+=radiance.a*broad;
     sceneReflection=float4(light.rgb*diffuseWeight+radiance.rgb*directionalWeight,0);
-    // Sky in the field replaces the corresponding fraction of the prefiltered
-    // map. Preserve the map for sharp lobes and fade to open sky at the bounds.
+    // The map carries fine angular detail that a probe cannot reproduce.
+    // In a forest its unmeasured part must not see the full open sky.
     if (hemisphere && camera.shadow_bias.w == 16.0) {
-        sceneReflection*=coverage;
-        sceneReflection.a=coverage*saturate(diffuseWeight+radiance.a*directionalWeight);
-        if (coverage < 1.0) {
-            float3 sky=irradiance_image.Load(int3(9,0,0)).rgb;
-            light.rgb=lerp(sky*saturate(0.5+0.5*n.y),light.rgb,coverage);
-        }
+        float3 sky=irradiance_image.Load(int3(9,0,0)).rgb;
+        float3 openLight=sky*saturate(0.5+0.5*n.y);
+        // Both are E/pi. Bounces can raise the estimate but never amplify
+        // the map. A black sky gives no evidence of occlusion.
+        const float3 luma=float3(0.2126,0.7152,0.0722);
+        float openY=dot(openLight,luma);
+        float blocked=saturate((openY-dot(light.rgb,luma))/max(openY,1.e-6));
+        float measured=saturate(diffuseWeight+radiance.a*directionalWeight);
+        sceneReflection.rgb*=coverage;
+        sceneReflection.a=coverage*lerp(measured,1.0,blocked);
+        if (coverage < 1.0) light.rgb=lerp(openLight,light.rgb,coverage);
     }
     return light.rgb;
 }

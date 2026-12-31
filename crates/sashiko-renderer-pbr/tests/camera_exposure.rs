@@ -48,7 +48,7 @@ fn check_camera(
         )?,
     };
     let mut meshes = Meshes::new(MeshCapacity {
-        meshes: 2,
+        meshes: 3,
         retired_mesh_versions: 0,
     })?;
     let positions = [[-1., -1., 0.5], [-1., 3., 0.5], [3., -1., 0.5]];
@@ -95,9 +95,36 @@ fn check_camera(
             });
         objects.push(RenderObject::new(mesh, mats.create_pbr(p, &[])?));
     }
+    // The same dark surface, alone, with an isolated glint, and with a
+    // broad bright opening. The cut's seed must not change the measured, scene-referred ceiling.
+    let opening = [[-0.25, -0.25, 0.1], [-0.25, 1., 0.1], [1., -0.25, 0.1]]
+        .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+    let gap = meshes.create(MeshData::surface(&opening, &[0, 1, 2])?)?;
+    let dark = objects.len();
+    objects.extend([
+        objects[2],
+        objects[6],
+        objects[2],
+        RenderObject::new(gap, objects[1].material),
+    ]);
     let mut config = StandardConfig::new(extent);
     config.display = Some(Default::default());
     let format = backend.shader_format();
+    use sashiko_renderer_pbr::passes::post::{
+        PostProcessProfile, PostProcessPrograms, PostProcessSettings,
+    };
+    let protected = PostProcessProfile::new(
+        PostProcessSettings {
+            auto_exposure: true,
+            adaptation: [-12., 3., 3., 1.],
+            highlight_protection_ev: 2.,
+            ..Default::default()
+        },
+        vec![],
+    )?;
+    let post = PostProcessPrograms::import(&protected, format, |_| -> PipelineResult<Vec<u8>> {
+        panic!("meter-only controls require no additional post passes")
+    })?;
     let programs = sashiko_renderer_pbr::techniques::GeometryPrograms::import(
         technique,
         format,
@@ -122,6 +149,7 @@ fn check_camera(
                 sashiko_renderer_pbr::passes::output::SdrOutput::capture(false),
             )?)
             .with_display_programs(display::neutral(backend)?)
+            .with_post_programs(post)
             .with_frame_canvas(frame_canvas::load(backend, false, true)?),
         1.try_into()?,
         |_| Ok(()),
@@ -232,6 +260,25 @@ fn check_camera(
         let measured = renderer.last_capture_exposure().unwrap();
         assert!((measured.base_ev - expected).abs() < 0.02, "{measured:?}");
         assert!(rgba[4 * (16 * 32 + 16)].abs_diff(104) <= 2);
+    }
+    for (range, expected) in [
+        (dark..dark + 1, 3.),
+        (dark..dark + 2, 3.),
+        (dark + 2..dark + 4, 1.),
+    ] {
+        for seed in [-4., 2.] {
+            renderer.cut_camera(camera.camera)?;
+            let mut frame = renderer.begin_frame()?;
+            frame.set_post_process(protected.camera([0.; 3]).with_exposure_estimate(seed)?)?;
+            frame.draw_scene(SceneInput::new(&meshes, &mats, &objects[range.clone()]), 1.)?;
+            let ticket = frame.capture_with_exposure()?;
+            assert!(renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(20))?);
+            let measured = renderer.last_capture_exposure().unwrap();
+            assert!(
+                (measured.base_ev - expected).abs() < 0.02,
+                "{range:?}, {seed}: {measured:?}"
+            );
+        }
     }
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;

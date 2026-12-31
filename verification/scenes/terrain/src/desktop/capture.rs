@@ -325,28 +325,15 @@ pub(super) fn save_png(
     path: &Path,
     capture: sashiko_renderer_pbr::WindowCapture<'_>,
 ) -> Result<()> {
-    let srgb = std::array::from_fn::<_, 256, _>(|i| {
-        let x = i as f32 / 255.;
-        let y = if x <= 0.0031308 {
-            x * 12.92
-        } else {
-            1.055 * x.powf(1. / 2.4) - 0.055
-        };
-        (255. * y).round() as u8
-    });
     let [w, h] = capture.extent;
+    let mut rgb = vec![0; usize::try_from(u64::from(w) * u64::from(h) * 3)?];
+    capture.copy_srgb8(&mut rgb)?;
     let file = std::fs::File::create(path)?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     encoder.set_color(png::ColorType::Rgb);
     // A survey can contain thousands of lossless frames.
     encoder.set_compression(png::Compression::Fastest);
-    let rgb: Vec<_> = capture
-        .bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|p| p[..3].iter().map(|&x| srgb[x as usize]))
-        .collect();
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     encoder.write_header()?.write_image_data(&rgb)?;
     Ok(())
 }

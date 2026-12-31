@@ -171,7 +171,7 @@ impl Slot {
         let record_started = profiling.then(Instant::now);
         self.begin_recording(owner)?;
         let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            Format: super::super::resources::image_format(image.desc().format),
             ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
             Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING as u32,
             Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
@@ -183,7 +183,7 @@ impl Slot {
                 },
             },
         };
-        // SAFETY: Preparation validated exact initialized RGBA8 source/extent.
+        // SAFETY: The validated single-sample source matches its typed SRV and the window extent.
         // The descriptor is idle and source is retained through actual completion.
         unsafe {
             owner.raw.CreateShaderResourceView(

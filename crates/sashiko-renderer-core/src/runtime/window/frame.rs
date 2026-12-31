@@ -1,19 +1,16 @@
 use super::WindowPresenter;
 use crate::{
-    ImageFormat, PresentOutcome,
+    PresentOutcome,
     capacity::CapacityRecovery,
-    graph::{CompiledGraph, ImageDesc, ImageHandle, ResourceDesc, SampleCount},
+    graph::{CompiledGraph, ImageDesc, ImageHandle, ResourceDesc},
     runtime::{ExecutionError, FrameSubmission, Runtime},
 };
 use std::time::{Duration, Instant};
 
 fn check_display(desc: ImageDesc) -> Result<(), ExecutionError> {
-    if desc.format != ImageFormat::Rgba8Unorm
-        || desc.sample_count != SampleCount::X1
-        || !desc.is_single_subresource()
-    {
+    if !desc.is_display_source() {
         return Err(ExecutionError::invalid(
-            "presentation requires a single-sample, single-subresource display-linear RGBA8 image",
+            "presentation requires a single-sample, single-subresource display-linear RGBA8 or RGBA16F image",
         ));
     }
     Ok(())

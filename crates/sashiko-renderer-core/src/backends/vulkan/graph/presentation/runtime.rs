@@ -153,7 +153,7 @@ impl VulkanRuntime {
         Ok(Presenter { inner: Some(inner) })
     }
 
-    /// Sample a fresh exported linear RGBA8 image into this Window's SRGB
+    /// Sample an exported linear RGBA8 or RGBA16F image into this Window's SRGB
     /// output. This is a second same-queue submit, with no intervening CPU wait.
     /// Sampling preserves its content revision while advancing canonical native
     /// scopes/layout. A snapshot remains valid until its contents are mutated.
@@ -200,11 +200,11 @@ impl VulkanRuntime {
             prepare_source(previous)
         };
         let chain = Rc::clone(inner.current.as_ref().expect("configured Swapchain"));
-        if desc.format != ImageFormat::Rgba8Unorm
+        if !desc.is_display_source()
             || (desc.width, desc.height) != (chain.extent.width, chain.extent.height)
         {
             return Err(RuntimeError::invalid(
-                "presentation requires linear RGBA8 with the current Swapchain extent",
+                "presentation requires a single-sample, single-subresource linear RGBA8 or RGBA16F image matching the Swapchain extent",
             ));
         }
         // Reserve before acquire, so ordinary runtime capacity exhaustion never

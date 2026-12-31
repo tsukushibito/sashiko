@@ -258,27 +258,14 @@ pub(super) fn record(renderer: &mut WindowRenderer, tick: u64, path: &Path) -> R
 }
 
 fn save(path: &Path, capture: WindowCapture<'_>) -> Result<()> {
-    let srgb = std::array::from_fn::<_, 256, _>(|i| {
-        let x = i as f32 / 255.;
-        let y = if x <= 0.0031308 {
-            x * 12.92
-        } else {
-            1.055 * x.powf(1. / 2.4) - 0.055
-        };
-        (255. * y).round() as u8
-    });
     let [w, h] = capture.extent;
+    let mut pixels = vec![0; usize::try_from(u64::from(w) * u64::from(h) * 3)?];
+    capture.copy_srgb8(&mut pixels)?;
     let out = std::io::BufWriter::new(std::fs::File::create_new(path)?);
     let mut encoder = png::Encoder::new(out, w, h);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_compression(png::Compression::Fastest);
-    let pixels: Vec<_> = capture
-        .bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|p| p[..3].iter().map(|v| srgb[*v as usize]))
-        .collect();
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     let mut writer = encoder.write_header()?;
     writer.write_image_data(&pixels)?;
     writer.finish()?;

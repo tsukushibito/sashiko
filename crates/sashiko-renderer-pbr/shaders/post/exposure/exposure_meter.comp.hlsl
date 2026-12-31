@@ -33,14 +33,21 @@ void main(uint lane : SV_GroupIndex) {
         uint total = 0;
         for (uint j=0;j<64;j++) total += counts[j];
         float low = total * 0.1, high = total * 0.9, weighted = 0;
+        // Use the bright shoulder for highlight protection, leaving out
+        // isolated glints. Reuse the weighted histogram and its prefix walk.
+        float shoulder = total * 0.98, bright = 0;
         uint prefix = 0;
         for (uint k=0;k<64;k++) {
             uint end = prefix + counts[k];
             float take = max(0.0,min(high,float(end))-max(low,float(prefix)));
+            float top = max(0.0,min(shoulder,float(end))-max(high,float(prefix)));
             weighted += take * float(sums[k]) / max(1u, counts[k]);
+            bright += top * float(sums[k]) / max(1u, counts[k]);
             prefix = end;
         }
         float log_mean = weighted / max(high-low, 0.0001) / 1024.0 - 20;
-        target[uint2(0,0)] = float4(log2(0.18)-log_mean,total>0?1.:0.,0.,1.);
+        float log_bright = bright / max(shoulder-high, 0.0001) / 1024.0 - 20;
+        // .x targets middle gray; .z puts the 90–98% band at 0.5.
+        target[uint2(0,0)] = float4(log2(0.18)-log_mean,total>0?1.:0.,-1.-log_bright,1.);
     }
 }

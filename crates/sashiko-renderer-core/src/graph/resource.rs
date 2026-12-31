@@ -178,6 +178,23 @@ impl ImageDesc {
             .checked_mul(u64::from(self.sample_count.as_u32()))
     }
 
+    /// Both native presenters sample a single linear texel per sRGB target pixel.
+    #[cfg(any(
+        test,
+        all(
+            windows,
+            feature = "presentation",
+            any(feature = "d3d12", feature = "vulkan")
+        )
+    ))]
+    pub(crate) fn is_display_source(self) -> bool {
+        matches!(
+            self.format,
+            ImageFormat::Rgba8Unorm | ImageFormat::Rgba16Float
+        ) && self.sample_count == SampleCount::X1
+            && self.is_single_subresource()
+    }
+
     pub(crate) fn is_single_subresource(self) -> bool {
         self.mip_levels == 1 && self.array_layers == 1
     }
@@ -1251,6 +1268,37 @@ mod tests {
             .readback_buffer("old known prefix", buffer, 0, 4)
             .unwrap();
         assert!(graph.compile().is_ok());
+    }
+
+    #[test]
+    fn presenter_only_accepts_resolved_linear_color() {
+        for source in [ImageDesc::rgba8(4, 2), ImageDesc::rgba16_float(4, 2)] {
+            assert!(source.is_display_source());
+            for invalid in [
+                ImageDesc {
+                    sample_count: SampleCount::X4,
+                    ..source
+                },
+                ImageDesc {
+                    mip_levels: 2,
+                    ..source
+                },
+                ImageDesc {
+                    array_layers: 2,
+                    ..source
+                },
+            ] {
+                assert!(!invalid.is_display_source());
+            }
+        }
+        for other in [
+            ImageDesc::rgba8_srgb(4, 2),
+            ImageDesc::depth32(4, 2),
+            ImageDesc::rg32_uint(4, 2),
+            ImageDesc::rgba32_float(4, 2),
+        ] {
+            assert!(!other.is_display_source());
+        }
     }
 
     #[test]

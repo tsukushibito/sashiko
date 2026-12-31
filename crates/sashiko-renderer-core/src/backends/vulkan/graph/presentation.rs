@@ -3,7 +3,6 @@
 
 use super::metrics::{TimestampLease, TimestampPool};
 use super::{MemoryOwner, PhysicalLease, RuntimeConfig, Snapshot, VulkanRuntime};
-use crate::ImageFormat;
 use crate::backends::vulkan::device::VulkanDevice;
 use crate::backends::vulkan::diagnostics::Diagnostics;
 use crate::backends::vulkan::error::RuntimeError;

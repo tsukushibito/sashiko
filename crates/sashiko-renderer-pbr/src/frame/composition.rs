@@ -454,15 +454,7 @@ impl<'a> Frame<'a> {
                 hdr
             };
             self.update = eye.draw(
-                g,
-                source,
-                target,
-                scale,
-                gain,
-                self.delta,
-                metered,
-                self.post
-                    .map_or([-24., 4., 3., 1.], |p| p.settings().adaptation),
+                g, source, target, scale, gain, self.delta, metered, self.post,
             )?;
         } else if let Some((film, program)) = film {
             output::film_composite(self.graph(), TONE_MAP, view, target, film, program)?;

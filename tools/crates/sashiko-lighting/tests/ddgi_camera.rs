@@ -45,13 +45,28 @@ fn rough_metal_samples_the_reflected_direction_in_both_cascades() -> PipelineRes
     Ok(())
 }
 
+#[test]
+#[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
+fn glossy_receivers_only_reflect_the_visible_sky() -> PipelineResult<()> {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
+        compare(technique, true, Surface::Wet)?;
+    }
+    Ok(())
+}
+
 enum Surface {
     Diffuse,
     Metal,
     Directional,
+    Wet,
 }
 
+// The receiver normal is horizontal, so a sky of 2 yields E/pi = 1 in
+// the open. The last field includes a bounce brighter than the open sky.
+const SKY_FIELDS: [f32; 4] = [1., 0.25, 0., 2.];
+
 fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineResult<()> {
+    let wet = matches!(surface, Surface::Wet);
     let glossy = !matches!(surface, Surface::Diffuse);
     let directional = matches!(surface, Surface::Directional);
     let mut meshes = Meshes::new(MeshCapacity {
@@ -80,7 +95,12 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         .collect::<Result<_, _>>()?;
     let mesh = meshes.create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?)?;
     let mut materials = Materials::default();
-    let white = if glossy {
+    let white = if wet {
+        // Only the sharp specular fallback can return light.
+        graph::Material::dielectric()
+            .base_color([0.; 3])
+            .roughness(0.2)
+    } else if glossy {
         graph::Material::metal().roughness(if directional { 0.45 } else { 0.8 })
     } else {
         graph::Material::dielectric()
@@ -144,7 +164,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         grid
     };
     let tracking = DdgiTracking::new(grid, 48, Some((2, 20)), true)?;
-    let tracking = if directional {
+    let tracking = if directional || wet {
         tracking.with_rough_reflections()
     } else {
         tracking
@@ -157,6 +177,10 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
     let image = ImageDesc::rgba16_float(w, h);
     let hdr = ImageDesc::rgba16_float(VIEW[0], VIEW[1]);
     plan.reserve_readback("linear HDR", hdr)?;
+    let swatch = ImageDesc::rgba8(1, 1);
+    if wet {
+        plan.reserve_texture("white environment", swatch)?;
+    }
     let sizes = if tracked {
         [
             128,
@@ -187,7 +211,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
     };
     let prep = plan.preparation_mut();
     let history_bytes = tracking.convergence_bytes();
-    if directional {
+    if history_bytes != 0 {
         prep.reserve_buffer(
             BufferDesc {
                 size: history_bytes,
@@ -229,6 +253,25 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
     }
     plan.prepare_runtime(&mut runtime)?;
     let mut renderer = plan.begin_with_runtime(runtime)?.wait()?;
+    let white = if wet {
+        let (_, pool, rt) = renderer.parts_mut();
+        let (ticket, white) = rt.upload_texture(pool, "white environment", swatch, &[255; 4])?;
+        drop(
+            rt.wait_for_frame(ticket, Duration::from_secs(10))?
+                .ok_or("sky upload timeout")?,
+        );
+        Some(white)
+    } else {
+        None
+    };
+    let environment = white.as_ref().map(|tex| EnvironmentMaps {
+        irradiance: tex.snapshot().clone(),
+        reflection: tex.snapshot().clone(),
+        brdf_lut: tex.snapshot().clone(),
+        nits_per_unit: 1.,
+        yaw_radians: 0.,
+        max_prefilter_lod: 0,
+    });
     let wall: [f32; 8] = if glossy {
         [0., 0., 1., 1.8, 0., 0., 0., 0.]
     } else {
@@ -257,14 +300,14 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         DdgiView::Indirect, // no observation
         DdgiView::Indirect, // observed black
     ];
-    let (warmup, start, count) = match (directional, tracked) {
+    let (warmup, start, count) = match (directional || wet, tracked) {
         (true, _) => (0, 3, 4),
         (false, true) => (WARMUP, 0, 5),
         (false, false) => (WARMUP, 0, 3),
     };
     for tick in 0..warmup + count {
         let index = start + tick.saturating_sub(warmup) as usize;
-        let mode = modes[index];
+        let mode = if wet { DdgiView::Shaded } else { modes[index] };
         let camera_x = if index == 4 { 0.23 } else { 0. };
         let grid_x = if index == 4 { 0.38 } else { 0. };
         let mut matrix = IDENTITY;
@@ -298,7 +341,15 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
             g.upload_buffer("reset history", b.atlas, 0, &vec![0; sizes[3] as usize])?;
         }
         if !matches!(index, 1 | 2) {
-            let lighting = if glossy {
+            let lighting = if wet {
+                DdgiLighting::from_lights(
+                    tick,
+                    0,
+                    DdgiSky::UpperHemisphere([2.; 3]),
+                    sashiko_renderer_pbr::pbr::Sun::OFF,
+                    &[],
+                )
+            } else if glossy {
                 // Isolate GI-only shading for the glossy material test.
                 DdgiLighting::from_panels(tick, 0, DdgiSky::Ambient([0.; 3]), &panels)
             } else {
@@ -315,7 +366,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
                     previous: [0., 0., 0.5],
                     current: [camera_x, 0., 0.5],
                 };
-                if directional {
+                if history_bytes != 0 {
                     // Each synthetic field is independent of the previous frame.
                     let convergence = g.buffer(
                         "regional",
@@ -354,7 +405,12 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         if index >= 3 {
             // Known RGB fields isolate actual raster cascade interpolation from ray noise.
             let mut atlas = Vec::new();
-            for light in [1f32, 0.25] {
+            let field = if wet {
+                [SKY_FIELDS[index - 3]; 2]
+            } else {
+                [1f32, 0.25]
+            };
+            for light in field {
                 for _ in 0..grid.probe_count() {
                     let encoded = (0.5 * light).powf(0.2);
                     for index in 0..321 {
@@ -396,9 +452,10 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         g.export_buffer(b.atlas)?;
         let image = g.image("DDGI camera image", image)?;
         let published = ddgi.publish(g, b, image)?;
-        let input = SceneInput::new(&meshes, &materials, &objects)
+        let mut input = SceneInput::new(&meshes, &materials, &objects)
             .with_ddgi(published, mode)
             .with_lights(if glossy { &[] } else { &lights });
+        input.environment = environment.as_ref();
         let bound = frame.bind_for_view(camera.id, input)?;
         let color = frame.draw_view(bound, &camera)?.color;
         let token = frame.graph().readback_image("linear HDR", color)?;
@@ -413,7 +470,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         let mut bytes = vec![0; hdr.byte_len().unwrap() as usize];
         done.readback_into(token, &mut bytes)?;
         let at = ((VIEW[1] / 2 * VIEW[0] + VIEW[0] / 2) * 8) as usize;
-        if index >= 3 {
+        if index >= 3 && !wet {
             let channel = |x: usize| {
                 let i = ((VIEW[1] / 2 * VIEW[0]) as usize + x) * 8;
                 half::f16::from_le_bytes(bytes[i..i + 2].try_into().unwrap()).to_f32()
@@ -459,7 +516,19 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
             half::f16::from_le_bytes(bytes[at + 2 * i..at + 2 * i + 2].try_into().unwrap()).to_f32()
         }));
     }
-    if !directional {
+    if wet {
+        eprintln!("{technique:?} reflected sky {centers:?}");
+        let open = centers[0][0];
+        assert!(open > 0.01);
+        for (rgb, level) in centers.iter().zip(SKY_FIELDS) {
+            for &value in rgb {
+                assert!(
+                    (value / open - level.min(1.)).abs() < 0.004,
+                    "{technique:?} sky {level}, reflection {rgb:?}, open {open}"
+                );
+            }
+        }
+    } else if !directional {
         eprintln!("{technique:?} direct, indirect, shaded {centers:?}");
         for ((d, b), s) in centers[0].into_iter().zip(centers[1]).zip(centers[2]) {
             if glossy {
@@ -469,6 +538,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
             }
         }
     }
+    drop((environment, white));
     let mut runtime = renderer.into_runtime()?;
     meshes.release_gpu(&mut runtime)?;
     materials.clear(&mut runtime)?;

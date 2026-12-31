@@ -490,8 +490,13 @@ cargo run --locked -p sashiko-renderer-core --no-default-features --features vul
 
 Vulkanには同一Graphics＋Compute＋present queue、EXT swapchain maintenance1等の依存extension／feature、
 SRGB_NONLINEARのRGBA8／BGRA8_SRGBとOPAQUE合成が必要です。D3D12はDIRECT queueとDXGIのflip-discardを使い、
-RGBA8_UNORMのbackbufferへSRGB RTVを作成します。両方とも完全なlinear RGBA8の同寸法出力をsampleします。
-不足は診断して停止し、別queue、拡張なしのWSI、無変換copyへfallbackしません。
+RGBA8_UNORMのbackbufferへSRGB RTVを作成します。
+必要な機能がなければ理由を示して停止します。別のキューを使ったり、WSI の拡張や色変換を省いたりはしません。
+
+どちらもウィンドウと同寸法の表示リニア画像を読み取ります。入力は単一サンプル、1 ミップ、1 レイヤーです。
+`windowed` では RGBA8 を使います。[表示直前の画像の試験](../../crates/sashiko-renderer-pbr/tests/window_capture.rs)では
+RGBA16F も使い、暗部の階調、FXAA、深度の同時取得、サイズ変更後の読み戻しを確認します。
+
 VSyncは既定ON。`--vsync on|off`で起動時に選び、Vキーで変更します。
 OFFにはVulkanのIMMEDIATE、DXGIのtearing capabilityが必要で、未対応要求は既存設定を維持して失敗します。
 タイトルの要求設定と、prepare後に反映されるnative状態、実際のcompositor／driverの表示挙動は区別します。
@@ -507,6 +512,7 @@ cargo run --locked --release -p sashiko-renderer-core --no-default-features --fe
 cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12,presentation,development-validation,graph-diagnostics --example windowed -- --api d3d12 --smoke
 cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12,presentation --example windowed -- --api vulkan --tour --verify --frames 24
 cargo run --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12,presentation --example windowed -- --api d3d12 --tour --verify --frames 24
+cargo xtask test --release -p sashiko-renderer-pbr --features vulkan,d3d12,presentation,development-validation,graph-diagnostics,memory-profiling,quality-capture --test window_capture -- --include-ignored --test-threads=1 --nocapture
 ```
 
 `--smoke`は最初の5 frameで共通入力controllerへ移動・相対mouse・右ボタン解放・focus lossを再生し、
