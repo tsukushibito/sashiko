@@ -49,6 +49,7 @@
 - [キャラクターアニメーションの設計方針](design/animation.md)
 - [オープンワールド3Dアクションの開発計画](design/open-world-action.md)
 - [サンプルゲーム『雨を曳く鹿』](design/rainbound-hart.md)
+- [サンプルゲームの企画『狐の嫁入り』](design/fox-wedding.md)
 - [地形と岩壁の生成・編集、区画配信と水系](design/terrain.md)
 - [初夏の里山の景観目標](design/satoyama.md)
 - [川、水たまり、水際](design/water.md)
