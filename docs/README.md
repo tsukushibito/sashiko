@@ -10,7 +10,7 @@
 | ゲームの設定と使えるコマンドを調べる | [プロジェクトと CLI](guides/projects.md) |
 | 雨を曳く鹿を起動する、エンジンの機能を一つずつ試す | [サンプルゲームと機能別の検証](guides/examples.md) |
 | 初夏の里山を舞台にした短編の遊び方、原画、今後の構想を見る | [雨を曳く鹿](design/rainbound-hart.md) |
-| 時刻と天候を変えて怪異を祓う、次のサンプルゲームの企画を読む | [狐の嫁入り](design/fox-wedding.md) |
+| 雨を曳く鹿に代わる、時刻と天候を変えて遊ぶ次のサンプルゲームの企画を読む | [狐の嫁入り](design/fox-wedding.md) |
 | 渓谷を生成して歩く、マウスで編集する、Codex の提案や雨天の照明を比べる | [Terrain Lab](guides/terrain-lab.md) |
 | 地表素材を選び、編集した地形を配布する | [岩壁の誘導と固定](guides/terrain-lab.md#岩壁を誘導して仕上げる)、[地形をゲームに組み込む](guides/terrain-runtime.md)、[地形と岩の区画配信](design/terrain.md#terrain-atlas) |
 | 素材を取得・変換し、ゲームに渡す | [素材の準備](guides/assets.md) |
