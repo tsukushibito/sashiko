@@ -1,0 +1,57 @@
+ImageGen / The Fox's Wedding / Orthographic reference sheets
+
+Image 1 for each sheet is the corresponding key visual in the parent directory.
+The three kamaitachi sheets all use kamaitachi.png.
+Join the common prompt, the relevant pose prompt and the subject prompt with newlines.
+
+[Common]
+Image 1 is the character identity reference. Redraw the main subject as a production 3D modeling orthographic turnaround texture atlas. Output exactly ONE large SQUARE image, highest resolution, 2 by 2 equal SQUARE tiles, one complete isolated render centered in each quadrant, four renders total. Invisible grid, identical solid neutral light gray #e3e3e3 background edge to edge, NO dividers, NO shadows on the ground, NO text labels or graphics, NO scenery or secondary items. Leave blank gutters on both center axes. Never let adjacent silhouettes cross into another tile. Each subject must fit entirely inside its own quarter with a small clear margin above, below, and on both sides. Scale equally across all four views and align baselines within each row.
+Precise layout as read on the page: TOP LEFT true FRONT looking straight at camera; TOP RIGHT strict 90 degree SIDE PROFILE facing towards the LEFT edge of the page (nose points ←); BOTTOM LEFT straight BACK turned exactly 180° away, show back of head; BOTTOM RIGHT opposite 90 degree SIDE PROFILE facing towards the RIGHT edge of the page (nose points →). Absolutely no three-quarter views, no head turns, no perspective. Rotate the exact same whole model around the vertical axis in the same pose. Keep anatomy, proportions, materials, seams and asymmetries consistent in 3D. Flat soft studio light, dry, color accurate realistic physically textured game character, crisp high definition, no painterly effects, no atmosphere, no vignette, no rim glow.
+
+[Pose — hiyori, bride, attendant, hashihime]
+Humanoid rigging reference. Use a strict capital T POSE for all views. Upright straight back, head level, legs straight slightly apart, soles flat, toes straight ahead. Arms extended perfectly straight out sideways horizontally at SHOULDER HEIGHT, elbows straight, palms down, fingers relaxed straight and separated. In front and back make a straight horizontal line fingertip to fingertip. In BOTH strict side views the near arm points directly at camera and is seen END ON, fingers foreshortened at shoulder level, far arm completely hidden behind it. Do not lower arms, do not extend them to the front. Wide sleeves hang straight down from the arms. Place the whole silhouette including every fingertip and both feet entirely within each tile. Neutral expression, mouth closed, hands empty.
+
+[Pose — shirotae, kamaitachi-trip, kamaitachi-cut, kamaitachi-salve]
+Quadruped modeling pose in all views. Standing calmly, weight evenly distributed on four straight planted legs, paired front paws aligned, paired rear paws aligned, head facing directly forward in line with the spine, mouth closed, tail held low and straight behind. All four feet on one plane. Neutral static pose identical from every angle. In profiles legs of the far side are hidden behind near legs. Front and rear are narrow views of the animal, profiles always show the whole length nose to tail.
+
+[Pose — ogama]
+Giant toad modeling pose in all views. Resting squarely on all four limbs, belly just clear of the ground, folded hind legs symmetrical against the flanks, forelegs symmetrical and turned slightly inward, head level and facing directly forward, mouth closed, throat relaxed. Neutral static pose identical from every angle.
+
+[Pose — omukade]
+Repeating-segment modeling reference of a very long animal. This sheet replaces the layout described above with FOUR horizontal bands or tiles in one SQUARE image, same gray background, no labels: BAND 1 (full width) strict TOP view from directly above, head at the LEFT; BAND 2 (full width) strict SIDE profile, head at the LEFT; the remaining lower part is split into two tiles: LEFT true FRONT view of the head and first segment, RIGHT straight REAR view of the last segment and trailing legs. Show a deliberately SHORTENED body, perfectly straight: the head, eight identical body segments with one pair of legs each, and the tail segment, since the middle segments repeat. Legs spread symmetrically and evenly, feet on one plane.
+
+[Pose — nozokime]
+Small biped creature modeling pose in all views. Standing upright and symmetrical on both root legs, twig arms extended straight out sideways at shoulder height with fingers spread, eyes fully open looking straight ahead. Neutral static pose identical from every angle.
+
+[hiyori.png]
+Preserve this specific Japanese woman aged 19 with the same calm face, straight dark brows, light freckles, dark brown eyes and shoulder-length black hair tied low at the nape. Match the reference clothes exactly: indigo-grey narrow-sleeved hemp kosode, dark brown tattsuke-bakama loose at the thigh and fitted below the knee, cloth gaiters, straw sandals. Brown leather archery glove on HER RIGHT hand only (viewer left in front view, viewer right in rear view), left hand bare. One small old brass bell on a thin twisted vermilion cord hangs at HER LEFT hip (viewer right in front view, viewer left in rear view). No hat, no bow, no arrows, no sword, no straps for weapons in any view.
+
+[shirotae.png]
+Keep this same adult white fox with slender legs, narrow muzzle, black nose, pale amber eyes and one single full brush tail. ONLY the tip of her OWN LEFT ear is soft pale vermilion (viewer right in front view, viewer left in rear view, near ear in the left-facing profile); the right ear is entirely white. A thin twisted vermilion cord tied around the neck with a small empty loop at the throat, no bell. Use uniform medium light gray backdrop #bdbdbd to outline the white fur.
+
+[bride.png]
+Keep this same fox bride standing upright on two legs: white fox head with pale amber eyes, black nose, white furred hands with separate fingers. The rounded white silk watabōshi hood is worn in place, its front edge raised just enough to see the whole fox face from the front, both ears covered by the hood. Complete white shiromuku with layered collars, white obi with the thin twisted vermilion cord tied across its front, long hanging sleeves, and the uchikake robe with a short train resting on the ground behind. Symmetrical garment. Use uniform medium light gray backdrop #bdbdbd to outline the white silk.
+
+[attendant.png]
+Keep this same small upright-walking red fox attendant with russet fur, cream cheeks and throat, black-brown furred hands, digitigrade hind legs and one brush tail with a white tip. Same plain unbleached hemp kosode, folded pale blue-green kataginu vest with stiff shoulders following the raised arms, narrow dark sash, bare paws. Hands empty: no lantern, no pole, no umbrella, no box. No vermilion cord.
+
+[kamaitachi-trip.png]
+Redraw ONLY the first and heaviest of the three weasels, alone in every tile: a naturalistic Japanese weasel with a long low body, dark brown face mask, tawny ochre back, pale cream throat and belly, full tail, and noticeably thick powerful forelegs and shoulders. His OWN RIGHT ear is torn with a notch (viewer left in front view, viewer right in rear view); the left ear is whole. Normal short claws. Thin twisted vermilion cord around the neck. No gourd, no blades.
+
+[kamaitachi-cut.png]
+Redraw ONLY the second weasel, the one with the sickle claws, alone in every tile: lean and long, dark brown face mask, tawny ochre back with a few old pale scars, pale cream throat and belly, full tail, both ears whole. Exactly one long curved dark horn claw like a sickle blade on EACH forepaw, pointing forward and clear of the ground, the same shape and size on both sides. Thin twisted vermilion cord around the neck. No gourd.
+
+[kamaitachi-salve.png]
+Redraw ONLY the third and smallest weasel, alone in every tile: slight build, softer rounder face, dark brown face mask, tawny ochre back, pale cream throat and belly, full tail, both ears whole, normal short claws. One little brown gourd with a wooden stopper is tied flat on the middle of its back with a plain straw string. Thin twisted vermilion cord around the neck. No blades.
+
+[hashihime.png]
+Keep this same gaunt adult Japanese woman with bloodless skin, deep-set dark eyes and colorless lips. Wet black hair falls to the knees, parted so the face is visible, strands of green river weed in it. Plain white hemp katabira robe, fully closed and modest, indigo stain fading upward from the hem, bare feet. Blackened iron trivet ring on the head with three short legs pointing up, each holding one burnt-down white candle, all unlit, no smoke. Thin twisted vermilion cord around HER LEFT wrist only (viewer right in front view, viewer left in rear view). No water drops. Use uniform medium light gray backdrop #bdbdbd to outline the white robe.
+
+[ogama.png]
+Keep this same giant Japanese common toad: broad blunt head, copper eyes with horizontal pupils, large parotoid glands, warty brown-grey skin, back overgrown with thick moss, small ferns, lichen and lodged pebbles, smooth pale throat. Four blunt toes on each forefoot, five webbed toes on each hind foot. Frayed twisted vermilion cord around its OWN RIGHT foreleg only (viewer left in front view, hidden in the left-facing profile, near foreleg in the right-facing profile). Keep the same moss patches and ferns in every view like rotating a single sculpture. No water, no boulders.
+
+[omukade.png]
+Keep this same giant centipede: flat overlapping near-black dark red-brown glossy chitin plates with pale grey-green lichen blotches, ochre-yellow jointed legs, copper-red head with two long segmented antennae, small simple eyes and heavy curved venom claws, two long trailing rear legs. Thin twisted vermilion cord tied around the body just behind the head. Exactly one pair of legs per body segment. Same number of segments in the top and side views.
+
+[nozokime.png]
+Keep this same single creature: hunched pear-shaped body of packed dead oak and maple leaves, moss and fine twigs, exactly two large round wet amber eyes with round black pupils on the front only, no nose, no mouth, two thin twig arms with three hooked fingers each, two short root-like legs. Back fully covered with layered leaves. No tree, no bark, no light source, no loose falling leaves.
