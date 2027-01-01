@@ -89,6 +89,16 @@ Linux と macOS の実機出力、物理的な抜き差し、聴取者による�
 - [ヒープ操作の計測](../../crates/sashiko-ui/tests/heap.rs)では、物理サイズを変えながらカーブの評価、
   パネル領域の解決と入力変換を 1,024 回行い、確保・ゼロ初期化確保・再確保・解放は各 0 回だった。
   Flex と Grid の再配置や描画先の作り直しはこの区間に含めていない。
+- Windows の Vulkan と D3D12 で[分割領域の試験](../../crates/sashiko-ui-renderer/tests/targets.rs)を
+  通常版と開発検証版で実行した。92×92 px の画像内に 90×36 と 36×54 の領域を設けた。
+  基準 30×30、短辺 36 px で補正 1.25 倍のとき、右下の一辺 10 単位の正方形はどちらも 15×15 px になり、
+  それ以外の全画素は透明のままだった。
+- 同じ両 API で [HUD の例](../../crates/sashiko-ui-renderer/examples/gui-hud-terminal.rs)を実行し、
+  320×180 で採取した 6 枚の PNG は変更前（`62cf5792a`）と変更後の通常版・開発検証版・メモリ計測版で一致した。
+  HUD 移動後に 150% へ拡大すると描画範囲が 96×48 から 144×72 px へ広がった。
+  100% と 125% を交互に 20 フレーム描画して読み戻す間、CPU ヒープ操作と描画資源の生成・破棄は各 0 回だった。
+  ウィンドウでも開発検証版の 4 フレーム提示と終了時検証を通過し、準備後の静止・HP 更新の各 20 フレームで
+  同じ計数が各 0 回だった。
 
 [共通シェーダー](../development/shaders.md#sample-cook)を準備する。
 実機試験には[共有 GPU の排他手順](../development/testing.md#shared-gpu)を使う。
@@ -100,6 +110,9 @@ foreach ($features in 'vulkan,d3d12,development-validation','vulkan,d3d12') {
     cargo xtask test --release -p sashiko-ui-renderer --test targets --features $features -- --ignored --test-threads=1
 }
 ```
+
+画像収録とメモリ計測には[表示部品の手順](#ui-indicators)を使う。`--measure` の `HUD zoom` が倍率変更の区間に対応する。
+ウィンドウでは `presentation` を追加し、開発検証版に `--window --smoke`、メモリ計測版に `--window --measure` を渡す。
 
 <a id="ui-indicators"></a>
 
