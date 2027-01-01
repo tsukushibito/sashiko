@@ -20,7 +20,7 @@ sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-feature
 [target.'cfg(windows)'.dependencies]
 sashiko-renderer-pbr = { version = "0.1.0", path = "../../../crates/sashiko-renderer-pbr", optional = true, default-features = false }
 serde_json = { version = "1", optional = true }
-sashiko-asset-renderer = { path = "../../../crates/sashiko-asset-renderer", optional = true }
+sashiko-asset-renderer = { version = "0.1.0", path = "../../../crates/sashiko-asset-renderer", optional = true }
 png = { version = "0.18", optional = true }
 swash = { version = "0.2", optional = true }
 
