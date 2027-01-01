@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         passes::output::SdrOutput,
     };
+    use std::time::Duration;
     let config = match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "vulkan")]
         Some("vulkan") => RuntimeConfig::Vulkan(Default::default()),
@@ -99,6 +100,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let delta = Snapshot::now().since(start);
         println!("heal tween: {delta:?}");
         assert!(delta.is_allocation_free());
+        game.show_loading(Duration::ZERO, 0.);
+        capture_into(&mut game, &mut pixels)?;
+        let start = Snapshot::now();
+        for step in 1..=20 {
+            game.show_loading(Duration::from_millis(step * 100), step as f32 / 20.);
+            capture_into(&mut game, &mut pixels)?;
+        }
+        let delta = Snapshot::now().since(start);
+        println!("loading: {delta:?}");
+        assert!(delta.is_allocation_free());
+        game.reset();
         game.toggle_inventory();
         game.advance(std::time::Duration::from_secs(1));
         for _ in 0..4 {
@@ -120,6 +132,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         capture_into(game, &mut pixels)?;
         Ok(pixels)
     };
+    game.show_loading(Duration::ZERO, 0.25);
+    let loading = capture(&mut game)?;
+    game.show_loading(Duration::from_millis(250), 0.75);
+    let advanced = capture(&mut game)?;
+    game.reset();
     let initial = capture(&mut game)?;
     if let Some(path) = std::env::args_os()
         .skip_while(|a| a != "--inventory-frames")
@@ -160,8 +177,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
         })
     };
+    // The spinner turns while the bar advances across its middle half.
+    assert!(changed(&loading, &advanced, [42, 11, 66, 35]));
+    assert!(changed(&loading, &advanced, [34, 41, 74, 47]));
+    assert!(!changed(&loading, &advanced, [14, 41, 34, 47]));
+    assert!(!changed(&loading, &advanced, [74, 41, 94, 47]));
+    assert!(changed(&loading, &advanced, [125, 50, 225, 115]));
     for (a, b) in [(&initial, &after_hud), (&after_hud, &after_terminal)] {
-        assert!(changed(a, b, [6, 6, 102, 30]), "HUD label unchanged");
+        assert!(changed(a, b, [6, 6, 102, 26]), "HUD label unchanged");
+        assert!(changed(a, b, [6, 26, 102, 29]), "HP gauge unchanged");
         assert!(
             changed(a, b, [125, 50, 225, 90]),
             "terminal label unchanged"
@@ -186,6 +210,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         std::fs::create_dir_all(&dir)?;
         for (name, pixels) in [
+            ("loading", &loading),
+            ("advanced", &advanced),
             ("initial", &initial),
             ("hud", &after_hud),
             ("terminal", &after_terminal),

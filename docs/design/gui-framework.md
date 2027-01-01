@@ -22,6 +22,50 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 
 `Element::style` には共有できる [`Arc<LayoutStyle>`](../../crates/sashiko-ui/src/widgets/layout.rs) を指定する。既定はパネルの軸に沿う Flexbox で、要素自身の寸法を使う。`grid` に行・列の長さや残り幅の配分を指定すると、子を宣言順に並べる。`Length::Percent(0.5)` は親の対応する長さの半分を表す。`aspect_ratio` は幅を高さで割った値である。`margin`・`padding`・絶対配置の `inset` は左、上、右、下の順で、`gap` は横、縦の順である。原点を指定する `Element::placed` は `inset` より優先する。レイアウトの機能はこの公開型に用途を絞って追加し、Taffy への変換を `widgets/layout.rs` に集める。
 
+<a id="indicators"></a>
+
+### 残量と進捗の表示
+
+[`Gauge`・`ProgressBar`・`Spinner`](../../crates/sashiko-ui/src/widgets/indicators.rs) は表示専用で、
+ポインター入力やフォーカスを受け取らない。ボタンの上にも重ねられる。
+
+| 表示したいもの | 作り方 | 予約する描画命令 |
+|---|---|---:|
+| HP や燃料などの現在量 | `Gauge::new(現在値, 上限)`。下限の `min` は既定で 0 | 2 |
+| 全体のうち完了した割合 | `ProgressBar::new(完了率)`。0.6 は 60% | 2 |
+| 処理が続いていること | `Spinner::new(経過時間)`。上から時計回りに 1 秒で 1 周 | `Spinner::DRAWS`（12） |
+
+次の例では親パネルの 1 命令を含めて容量を決める。読み込みの経過時間にはアプリが管理する
+累積の `Duration` を渡す。再生を止めたい間は同じ値を渡す。
+
+```rust
+use sashiko_ui::widgets::{Axis, Element, Gauge, ProgressBar, Screen, Spinner};
+use std::time::Duration;
+
+let size = [160., 48.];
+let mut screen = Screen::<()>::with_capacity(4, 5 + Spinner::DRAWS);
+let elapsed = Duration::from_millis(250);
+let elements = [
+    Element::panel(0, None, size, Axis::Column, [0.02, 0.03, 0.04, 1.]),
+    Element::gauge(1, 0, [160., 12.], Gauge::new(30., 100.)),
+    Element::progress_bar(2, 0, [160., 8.], ProgressBar::new(0.6)),
+    Element::spinner(3, 0, [160., 28.], Spinner::new(elapsed)),
+];
+screen.update(&elements, size).unwrap();
+let list = screen.paint();
+```
+
+ゲージとバーの `style` で背景色 `track`、塗り色 `fill`、向き `axis` を指定する。
+`Axis::Row` は左から右、`Axis::Column` は下から上に伸びる。
+スピナーは短辺に収まる正方形を中央に置き、`color` の濃淡で回転を表す。色は前乗算した線形 RGBA を使う。
+値や色だけを変えるときはキーと配置を保って `Screen::update` を呼ぶ。制作画面では同じ設定を
+`Studio::gauge`、`Studio::progress_bar`、`Studio::spinner` に矩形と一緒に渡せる。
+
+有限の範囲外の値は表示時に端で止める。現在値・上下限・完了率が非有限の場合と
+`min >= max` の場合、`Screen::update` は `ViewError::InvalidIndicator` を返し、前の画面を保つ。
+`Studio` では `finish` が `StudioError::View` で同じエラーを返す。
+[HUD と端末の実装例](../../crates/sashiko-ui-renderer/examples/gui_hud_terminal/model.rs)・[描画とメモリの検証](../verification/gameplay.md#ui-indicators)
+
 ### 大きな一覧と入力状態
 
 ホストは Esc とパッド B を同じ戻る操作に割り当てる。`Screen::input(Input::Back)` は押下キャプチャの取消、モーダルの解除の順に一件を処理し、処理済みかを返す。別画面へ移るゲームは `focus_path` で親からの Key 列を保存し、戻った画面で `restore_focus` を呼ぶ。復帰先が消えた場合や無効になった場合の既定フォーカスはゲームが選ぶ。

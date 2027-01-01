@@ -1,13 +1,18 @@
 //! Keep the process-wide counter isolated from other tests and the renderer.
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
-use sashiko_ui::widgets::{Axis, Element, LayoutStyle, Screen};
-use std::sync::Arc;
+use sashiko_ui::widgets::{Axis, Element, Gauge, LayoutStyle, ProgressBar, Screen, Spinner};
+use std::{sync::Arc, time::Duration};
 
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
 
 #[test]
-fn retained_flex_repaint_and_movement_reuse_the_prepared_layout() {
+fn retained_updates_reuse_the_prepared_layout() {
+    flex_repaint_and_movement();
+    changing_indicators();
+}
+
+fn flex_repaint_and_movement() {
     let mut screen = Screen::with_capacity(3, 3);
     let mut elements = [
         Element::panel(1, None, [240., 120.], Axis::Row, [1.; 4]),
@@ -38,4 +43,32 @@ fn retained_flex_repaint_and_movement_reuse_the_prepared_layout() {
     assert!(!first.overflowed && !resize.overflowed);
     assert!(steady.is_allocation_free(), "{steady:?}");
     println!("first={first:?} resize={resize:?} steady={steady:?}");
+}
+
+fn changing_indicators() {
+    let mut screen = Screen::<()>::with_capacity(4, 5 + Spinner::DRAWS);
+    let size = [120., 60.];
+    let elements = |step: u64| {
+        [
+            Element::panel(0, None, size, Axis::Column, [0.; 4]),
+            Element::gauge(1, 0, [120., 10.], Gauge::new(100. - step as f32, 100.)),
+            Element::progress_bar(2, 0, [120., 10.], ProgressBar::new(step as f32 / 100.)),
+            Element::spinner(
+                3,
+                0,
+                [40.; 2],
+                Spinner::new(Duration::from_millis(step * 100)),
+            ),
+        ]
+    };
+    screen.update(&elements(0), size).unwrap();
+    screen.paint();
+    let before = HeapSnapshot::now();
+    for step in 1..=100 {
+        screen.update(&elements(step), size).unwrap();
+        assert!(!screen.paint().draws().is_empty());
+    }
+    let delta = HeapSnapshot::now().since(before);
+    assert!(delta.is_allocation_free(), "{delta:?}");
+    println!("indicators={delta:?}");
 }

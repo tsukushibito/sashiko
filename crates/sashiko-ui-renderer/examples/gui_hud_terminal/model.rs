@@ -4,7 +4,10 @@ use sashiko_ui::{
     text::{TextEngine, TextLayout},
     tween::{Easing, Tween},
     virtual_view::{CollectionTarget, VirtualGrid},
-    widgets::{Axis, ControlKind, Direction, Element, Input, Screen, ValueControl, Widget},
+    widgets::{
+        Axis, ControlKind, Direction, Element, Gauge, Input, ProgressBar, Screen, Spinner,
+        ValueControl, Widget,
+    },
 };
 use sashiko_ui_renderer::atlas::GlyphAtlas;
 use std::sync::Arc;
@@ -557,6 +560,20 @@ impl Game {
         }
     }
 
+    /// The headless demo supplies a fixed clock and simulated loading progress.
+    pub fn show_loading(&mut self, elapsed: std::time::Duration, fraction: f32) {
+        let elements = [
+            Element::panel(0, None, PANEL, Axis::Column, PANEL_COLOR),
+            Element::spinner(1, 0, [24.; 2], Spinner::new(elapsed))
+                .placed(Rect::xywh(36., 5., 24., 24.)),
+            Element::progress_bar(2, 0, [80., 6.], ProgressBar::new(fraction))
+                .placed(Rect::xywh(8., 35., 80., 6.)),
+        ];
+        for view in [&mut self.hud, &mut self.terminal] {
+            view.update(&elements, PANEL).unwrap();
+        }
+    }
+
     fn refresh(&mut self) {
         if self.editing
             && let Some(layout) = &self.edited_layout
@@ -709,6 +726,8 @@ impl Game {
             hp,
             Element::button(2, 0, [96., 24.], Action::Heal, self.hp < 10),
             Element::text(3, 2, Arc::clone(&self.heal)),
+            Element::gauge(4, 0, [96., 3.], Gauge::new(self.hp as f32, 10.))
+                .placed(Rect::xywh(0., 20., 96., 3.)),
         ];
         for view in [&mut self.hud, &mut self.terminal] {
             view.update(&elements, PANEL).unwrap();

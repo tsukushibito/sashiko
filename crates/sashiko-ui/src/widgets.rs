@@ -2,11 +2,13 @@
 use crate::{DisplayList, Rect, text::TextLayout};
 use std::sync::Arc;
 
+mod indicators;
 mod input;
 mod layout;
 mod paint;
 mod reconcile;
 
+pub use indicators::{BarStyle, Gauge, ProgressBar, Spinner};
 pub use input::{Direction, Input, Response};
 pub use layout::{Grid, GridTrack, LayoutStyle, Length};
 pub use paint::{ButtonTheme, NineSlice};
@@ -37,6 +39,9 @@ pub enum ControlKind {
 #[derive(Clone)]
 pub enum Widget<A> {
     Control(ValueControl<A>),
+    Gauge(Gauge),
+    ProgressBar(ProgressBar),
+    Spinner(Spinner),
     NineSlice(Arc<NineSlice>),
     Image(crate::ImageId),
     Panel { axis: Axis, color: [f32; 4] },
@@ -82,6 +87,18 @@ impl<A> Element<A> {
     pub fn image(key: u64, parent: usize, size: [f32; 2], image: crate::ImageId) -> Self {
         Self::leaf(key, parent, size, Widget::Image(image))
     }
+    /// A read-only level. Reserve two draws for the track and fill.
+    pub fn gauge(key: u64, parent: usize, size: [f32; 2], gauge: Gauge) -> Self {
+        Self::leaf(key, parent, size, Widget::Gauge(gauge))
+    }
+    /// A task with known progress. Reserve two draws for the track and fill.
+    pub fn progress_bar(key: u64, parent: usize, size: [f32; 2], progress: ProgressBar) -> Self {
+        Self::leaf(key, parent, size, Widget::ProgressBar(progress))
+    }
+    /// A busy indicator. Reserve [`Spinner::DRAWS`] draws.
+    pub fn spinner(key: u64, parent: usize, size: [f32; 2], spinner: Spinner) -> Self {
+        Self::leaf(key, parent, size, Widget::Spinner(spinner))
+    }
 
     pub fn leaf(key: u64, parent: usize, size: [f32; 2], widget: Widget<A>) -> Self {
         Self {
@@ -116,6 +133,15 @@ impl<A> Element<A> {
             return Err(ViewError::InvalidSize);
         }
         Ok(match &self.widget {
+            Widget::Gauge(gauge) => {
+                gauge.validate()?;
+                2
+            }
+            Widget::ProgressBar(progress) => {
+                progress.validate()?;
+                2
+            }
+            Widget::Spinner(_) => Spinner::DRAWS,
             Widget::Control(control) => {
                 if control.selected >= control.actions.len()
                     || (control.kind == ControlKind::Checkbox && control.actions.len() != 2)
@@ -150,12 +176,18 @@ impl<A> Element<A> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ViewError {
-    Nodes { required: usize },
-    Draws { required: usize },
+    Nodes {
+        required: usize,
+    },
+    Draws {
+        required: usize,
+    },
     InvalidParent,
     DuplicateKey,
     InvalidSize,
     InvalidControl,
+    /// A non-finite reading or a gauge range with no positive span.
+    InvalidIndicator,
 }
 
 struct Node<A> {
@@ -285,6 +317,9 @@ impl<A: Copy> Screen<A> {
             }
             let kind = match &node.element.widget {
                 Widget::Panel { .. } => "Panel",
+                Widget::Gauge(_) => "Gauge",
+                Widget::ProgressBar(_) => "ProgressBar",
+                Widget::Spinner(_) => "Spinner",
                 Widget::Text(_) => "Text",
                 Widget::Image(_) => "Image",
                 Widget::Control(c) => match c.kind {

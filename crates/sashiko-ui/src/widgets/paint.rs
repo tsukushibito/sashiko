@@ -70,6 +70,9 @@ impl<A> Widget<A> {
             (Self::Panel { color: a, .. }, Self::Panel { color: b, .. }) => a != b,
             (Self::Text(a), Self::Text(b)) => !Arc::ptr_eq(a, b),
             (Self::Image(a), Self::Image(b)) => a != b,
+            (Self::Gauge(a), Self::Gauge(b)) => a != b,
+            (Self::ProgressBar(a), Self::ProgressBar(b)) => a != b,
+            (Self::Spinner(a), Self::Spinner(b)) => a != b,
             (Self::Control(a), Self::Control(b)) => {
                 a.selected != b.selected
                     || a.enabled != b.enabled
@@ -107,7 +110,28 @@ impl<A: Copy> Screen<A> {
         self.list.draws.clear();
         for (i, node) in self.nodes.iter().enumerate() {
             let Some(clip) = node.clip else { continue };
+            let fill = |bounds: Rect, color| {
+                if let Some(clip) = clip.intersection(bounds) {
+                    self.list.draws.push(Draw {
+                        bounds,
+                        clip: Some(clip),
+                        paint: Paint::Fill(color),
+                    });
+                }
+            };
             let paint = match &node.element.widget {
+                Widget::Gauge(gauge) => {
+                    gauge.paint(node.bounds, fill);
+                    continue;
+                }
+                Widget::ProgressBar(progress) => {
+                    progress.paint(node.bounds, fill);
+                    continue;
+                }
+                Widget::Spinner(spinner) => {
+                    spinner.paint(node.bounds, fill);
+                    continue;
+                }
                 Widget::Panel { color, .. } => Paint::Fill(*color),
                 Widget::Control(c) => {
                     self.list.draws.push(Draw {

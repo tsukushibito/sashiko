@@ -73,6 +73,38 @@ Linux と macOS の実機出力、物理的な抜き差し、聴取者による�
 - Chromium でローカル HTML から音楽 3 曲・試聴用の連続音・単独の響石を再生。場面、ソロと解除、反復、実効値をそろえた比較、メモの再読込、幅 390 px を確認した。CLI で第 13～20 小節の木管と総奏を比較用に切り出し、両方とも −26.69 LUFS。
 - 既定の出力で既存の 512 音負荷試験を 600 秒実行。実発音 64、28,803,584 フレーム、60,006 回、最長 6.412 ms。期限超過、音源フレーム不足、開始通知欠落は各 0。切断後の再接続も通過。複数機種のスピーカー・ヘッドホンでの聴感評価は未実施。
 
+<a id="ui-indicators"></a>
+
+## 残量と進捗の表示
+
+`sashiko-psmf`。Windows の Vulkan と D3D12 で [HUD と端末の例](../../crates/sashiko-ui-renderer/examples/gui-hud-terminal.rs)を
+320×180、release で実行した。[表示専用の 3 部品](../design/gui-framework.md#indicators)を使った
+6 枚の RGBA は、両 API の通常版、開発検証版、メモリ計測版で一致した。
+
+- HP が 3 → 4 → 5 と増えると、上限 10、全幅 96 px のゲージは 29 → 38 → 48 px に伸びた。
+  追加前（`c65f0743c`）の同じ操作と比べ、HUD と端末のゲージ領域の外では画素差がなかった。
+- 読み込みを模した 0 ms・25% と 250 ms・75% の画面を比較した。HUD の 80×6 px のバーは中央の
+  40×6 px だけが変わり、24×24 px のスピナーでは 96 画素が変わった。斜めの端末にも両方を描いた。
+- 準備後、HP 更新と読み込み表示を各 20 フレーム計測した。両 API で値の更新から GPU 完了、
+  読み戻しと結果返却まで、Rust のヒープ操作と Renderer のネイティブ資源の生成・破棄は各 0 回。
+  [CPU 単独の試験](../../crates/sashiko-ui/tests/heap.rs)でも、3 部品の同時更新と描画命令作成を
+  100 回繰り返し、確保・ゼロ初期化確保・再確保・解放は各 0 回だった。初回配置は含まない。
+
+[共通シェーダーの準備](../development/shaders.md#sample-cook)後、[課題の出力先](../development/workflow.md#task-outputs)を
+設定して実行する。開発検証版は機能に `development-validation` を加え、出力先を変えて比較する。
+
+```powershell
+cargo xtask test --release -p sashiko-ui --all-features
+cargo build --locked --release -p sashiko-ui-renderer --example gui-hud-terminal --features vulkan,d3d12
+foreach ($api in 'vulkan','d3d12') {
+    ./target/release/examples/gui-hud-terminal.exe $api --capture-dir "$taskRun/hud-$api"
+}
+cargo build --locked --release -p sashiko-ui-renderer --example gui-hud-terminal --features vulkan,d3d12,memory-profiling
+foreach ($api in 'vulkan','d3d12') {
+    ./target/release/examples/gui-hud-terminal.exe $api --measure
+}
+```
+
 <a id="gui-hud-terminal"></a>
 
 ## HUD と 3D 空間内の操作端末

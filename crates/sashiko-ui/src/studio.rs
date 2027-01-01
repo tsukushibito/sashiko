@@ -5,7 +5,7 @@ use crate::{
     editor::TextEditor,
     style::{Color, Role, State, Style, Theme},
     text::{Rasterization, TextEngine, TextError, TextLayout},
-    widgets::{Axis, Element, Input, Response, Screen, ViewError},
+    widgets::{Axis, Element, Gauge, Input, ProgressBar, Response, Screen, Spinner, ViewError},
 };
 use std::{
     collections::HashMap,
@@ -193,6 +193,21 @@ impl<A: Copy + Hash + Eq> Studio<A> {
     }
     pub fn fill(&mut self, r: Rect, c: Color) {
         self.draw(r, Paint::Fill(c));
+    }
+    pub fn gauge(&mut self, r: Rect, gauge: Gauge) {
+        match gauge.validate() {
+            Ok(()) => gauge.paint(r, |rect, color| self.fill(rect, color)),
+            Err(e) => self.error = Some(StudioError::View(e)),
+        }
+    }
+    pub fn progress_bar(&mut self, r: Rect, progress: ProgressBar) {
+        match progress.validate() {
+            Ok(()) => progress.paint(r, |rect, color| self.fill(rect, color)),
+            Err(e) => self.error = Some(StudioError::View(e)),
+        }
+    }
+    pub fn spinner(&mut self, r: Rect, spinner: Spinner) {
+        spinner.paint(r, |rect, color| self.fill(rect, color));
     }
     pub fn panel(&mut self, r: Rect, color: Color, radius: f32) {
         self.draw(
@@ -397,6 +412,34 @@ impl<A: Copy + Hash + Eq> Studio<A> {
 mod tests {
     use super::*;
     use crate::style::{Scheme, Shape};
+
+    #[test]
+    fn indicators_share_the_clip_and_report_invalid_readings_at_finish() {
+        let font = include_bytes!("../fonts/NotoSansJP-Regular.otf");
+        let text = TextEngine::new("ja-JP", [font.to_vec()]).unwrap();
+        let mut ui = Studio::<()>::new(text, "Noto Sans JP", 1, 4 + Spinner::DRAWS);
+        ui.begin([100., 64.], Theme::default());
+        ui.clip = Rect::xywh(0., 0., 50., 64.);
+        ui.gauge(Rect::xywh(0., 0., 100., 8.), Gauge::new(3., 10.));
+        ui.progress_bar(Rect::xywh(0., 8., 100., 8.), ProgressBar::new(0.75));
+        ui.spinner(
+            Rect::xywh(32., 16., 36., 36.),
+            Spinner::new(std::time::Duration::ZERO),
+        );
+        ui.finish().unwrap();
+        let draws = ui.list().draws();
+        assert_eq!(draws[1].clip.unwrap().max[0], 30.);
+        assert_eq!(draws[3].clip.unwrap().max[0], 50.);
+        assert!((5..4 + Spinner::DRAWS).contains(&draws.len()));
+        assert!(draws[4..].iter().all(|d| d.clip.unwrap().max[0] <= 50.));
+        ui.begin([100., 64.], Theme::default());
+        ui.gauge(Rect::UNIT, Gauge::new(3., -1.));
+        assert!(matches!(
+            ui.finish(),
+            Err(StudioError::View(ViewError::InvalidIndicator))
+        ));
+    }
+
     #[test]
     fn theme_change_during_capture_preserves_action_and_sdf_mask() {
         let font = include_bytes!("../fonts/NotoSansJP-Regular.otf");
