@@ -7,7 +7,7 @@ use sashiko_renderer::{
         program::ManagedRasterProgram,
     },
 };
-use sashiko_ui::{DisplayList, ImageId, Paint, Rect};
+use sashiko_ui::{DisplayList, ImageId, Paint, Rect, canvas::CanvasViewport};
 
 pub mod atlas;
 pub mod surface;
@@ -23,6 +23,20 @@ pub struct Target {
     pub viewport: RasterRect,
     pub logical_size: [f32; 2],
     pub load: LoadOp<[f32; 4]>,
+}
+
+impl Target {
+    /// Use the same resolved viewport for layout, pointer events and rendering.
+    pub fn from_canvas(image: ImageHandle, canvas: CanvasViewport, load: LoadOp<[f32; 4]>) -> Self {
+        let [x, y] = canvas.origin();
+        let [w, h] = canvas.extent();
+        Self {
+            image,
+            viewport: RasterRect::new(x, y, w, h),
+            logical_size: canvas.logical_size(),
+            load,
+        }
+    }
 }
 
 pub struct Programs<'a> {

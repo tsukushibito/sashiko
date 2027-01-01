@@ -1,6 +1,10 @@
 //! Keep the process-wide counter isolated from other tests and the renderer.
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
 use sashiko_ui::widgets::{Axis, Element, Gauge, LayoutStyle, ProgressBar, Screen, Spinner};
+use sashiko_ui::{
+    Rect,
+    canvas::{CanvasScaler, DpiAxis, DpiCurve},
+};
 use std::{sync::Arc, time::Duration};
 
 #[global_allocator]
@@ -10,6 +14,23 @@ static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std:
 fn retained_updates_reuse_the_prepared_layout() {
     flex_repaint_and_movement();
     changing_indicators();
+    resize_canvas();
+}
+
+fn resize_canvas() {
+    let scaler = CanvasScaler {
+        dpi_curve: Some(DpiCurve::new(DpiAxis::ShortestSide, &[(720, 1.25), (1080, 1.)]).unwrap()),
+        ..CanvasScaler::default()
+    };
+    let before = HeapSnapshot::now();
+    for step in 0..1024 {
+        let canvas = scaler.resolve([1280 + step, 720 + step]).unwrap();
+        let hud = canvas.region(Rect::xywh(8., 8., 96., 48.)).unwrap();
+        std::hint::black_box(hud.to_logical([80., 40.]));
+    }
+    let delta = HeapSnapshot::now().since(before);
+    assert!(delta.is_allocation_free(), "{delta:?}");
+    println!("canvas={delta:?}");
 }
 
 fn flex_repaint_and_movement() {

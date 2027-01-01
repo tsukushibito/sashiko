@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut capture_into =
         |game: &mut model::Game, pixels: &mut [u8]| -> Result<(), Box<dyn std::error::Error>> {
             let mut graph = pool.begin()?;
-            let image = scene.record(&mut graph, game, extent, 1.)?;
+            let image = scene.record(&mut graph, game, extent)?;
             let read = graph.readback_image("demo capture", image)?;
             let submission = runtime.submit(&graph.compile()?)?;
             let mut result = runtime
@@ -78,8 +78,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if game.hp == 10 {
                         game.reset();
                     }
-                    game.pointer([20., 40.], extent, 1., true);
-                    game.pointer([20., 40.], extent, 1., false);
+                    game.pointer([20., 40.], extent, true);
+                    game.pointer([20., 40.], extent, false);
                 }
                 capture_into(&mut game, &mut pixels)?;
             }
@@ -90,8 +90,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         game.reset();
-        game.pointer([20., 40.], extent, 1., true);
-        game.pointer([20., 40.], extent, 1., false);
+        game.pointer([20., 40.], extent, true);
+        game.pointer([20., 40.], extent, false);
         let start = Snapshot::now();
         for _ in 0..20 {
             game.advance(std::time::Duration::from_millis(16));
@@ -99,6 +99,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let delta = Snapshot::now().since(start);
         println!("heal tween: {delta:?}");
+        assert!(delta.is_allocation_free());
+        let start = Snapshot::now();
+        for step in 0..20 {
+            game.zoom(if step % 2 == 0 { 0.25 } else { -0.25 });
+            capture_into(&mut game, &mut pixels)?;
+        }
+        let delta = Snapshot::now().since(start);
+        println!("HUD zoom: {delta:?}");
         assert!(delta.is_allocation_free());
         game.show_loading(Duration::ZERO, 0.);
         capture_into(&mut game, &mut pixels)?;
@@ -155,8 +163,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return validation::check_validation(runtime);
     }
     let click = |game: &mut model::Game, p| {
-        game.pointer(p, extent, 1., true);
-        game.pointer(p, extent, 1., false);
+        game.pointer(p, extent, true);
+        game.pointer(p, extent, false);
     };
     click(&mut game, [20., 40.]);
     assert_eq!(game.hp, 4);
@@ -247,9 +255,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         assert!(changed(&hidden, &sliding, rect));
         assert!(changed(&sliding, &inventory, rect));
     }
-    game.pointer([12., 12.], extent, 1., true);
-    game.scroll_drag([12., 53.], extent, 1., 0.1);
-    game.pointer([35., 40.], extent, 1., false);
+    game.pointer([12., 12.], extent, true);
+    game.scroll_drag([12., 53.], extent, 0.1);
+    game.pointer([35., 40.], extent, false);
     game.scroll(5011.);
     game.reflow();
     game.navigate(0, 1);
@@ -275,10 +283,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     game.advance(std::time::Duration::from_secs(1));
     assert!(!game.back());
     game.moving_hud = true;
-    game.pointer([20., 20.], extent, 1., true);
-    game.motion([80., 70.], extent, 1.);
-    game.pointer([80., 70.], extent, 1., false);
-    assert_eq!(game.viewport(extent, 1.)[..2], [66, 56]);
+    game.pointer([20., 20.], extent, true);
+    game.motion([80., 70.], extent);
+    game.pointer([80., 70.], extent, false);
+    assert_eq!(game.viewport(extent).unwrap().origin(), [66, 56]);
+    let moved = capture(&mut game)?;
+    game.zoom(0.5);
+    let zoomed = capture(&mut game)?;
+    assert_eq!(game.viewport(extent).unwrap().extent(), [144, 72]);
+    assert!(changed(&moved, &zoomed, [52, 46, 66, 56]));
+    assert!(!changed(&moved, &zoomed, [196, 0, 320, 180]));
     println!("HUD, perspective terminal, occlusion and full HP verified");
     validation::check_validation(runtime)
 }

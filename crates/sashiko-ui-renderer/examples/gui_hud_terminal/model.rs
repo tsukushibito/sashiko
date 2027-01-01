@@ -1,5 +1,6 @@
 use sashiko_ui::{
     Rect,
+    canvas::{CanvasScaler, CanvasViewport, DpiAxis, DpiCurve},
     editor::TextEditor,
     text::{TextEngine, TextLayout},
     tween::{Easing, Tween},
@@ -15,18 +16,6 @@ use std::sync::Arc;
 pub const PANEL: [f32; 2] = [96., 48.];
 const PANEL_COLOR: [f32; 4] = [0.025, 0.04, 0.06, 1.];
 pub const HUD_ORIGIN: [f32; 2] = [6., 6.];
-pub fn hud_viewport(extent: [u32; 2], scale: f32) -> [u32; 4] {
-    let scale = scale
-        .min(extent[0] as f32 / (HUD_ORIGIN[0] + PANEL[0]))
-        .min(extent[1] as f32 / (HUD_ORIGIN[1] + PANEL[1]));
-    let [x, y] = HUD_ORIGIN.map(|v| (v * scale).round() as u32);
-    [
-        x,
-        y,
-        ((PANEL[0] * scale).round() as u32).min(extent[0] - x),
-        ((PANEL[1] * scale).round() as u32).min(extent[1] - y),
-    ]
-}
 pub const WORLD_CENTER: [f32; 3] = [0.4, 0., 2.4];
 pub const WORLD_U: [f32; 3] = [0.90, 0., 0.45];
 pub const WORLD_V: f32 = 0.60;
@@ -103,6 +92,7 @@ struct PreviousView {
 }
 
 pub struct Game {
+    hud_scaler: CanvasScaler<'static>,
     inventory_x: Tween<f32>,
     closing_inventory: bool,
     heal_feedback: Tween<[f32; 4]>,
@@ -164,6 +154,13 @@ impl Game {
         )
         .unwrap();
         let mut game = Self {
+            // Keep the 320x180 capture at 1x and the 720x405 window at 2x.
+            hud_scaler: CanvasScaler {
+                dpi_curve: Some(
+                    DpiCurve::new(DpiAxis::ShortestSide, &[(180, 1.), (405, 8. / 9.)]).unwrap(),
+                ),
+                ..CanvasScaler::new([320., 180.])
+            },
             inventory_x: Tween::new(PANEL[0]),
             closing_inventory: false,
             heal_feedback: Tween::new(PANEL_COLOR),
@@ -733,40 +730,41 @@ impl Game {
             view.update(&elements, PANEL).unwrap();
         }
     }
-    pub fn viewport(&self, extent: [u32; 2], scale: f32) -> [u32; 4] {
-        let [mut x, mut y, w, h] = hud_viewport(extent, scale);
-        if let Some([u, v]) = self.hud_position {
-            x = (u * (extent[0] - w) as f32).round() as u32;
-            y = (v * (extent[1] - h) as f32).round() as u32;
-        }
-        [x, y, w, h]
+    pub fn zoom(&mut self, step: f32) {
+        self.cancel();
+        self.hud_scaler.ui_scale = (self.hud_scaler.ui_scale + step).clamp(0.5, 2.);
     }
-    fn target(&self, p: [f32; 2], extent: [u32; 2], scale: f32) -> Option<(Place, [f32; 2])> {
+    fn hud_origin(&self, canvas: CanvasViewport) -> [f32; 2] {
+        let size = canvas.logical_size();
+        self.hud_position.map_or(HUD_ORIGIN, |position| {
+            std::array::from_fn(|i| position[i] * (size[i] - PANEL[i]))
+        })
+    }
+    pub fn viewport(&self, extent: [u32; 2]) -> Option<CanvasViewport> {
+        let canvas = self.hud_scaler.resolve(extent)?;
+        let [x, y] = self.hud_origin(canvas);
+        canvas.region(Rect::xywh(x, y, PANEL[0], PANEL[1]))
+    }
+    fn target(&self, p: [f32; 2], extent: [u32; 2]) -> Option<(Place, [f32; 2])> {
         if extent.contains(&0) {
             return None;
         }
-        let [x, y, width, height] = self.viewport(extent, scale);
-        let logical = [
-            (p[0] - x as f32) * PANEL[0] / width as f32,
-            (p[1] - y as f32) * PANEL[1] / height as f32,
-        ];
+        if let Some(logical) = self.viewport(extent).and_then(|hud| hud.local_at(p)) {
+            return Some((Place::Hud, logical));
+        }
         let ndc = [
             2. * p[0] / extent[0] as f32 - 1.,
             2. * p[1] / extent[1] as f32 - 1.,
         ];
-        if (0..2).all(|a| logical[a] >= 0. && logical[a] < PANEL[a]) {
-            Some((Place::Hud, logical))
-        } else {
-            terminal_hit(ndc, extent[0] as f32 / extent[1] as f32, self.wall)
-                .map(|p| (Place::Terminal, p))
-        }
+        terminal_hit(ndc, extent[0] as f32 / extent[1] as f32, self.wall)
+            .map(|p| (Place::Terminal, p))
     }
-    pub fn scroll_drag(&mut self, p: [f32; 2], extent: [u32; 2], scale: f32, elapsed: f64) {
+    pub fn scroll_drag(&mut self, p: [f32; 2], extent: [u32; 2], elapsed: f64) {
         if self.drag.is_none() {
             return;
         }
         let Some((_, local)) = self
-            .target(p, extent, scale)
+            .target(p, extent)
             .filter(|(place, _)| Some(*place) == self.captured)
         else {
             return;
@@ -777,15 +775,18 @@ impl Game {
             self.scroll(f64::from(speed) * 96. * elapsed.min(0.1));
         }
     }
-    pub fn motion(&mut self, p: [f32; 2], extent: [u32; 2], scale: f32) {
+    pub fn motion(&mut self, p: [f32; 2], extent: [u32; 2]) {
         if let Some(grab) = self.hud_grab {
-            let [_, _, w, h] = self.viewport(extent, scale);
-            let travel = [extent[0] - w, extent[1] - h];
+            let Some(canvas) = self.hud_scaler.resolve(extent) else {
+                return;
+            };
+            let pointer = canvas.to_logical(p);
+            let size = canvas.logical_size();
             self.hud_position = Some(std::array::from_fn(|i| {
-                ((p[i] - grab[i]) / travel[i].max(1) as f32).clamp(0., 1.)
+                ((pointer[i] - grab[i]) / (size[i] - PANEL[i])).clamp(0., 1.)
             }));
         } else if let Some((place, local)) = self
-            .target(p, extent, scale)
+            .target(p, extent)
             .filter(|(place, _)| Some(*place) == self.captured)
         {
             if let (Some(grab), Some(grid)) = (self.thumb_grab, &mut self.inventory) {
@@ -802,16 +803,22 @@ impl Game {
             }
         }
     }
-    pub fn pointer(&mut self, p: [f32; 2], extent: [u32; 2], hud_scale: f32, pressed: bool) {
+    pub fn pointer(&mut self, p: [f32; 2], extent: [u32; 2], pressed: bool) {
         if self.sliding() {
             return;
         }
-        let target = self.target(p, extent, hud_scale);
+        let target = self.target(p, extent);
         if pressed {
             self.cancel();
-            if self.moving_hud && matches!(target, Some((Place::Hud, _))) {
-                let [x, y, _, _] = self.viewport(extent, hud_scale);
-                self.hud_grab = Some([p[0] - x as f32, p[1] - y as f32]);
+            if self.moving_hud
+                && matches!(target, Some((Place::Hud, _)))
+                && let Some(canvas) = self.hud_scaler.resolve(extent)
+            {
+                // Drag in the parent space. The panel's snapped edges can
+                // give it a slightly different scale on each axis.
+                let pointer = canvas.to_logical(p);
+                let origin = self.hud_origin(canvas);
+                self.hud_grab = Some(std::array::from_fn(|i| pointer[i] - origin[i]));
                 return;
             }
             if let (Some((place, local)), Some(grid)) = (target, self.inventory)
@@ -824,11 +831,11 @@ impl Game {
                     h * 0.5
                 });
                 self.captured = Some(place);
-                self.motion(p, extent, hud_scale);
+                self.motion(p, extent);
                 return;
             }
         } else if self.hud_grab.is_some() || self.thumb_grab.is_some() {
-            self.motion(p, extent, hud_scale);
+            self.motion(p, extent);
             self.cancel();
             return;
         }
@@ -1003,13 +1010,58 @@ mod tests {
     #[test]
     fn pointer_tracks_the_rendered_hud_when_dpi_or_extent_changes() {
         let mut game = Game::new();
-        for (extent, scale) in [([720, 405], 2.5), ([80, 50], 2.0)] {
-            let [x, y, w, h] = hud_viewport(extent, scale);
-            let p = [x as f32 + w as f32 * 0.5, y as f32 + h as f32 * 0.75];
+        assert_eq!(game.viewport([720, 405]).unwrap().extent(), [192, 96]);
+        for (extent, step) in [
+            ([720, 405], 0.25),
+            ([80, 50], 0.75),
+            ([1001, 455], -0.75),
+            ([405, 720], -0.25),
+        ] {
+            game.zoom(step);
+            let hud = game.viewport(extent).unwrap();
+            let p = hud.to_physical([48., 36.]);
             let hp = game.hp;
-            game.pointer(p, extent, scale, true);
-            game.pointer(p, extent, scale, false);
+            game.pointer(p, extent, true);
+            game.pointer(p, extent, false);
             assert_eq!(game.hp, hp + 1);
+        }
+    }
+
+    #[test]
+    fn grabbing_near_a_rounded_edge_does_not_move_the_hud() {
+        let mut game = Game::new();
+        game.moving_hud = true;
+        let extent = [888, 444];
+        let before = game.viewport(extent).unwrap();
+        let p = [223., 35.];
+        game.pointer(p, extent, true);
+        assert!(game.hud_grab.is_some());
+        game.pointer(p, extent, false);
+        let after = game.viewport(extent).unwrap();
+        assert_eq!(after.origin(), before.origin());
+        assert_eq!(after.extent(), before.extent());
+    }
+
+    #[test]
+    fn dragged_hud_stays_at_the_bottom_right_after_zoom_and_resize() {
+        let mut game = Game::new();
+        let extent = [1001, 455];
+        game.moving_hud = true;
+        let grab = game.viewport(extent).unwrap().to_physical([12., 8.]);
+        game.pointer(grab, extent, true);
+        game.pointer([1024., 512.], extent, false);
+        game.moving_hud = false;
+        assert!(game.viewport([0, 0]).is_none());
+        for extent in [extent, [320, 180], [455, 1001], [1680, 1050]] {
+            game.zoom(0.25);
+            let hud = game.viewport(extent).unwrap();
+            assert_eq!(hud.to_physical(PANEL), extent.map(|v| v as f32));
+            let p = hud.to_physical([12., 36.]);
+            game.pointer(p, extent, true);
+            let hp = game.hp;
+            game.zoom(-0.25);
+            game.pointer(p, extent, false);
+            assert_eq!(game.hp, hp);
         }
     }
 }

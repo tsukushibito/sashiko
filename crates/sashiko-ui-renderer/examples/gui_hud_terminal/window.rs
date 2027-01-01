@@ -17,6 +17,7 @@ use winit::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const TITLE: &str = "Sashiko GUI — click Heal · Space: wall · R: reset · -/=: HUD zoom";
 
 struct Display {
     presented: usize,
@@ -32,7 +33,7 @@ impl Display {
         let window = Arc::new(
             events.create_window(
                 Window::default_attributes()
-                    .with_title("Sashiko GUI — click Heal · Space: wall · R: reset")
+                    .with_title(TITLE)
                     .with_inner_size(LogicalSize::new(720., 405.)),
             )?,
         );
@@ -82,12 +83,7 @@ impl Display {
                 return Ok(());
             }
             let mut graph = self.pool.begin()?;
-            let image = self.scene.record(
-                &mut graph,
-                game,
-                self.extent,
-                self.window.scale_factor() as f32 * 2.,
-            )?;
+            let image = self.scene.record(&mut graph, game, self.extent)?;
             graph.export_image(image)?;
             if let Err(e) = self
                 .presenter
@@ -219,11 +215,14 @@ impl ApplicationHandler for Host {
                 }
             }
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => {
+            WindowEvent::Focused(false)
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::ScaleFactorChanged { .. } => {
                 self.cursor = None;
                 self.game.cancel();
             }
             WindowEvent::Resized(size) => {
+                self.cursor = None;
                 self.game.cancel();
                 d.presenter.discard_frame();
                 d.presenter.resize(size.width, size.height);
@@ -232,11 +231,7 @@ impl ApplicationHandler for Host {
                 let p = [position.x as f32, position.y as f32];
                 self.cursor = Some(p);
                 let size = d.window.inner_size();
-                self.game.motion(
-                    p,
-                    [size.width, size.height],
-                    d.window.scale_factor() as f32 * 2.,
-                );
+                self.game.motion(p, [size.width, size.height]);
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -245,22 +240,21 @@ impl ApplicationHandler for Host {
             } => {
                 if let Some(p) = self.cursor {
                     let size = d.window.inner_size();
-                    self.game.pointer(
-                        p,
-                        [size.width, size.height],
-                        d.window.scale_factor() as f32 * 2.,
-                        state == ElementState::Pressed,
-                    );
+                    self.game
+                        .pointer(p, [size.width, size.height], state == ElementState::Pressed);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let pixels = match delta {
+                let units = match delta {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 24.,
                     winit::event::MouseScrollDelta::PixelDelta(p) => {
-                        p.y / (d.window.scale_factor() * 2.)
+                        let Some(hud) = self.game.viewport(d.window.inner_size().into()) else {
+                            return;
+                        };
+                        p.y * f64::from(hud.logical_size()[1]) / f64::from(hud.extent()[1])
                     }
                 };
-                self.game.scroll(-pixels);
+                self.game.scroll(-units);
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
@@ -271,6 +265,8 @@ impl ApplicationHandler for Host {
                         self.game.cancel();
                     }
                     PhysicalKey::Code(KeyCode::KeyR) => self.game.reset(),
+                    PhysicalKey::Code(KeyCode::Minus) => self.game.zoom(-0.25),
+                    PhysicalKey::Code(KeyCode::Equal) => self.game.zoom(0.25),
                     PhysicalKey::Code(KeyCode::KeyI) => self.game.toggle_inventory(),
                     PhysicalKey::Code(KeyCode::F3) => {
                         self.game.cancel();
@@ -298,28 +294,17 @@ impl ApplicationHandler for Host {
                 let frame_time = now.duration_since(self.last_input_tick);
                 let elapsed = frame_time.as_secs_f64();
                 self.last_input_tick = now;
+                let extent = d.window.inner_size().into();
                 if let Some(cursor) = self.cursor {
-                    self.game.scroll_drag(
-                        cursor,
-                        d.extent,
-                        d.window.scale_factor() as f32 * 2.,
-                        elapsed,
-                    );
+                    self.game.scroll_drag(cursor, extent, elapsed);
                 }
-                if self.game.editing {
-                    let [x, y, w, h] = self
-                        .game
-                        .viewport(d.extent, d.window.scale_factor() as f32 * 2.);
-                    let [cx, cy] = self.game.caret;
+                if self.game.editing
+                    && let Some(hud) = self.game.viewport(extent)
+                {
+                    let [x, y] = hud.to_physical(self.game.caret);
                     d.window.set_ime_cursor_area(
-                        winit::dpi::PhysicalPosition::new(
-                            x as f32 + cx * w as f32 / super::model::PANEL[0],
-                            y as f32 + cy * h as f32 / super::model::PANEL[1],
-                        ),
-                        winit::dpi::PhysicalSize::new(
-                            1u32,
-                            (15. * h as f32 / super::model::PANEL[1]).ceil() as u32,
-                        ),
+                        winit::dpi::PhysicalPosition::new(x, y),
+                        winit::dpi::PhysicalSize::new(1u32, (15. * hud.scale()).ceil() as u32),
                     );
                 }
                 use windows_sys::Win32::UI::Input::XboxController::*;
@@ -362,14 +347,16 @@ impl ApplicationHandler for Host {
                     })
                 });
                 #[cfg(feature = "memory-profiling")]
-                if sample.is_some_and(|(phase, _)| phase == 1) && !d.presenter.has_pending_frame() {
+                if sample.is_some_and(|(phase, _)| phase == 1)
+                    && !d.presenter.has_pending_frame()
+                    && let Some(hud) = self.game.viewport(extent)
+                {
                     if self.game.hp == 10 {
                         self.game.reset();
                     }
-                    let scale = d.window.scale_factor() as f32 * 2.;
-                    let p = [20. * scale, 40. * scale];
-                    self.game.pointer(p, d.extent, scale, true);
-                    self.game.pointer(p, d.extent, scale, false);
+                    let p = hud.to_physical([14., 34.]);
+                    self.game.pointer(p, extent, true);
+                    self.game.pointer(p, extent, false);
                 }
                 self.game.advance(frame_time);
                 if let Err(e) = d.draw(&mut self.game, self.config) {
@@ -404,11 +391,7 @@ impl ApplicationHandler for Host {
             _ => {}
         }
         if self.game.edit_notice != previous_notice {
-            d.window.set_title(
-                self.game
-                    .edit_notice
-                    .unwrap_or("Sashiko GUI — click Heal · Space: wall · R: reset"),
-            );
+            d.window.set_title(self.game.edit_notice.unwrap_or(TITLE));
         }
     }
 }

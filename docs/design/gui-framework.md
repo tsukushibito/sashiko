@@ -22,6 +22,60 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 
 `Element::style` には共有できる [`Arc<LayoutStyle>`](../../crates/sashiko-ui/src/widgets/layout.rs) を指定する。既定はパネルの軸に沿う Flexbox で、要素自身の寸法を使う。`grid` に行・列の長さや残り幅の配分を指定すると、子を宣言順に並べる。`Length::Percent(0.5)` は親の対応する長さの半分を表す。`aspect_ratio` は幅を高さで割った値である。`margin`・`padding`・絶対配置の `inset` は左、上、右、下の順で、`gap` は横、縦の順である。原点を指定する `Element::placed` は `inset` より優先する。レイアウトの機能はこの公開型に用途を絞って追加し、Taffy への変換を `widgets/layout.rs` に集める。
 
+<a id="canvas-scaler"></a>
+
+### 解像度に合わせてキャンバスを広げる
+
+[`CanvasScaler`](../../crates/sashiko-ui/src/canvas.rs) は、[Godot の Expand](https://docs.godotengine.org/en/stable/tutorials/rendering/multiple_resolutions.html#stretch-aspect) と同じように縦横比を保って画面を使い切る。
+既定の基準サイズは 1920×1080。2560×1080 では横に 640、1600×1200 では縦に 360 の論理領域が増える。
+右下に固定するボタンは、毎回解決した論理サイズの右下から位置を決める。
+
+```rust
+use sashiko_ui::{
+    Rect,
+    canvas::{CanvasScaler, DpiAxis, DpiCurve},
+    widgets::{Axis, Element, Input, Screen},
+};
+
+let scaler = CanvasScaler {
+    dpi_curve: Some(DpiCurve::new(DpiAxis::ShortestSide, &[(720, 1.2), (1080, 1.)]).unwrap()),
+    ..CanvasScaler::default()
+};
+let canvas = scaler.resolve([1280, 720]).unwrap();
+let size @ [w, h] = canvas.logical_size();
+let mut screen = Screen::with_capacity(2, 2);
+let elements = [
+    Element::panel(0, None, size, Axis::Column, [0.; 4]),
+    Element::button(1, 0, [120., 48.], "heal", true)
+        .placed(Rect::xywh(w - 140., h - 68., 120., 48.)),
+];
+screen.update(&elements, size).unwrap();
+let pointer = [1216., 685.];
+screen.input(canvas.input(Input::Press(pointer)));
+assert_eq!(screen.input(canvas.input(Input::Release(pointer))).action, Some("heal"));
+```
+
+倍率は `min(物理幅 / 基準幅, 物理高さ / 基準高さ) × カーブの補正値 × ui_scale`。
+カーブ省略時の補正値と `ui_scale` の既定値は 1。上の例では 720 px の短辺に対して 1.2 倍補正し、
+倍率は約 0.8、論理領域は約 1600×900 になる。補正値やユーザー倍率を上げると一度に表示できる論理領域は狭くなる。
+物理ピクセルで指定するため、OS の表示倍率は自動で掛けない。
+
+カーブの入力軸は [Unreal Engine の DPI Scale Rule](https://dev.epicgames.com/documentation/en-us/unreal-engine/dpi-scaling-in-unreal-engine) に合わせ、
+短辺・長辺・幅・高さから選ぶ。`DpiCurve::new` は画素数が昇順で重複がなく、補正値が有限の正数である
+1 点以上のキーを借用する。キーの間は線形補間し、範囲外では端の補正値を使う。
+
+- 画面サイズや設定を変えたら `resolve` を呼ぶ。最小化で幅や高さが 0 のときや設定が不正なときは `None` が返る。
+  分割画面では `resolve_in(物理原点, 物理サイズ)` でプレイヤーごとに解決する。
+- レイアウトには `canvas.logical_size()`、描画には `Target::from_canvas(image, canvas, load)` を使う。
+  全画面の制作ツールでは `Studio::begin` と `Surface::logical_size` に同じ論理サイズを渡す。
+- `local_at` は右端と下端を含まない位置判定に使う。キャプチャ中は領域外でも `canvas.input` が座標を変換する。
+  IME の候補位置は `to_physical` で戻す。固定寸法のパネルには `region` を使うと、描画と入力が同じ整数画素の境界を使う。
+
+[HUD の例](../../crates/sashiko-ui-renderer/examples/gui_hud_terminal/model.rs)では 320×180 を基準に、
+短辺 180 px で等倍、720×405 の画面で 2 倍になるように設定した。ウィンドウ表示でテキスト編集中を除き、
+`-` と `=` で HUD のユーザー倍率を 50～200% の範囲で変更できる。3D 端末の投影は変わらない。
+[入力と描画の検証](../verification/gameplay.md#canvas-scaler)
+
 <a id="indicators"></a>
 
 ### 残量と進捗の表示

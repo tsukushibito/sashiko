@@ -73,6 +73,34 @@ Linux と macOS の実機出力、物理的な抜き差し、聴取者による�
 - Chromium でローカル HTML から音楽 3 曲・試聴用の連続音・単独の響石を再生。場面、ソロと解除、反復、実効値をそろえた比較、メモの再読込、幅 390 px を確認した。CLI で第 13～20 小節の木管と総奏を比較用に切り出し、両方とも −26.69 LUFS。
 - 既定の出力で既存の 512 音負荷試験を 600 秒実行。実発音 64、28,803,584 フレーム、60,006 回、最長 6.412 ms。期限超過、音源フレーム不足、開始通知欠落は各 0。切断後の再接続も通過。複数機種のスピーカー・ヘッドホンでの聴感評価は未実施。
 
+<a id="canvas-scaler"></a>
+
+## 解像度と UI 倍率
+
+`sashiko-kwr3`。[CanvasScaler の設計と使い方](../design/gui-framework.md#canvas-scaler)
+
+- [座標変換の試験](../../crates/sashiko-ui/tests/canvas.rs)で基準解像度、720p、4K、横長、4:3、縦長を確認した。
+  4 軸の線形補間と範囲外の値、ユーザー倍率、分割領域の原点、隣接パネルの境界と領域外での解放も検査した。
+  `Studio` の右下のボタンは、横長・縦長で広がった領域と 4K のいずれでも物理座標から操作できた。
+- [HUD の試験](../../crates/sashiko-ui-renderer/examples/gui_hud_terminal/model.rs)では
+  720×405、80×50、1001×455、405×720 で倍率を変えて回復を押すと、毎回 HP が 1 増えた。
+  右下まで移動したパネルはリサイズ後も右下に残り、押下中の倍率変更で回復は発生しなかった。
+  888×444 で右端をつかんで同じ位置で離すとき、丸め前の親座標で移動量を求めると左端が 13 px に保たれた。
+- [ヒープ操作の計測](../../crates/sashiko-ui/tests/heap.rs)では、物理サイズを変えながらカーブの評価、
+  パネル領域の解決と入力変換を 1,024 回行い、確保・ゼロ初期化確保・再確保・解放は各 0 回だった。
+  Flex と Grid の再配置や描画先の作り直しはこの区間に含めていない。
+
+[共通シェーダー](../development/shaders.md#sample-cook)を準備する。
+実機試験には[共有 GPU の排他手順](../development/testing.md#shared-gpu)を使う。
+
+```powershell
+cargo xtask test --release -p sashiko-ui --test canvas --test heap -- --nocapture
+cargo xtask test --release -p sashiko-ui-renderer --all-features --example gui-hud-terminal
+foreach ($features in 'vulkan,d3d12,development-validation','vulkan,d3d12') {
+    cargo xtask test --release -p sashiko-ui-renderer --test targets --features $features -- --ignored --test-threads=1
+}
+```
+
 <a id="ui-indicators"></a>
 
 ## 残量と進捗の表示

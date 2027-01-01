@@ -1,7 +1,9 @@
 //! Device-independent widgets, layout and paint commands in logical coordinates.
 //! Use [`widgets::Screen`] for retained controls and [`studio::Studio`] for authoring tools.
+//! [`canvas::CanvasScaler`] maps a physical viewport to their shared logical coordinates.
 //! The application passes the resulting [`DisplayList`] to `sashiko-ui-renderer`.
 
+pub mod canvas;
 pub mod editor;
 pub mod studio;
 pub mod style;

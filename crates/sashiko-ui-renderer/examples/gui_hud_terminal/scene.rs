@@ -105,7 +105,6 @@ impl Scene {
         graph: &mut Graph,
         game: &mut Game,
         extent: [u32; 2],
-        scale: f32,
     ) -> Result<ImageHandle, Box<dyn Error>> {
         let [w, h] = extent;
         let atlas = game.atlas.upload(graph)?;
@@ -151,17 +150,11 @@ impl Scene {
         let scene_view = graph.image_view(scene, 0, 0)?;
         self.output
             .tone_map(graph, "tone map world", scene_view, linear, 1.)?;
-        let [x, y, width, height] = game.viewport(extent, scale);
-        if width > 0 && height > 0 {
+        if let Some(hud) = game.viewport(extent) {
             self.ui
                 .record(
                     graph,
-                    Target {
-                        image: linear,
-                        logical_size: PANEL,
-                        viewport: RasterRect::new(x, y, width, height),
-                        load: LoadOp::Load,
-                    },
+                    Target::from_canvas(linear, hud, LoadOp::Load),
                     game.hud.paint(),
                     Programs {
                         image: Some(&self.hdr_image),

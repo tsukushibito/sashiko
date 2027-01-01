@@ -14,7 +14,10 @@ use sashiko_renderer::{
         runtime::{ResourceClass, Runtime, RuntimeConfig, WorkingSet},
     },
 };
-use sashiko_ui::{DisplayList, Draw, Paint, Rect};
+use sashiko_ui::{
+    DisplayList, Draw, Paint, Rect,
+    canvas::{CanvasScaler, DpiAxis, DpiCurve},
+};
 use sashiko_ui_renderer::{Programs, Target, UiRenderer};
 
 fn check_targets(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
@@ -24,12 +27,19 @@ fn check_targets(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>
         CanvasFragment::Fill,
     )?;
     let desc = ImageDesc::rgba8(4, 1);
+    let split = ImageDesc::rgba8(92, 92);
     let mut runtime = Runtime::new(
         config,
         Default::default(),
         WorkingSet {
             samplers: &[],
-            resources: &[ResourceClass::Image { desc, count: 2 }],
+            resources: &[
+                ResourceClass::Image { desc, count: 2 },
+                ResourceClass::Image {
+                    desc: split,
+                    count: 1,
+                },
+            ],
             raster: &[RasterPipelineRequest {
                 binding_sets: None,
                 program: program.clone(),
@@ -78,6 +88,37 @@ fn check_targets(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>
     }
     let hud = graph.readback_image("hud pixels", hud)?;
     let panel = graph.readback_image("terminal pixels", panel)?;
+    // A 10-unit square at the expanded right/bottom edge of each viewport.
+    // The short side is 36 px, so Expand (1.2) and the curve (1.25) give 1.5.
+    let scaler = CanvasScaler {
+        dpi_curve: Some(DpiCurve::new(DpiAxis::ShortestSide, &[(24, 1.), (48, 1.5)]).unwrap()),
+        ..CanvasScaler::new([30.; 2])
+    };
+    let image = graph.image("split screen", split)?;
+    graph.upload_image("empty", image, &[0; 92 * 92 * 4])?;
+    for (origin, extent) in [([1, 1], [90, 36]), ([1, 37], [36, 54])] {
+        let canvas = scaler.resolve_in(origin, extent).unwrap();
+        let [w, h] = canvas.logical_size();
+        list.replace(&[Draw {
+            bounds: Rect::xywh(w - 10., h - 10., 10., 10.),
+            clip: None,
+            paint: Paint::Fill([0., 1., 0., 1.]),
+        }])
+        .unwrap();
+        renderer
+            .record(
+                &mut graph,
+                Target::from_canvas(image, canvas, LoadOp::Load),
+                &list,
+                Programs {
+                    image: None,
+                    fill: Some(&program),
+                },
+                |_| None,
+            )
+            .unwrap();
+    }
+    let split_pixels = graph.readback_image("split screen pixels", image)?;
     let frame = runtime.submit(&graph.compile()?)?;
     let mut result = runtime
         .wait_for_frame(frame.id(), std::time::Duration::from_secs(15))?
@@ -95,6 +136,18 @@ fn check_targets(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>
                 "{pixel:?} vs {expected:?}"
             );
         }
+    }
+    let mut pixels = vec![0; 92 * 92 * 4];
+    result.readback_into(split_pixels, &mut pixels)?;
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (i % 92, i / 92);
+        let green = (76..91).contains(&x) && (22..37).contains(&y)
+            || (22..37).contains(&x) && (76..91).contains(&y);
+        assert_eq!(
+            *pixel,
+            if green { [0, 255, 0, 255] } else { [0; 4] },
+            "{x}, {y}"
+        );
     }
     drop(result);
     validation::check_validation(runtime)
