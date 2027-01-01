@@ -1,15 +1,18 @@
 //! A library is a preparation-time cache shared by all appearances of a rig.
 //! Mesh selection, inverse binds and materials never enter the animation cache key.
+#[cfg(test)]
+mod tests;
+
 use super::{
     BindPose, CatalogResult, ClipTimeline, Digest, LocalPose, PoseClip, Skeleton, TimelineAsset,
 };
 use glam::Mat4;
 use sashiko_asset::{
+    Equipment, MeshBlob, ObjectStore, SkinBlob,
     motion::{LocalTracks, RestSkeleton},
-    skin::SkinBinding,
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+use std::{collections::BTreeMap, fs, ops::Deref, path::Path, sync::Arc};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,7 +22,6 @@ struct Manifest {
     clips: BTreeMap<String, Digest>,
     #[serde(default)]
     chains: BTreeMap<String, Vec<usize>>,
-    mesh: Option<Digest>,
 }
 
 /// Parse once when preparing several clip selections from the same asset.
@@ -28,20 +30,18 @@ pub struct MotionManifest {
     rig: Digest,
     clips: BTreeMap<String, Digest>,
     chains: Arc<BTreeMap<String, Vec<usize>>>,
-    mesh: Option<Digest>,
 }
 
 impl MotionManifest {
     pub fn parse(data: &[u8]) -> CatalogResult<Self> {
         let file: Manifest = serde_json::from_slice(data)?;
-        if file.version != 1 || file.clips.is_empty() || file.clips.contains_key("") {
+        if file.version != 2 || file.clips.is_empty() || file.clips.contains_key("") {
             return Err("invalid motion manifest".into());
         }
         Ok(Self {
             rig: file.rig,
             clips: file.clips,
             chains: Arc::new(file.chains),
-            mesh: file.mesh,
         })
     }
 
@@ -52,14 +52,14 @@ impl MotionManifest {
     /// Load just the clock, root trajectory and event tracks. This checks
     /// the file digest, skeleton identity and timeline contract. Only
     /// [AnimationLibrary::prepare] also decodes and validates joint samples.
-    pub fn timeline<B: AsRef<[u8]>>(
+    pub fn timeline<B: Deref<Target: AsRef<[u8]>>>(
         &self,
         name: &str,
-        mut read: impl FnMut(&str) -> std::io::Result<B>,
+        mut read: impl FnMut(Digest) -> std::io::Result<B>,
     ) -> CatalogResult<ClipTimeline> {
         let id = *self.clips.get(name).ok_or("unknown motion selection")?;
-        let bytes = checked_read(id, "sclip", &mut read)?;
-        let (_, timeline) = decode_timeline(self.rig, bytes.as_ref())?;
+        let bytes = checked_read(id, &mut read)?;
+        let (_, timeline) = decode_timeline(self.rig, bytes.deref().as_ref())?;
         Ok(timeline)
     }
 }
@@ -142,7 +142,6 @@ pub struct MotionSet {
     rig: Arc<MotionRig>,
     chains: Arc<BTreeMap<String, Vec<usize>>>,
     clips: BTreeMap<String, Arc<PoseClip>>,
-    mesh: Option<Digest>,
 }
 
 impl AnimationLibrary {
@@ -163,16 +162,59 @@ impl AnimationLibrary {
     pub fn open(&mut self, path: &Path, selection: &[&str]) -> CatalogResult<MotionSet> {
         let dir = path.parent().ok_or("missing motion library directory")?;
         let manifest = MotionManifest::parse(&fs::read(path)?)?;
-        self.prepare(&manifest, selection, |key| fs::read(dir.join(key)))
+        self.prepare(&manifest, selection, |id| {
+            let extension = if id == manifest.rig { "srig" } else { "sclip" };
+            fs::read(dir.join(format!("{id}.{extension}")))
+        })
+    }
+
+    /// Load the selected catalog objects directly from a store, borrowing
+    /// their payloads for decoding. No separate motion manifest is needed.
+    pub fn prepare_stored(
+        &mut self,
+        model: &Equipment,
+        selection: &[&str],
+        store: &ObjectStore,
+    ) -> CatalogResult<MotionSet> {
+        let objects: BTreeMap<_, _> = model
+            .rig
+            .iter()
+            .chain(model.clips.values())
+            .map(|r| (r.hash, r))
+            .collect();
+        self.prepare_equipment(model, selection, |id| store.load(objects[&id]))
+    }
+
+    /// Prepare imported motion using the same cache and sample budget as a
+    /// manifest. A rig with no authored clips can still supply its bind pose.
+    pub fn prepare_equipment<B: Deref<Target: AsRef<[u8]>>>(
+        &mut self,
+        model: &Equipment,
+        selection: &[&str],
+        read: impl FnMut(Digest) -> std::io::Result<B>,
+    ) -> CatalogResult<MotionSet> {
+        if model.clips.contains_key("") {
+            return Err("empty motion name".into());
+        }
+        let file = MotionManifest {
+            rig: model.rig.ok_or("model has no skeleton")?.hash,
+            clips: model
+                .clips
+                .iter()
+                .map(|(name, blob)| (name.clone(), blob.hash))
+                .collect(),
+            chains: Arc::default(),
+        };
+        self.prepare(&file, selection, read)
     }
 
     /// Load from a pack or memory. A failed request cannot publish a partial set
     /// or consume a caller's budget.
-    pub fn prepare<B: AsRef<[u8]>>(
+    pub fn prepare<B: Deref<Target: AsRef<[u8]>>>(
         &mut self,
         file: &MotionManifest,
         selection: &[&str],
-        mut read: impl FnMut(&str) -> std::io::Result<B>,
+        mut read: impl FnMut(Digest) -> std::io::Result<B>,
     ) -> CatalogResult<MotionSet> {
         if selection.iter().any(|name| !file.clips.contains_key(*name)) {
             return Err("unknown motion selection".into());
@@ -180,8 +222,8 @@ impl AnimationLibrary {
         let rig = if let Some(rig) = self.rigs.get(&file.rig) {
             rig.clone()
         } else {
-            let bytes = checked_read(file.rig, "srig", &mut read)?;
-            Arc::new(MotionRig::decode(file.rig, bytes.as_ref())?)
+            let bytes = checked_read(file.rig, &mut read)?;
+            Arc::new(MotionRig::decode(file.rig, bytes.deref().as_ref())?)
         };
         let parents = rig.skeleton().parents();
         for (role, chain) in file.chains.iter() {
@@ -205,8 +247,8 @@ impl AnimationLibrary {
                 }
                 c.clone()
             } else {
-                let bytes = checked_read(id, "sclip", &mut read)?;
-                let clip = Arc::new(rig.decode_clip(bytes.as_ref(), remaining)?);
+                let bytes = checked_read(id, &mut read)?;
+                let clip = Arc::new(rig.decode_clip(bytes.deref().as_ref(), remaining)?);
                 remaining -= clip.timeline().frames() * rig.skeleton().joint_count();
                 pending.insert(id, clip.clone());
                 clip
@@ -230,20 +272,17 @@ impl AnimationLibrary {
             rig,
             chains: file.chains.clone(),
             clips,
-            mesh: file.mesh,
         })
     }
 }
 
-fn checked_read<B: AsRef<[u8]>>(
+fn checked_read<B: Deref<Target: AsRef<[u8]>>>(
     id: Digest,
-    ext: &str,
-    read: &mut impl FnMut(&str) -> std::io::Result<B>,
+    read: &mut impl FnMut(Digest) -> std::io::Result<B>,
 ) -> CatalogResult<B> {
-    let key = format!("{id}.{ext}");
-    let data = read(&key)?;
-    if Digest::of(data.as_ref()) != id {
-        return Err(format!("motion content digest mismatch: {key}").into());
+    let data = read(id)?;
+    if Digest::of(data.deref().as_ref()) != id {
+        return Err(format!("motion content digest mismatch: {id}").into());
     }
     Ok(data)
 }
@@ -277,66 +316,56 @@ impl MotionSet {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.clips.keys().map(String::as_str)
     }
-    pub fn load_mesh<B: AsRef<[u8]>>(
-        &self,
-        mut read: impl FnMut(&str) -> std::io::Result<B>,
-    ) -> CatalogResult<MeshBinding> {
-        let data = checked_read(
-            self.mesh.ok_or("no mesh in motion set")?,
-            "smesh",
-            &mut read,
-        )?;
-        let mesh = SkinBinding::decode(data.as_ref())?;
-        if mesh.skeleton != self.rig.id {
+}
+
+/// Mesh-local palette order and inverse binds. The renderer owns vertex
+/// streams, so the binding retains no geometry or per-vertex influences.
+pub struct MeshBinding {
+    rig: Arc<MotionRig>,
+    joints: Vec<(usize, Mat4)>,
+}
+
+impl MeshBinding {
+    pub fn new(rig: &Arc<MotionRig>, mesh: &MeshBlob, skin: &SkinBlob) -> CatalogResult<Self> {
+        if skin.skeleton != rig.id {
             return Err("mesh refers to a different rest skeleton".into());
         }
-        let mut inverse = Vec::with_capacity(mesh.joints.len());
-        for (&j, rows) in mesh.joints.iter().zip(&mesh.inverse_bind) {
-            let [x, y, z] = *rows;
+        let n = skin.joints.len();
+        if n == 0
+            || n > 65536
+            || skin.inverse_bind.len() != n
+            || mesh.vertices.is_empty()
+            || skin.influences.len() != mesh.vertices.len()
+            || skin
+                .influences
+                .iter()
+                .any(|v| v.joints.iter().any(|&j| usize::from(j) >= n))
+        {
+            return Err("invalid mesh skin dimensions or palette index".into());
+        }
+        let mut joints = Vec::with_capacity(n);
+        for (&joint, &[x, y, z]) in skin.joints.iter().zip(&skin.inverse_bind) {
             let m = Mat4::from_cols_array_2d(&[x, y, z, [0., 0., 0., 1.]]).transpose();
-            if j as usize >= self.rig.skeleton().joint_count()
+            if joint as usize >= rig.skeleton().joint_count()
                 || !m.is_finite()
+                || m.determinant() == 0.
                 || !m.inverse().is_finite()
             {
                 return Err("invalid mesh-to-rig binding".into());
             }
-            inverse.push(m);
+            joints.push((joint as usize, m));
         }
-        Ok(MeshBinding {
-            rig: self.rig.clone(),
-            mesh,
-            inverse,
+        Ok(Self {
+            rig: rig.clone(),
+            joints,
         })
     }
-}
 
-/// Skinning input prepared for a specific rest skeleton. A mesh can bind
-/// only a subset of the rig and can use a different palette order.
-pub struct MeshBinding {
-    rig: Arc<MotionRig>,
-    mesh: SkinBinding,
-    inverse: Vec<Mat4>,
-}
-impl MeshBinding {
-    pub fn skin(&self) -> &SkinBinding {
-        &self.mesh
-    }
     pub fn rig(&self) -> &MotionRig {
         &self.rig
     }
     pub fn palette_len(&self) -> usize {
-        self.inverse.len()
-    }
-
-    #[cfg(feature = "rendering")]
-    pub fn mesh_data(&self) -> super::PipelineResult<super::MeshData> {
-        let (vertices, weights) = super::render_vertices(&self.mesh.vertices)?;
-        Ok(super::MeshData::skinned_surface(
-            &vertices,
-            &self.mesh.indices,
-            self.palette_len(),
-            &weights,
-        )?)
+        self.joints.len()
     }
 
     #[cfg(feature = "rendering")]
@@ -348,13 +377,10 @@ impl MeshBinding {
         if !Arc::ptr_eq(pose.skeleton(), self.rig.skeleton()) || out.len() != self.palette_len() {
             return Err("incorrect skeleton or output length".into());
         }
-        for ((dest, &joint), inv) in out.iter_mut().zip(&self.mesh.joints).zip(&self.inverse) {
-            let model = Mat4::from_cols_array_2d(
-                &pose
-                    .joint(joint as usize)
-                    .ok_or("pose does not cover mesh")?,
-            );
-            let cols = (model * *inv).to_cols_array_2d();
+        for (dest, &(joint, inv)) in out.iter_mut().zip(&self.joints) {
+            let model =
+                Mat4::from_cols_array_2d(&pose.joint(joint).ok_or("pose does not cover mesh")?);
+            let cols = (model * inv).to_cols_array_2d();
             *dest = super::Transform::new(std::array::from_fn(|row| cols.map(|c| c[row])))?;
         }
         Ok(())

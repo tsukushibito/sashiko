@@ -4,6 +4,9 @@ name = "animation-lab"
 [run]
 features = ["desktop"]
 
+[cook]
+script = "cook.py"
+
 [package]
 script = "package.py"
 result = "animation-lab-win64.zip"

@@ -425,7 +425,8 @@ impl PbrMaterial {
         let mut iter = maps.iter().cloned();
         Self::from_graph(template.instantiate(), |_| Ok(iter.next().unwrap()))
     }
-    pub(crate) fn template(&self) -> Option<&MaterialTemplate> {
+    /// Imported graph layout and coverage, including before image upload.
+    pub fn template(&self) -> Option<&MaterialTemplate> {
         match &self.source {
             PbrSource::PendingGraph { template, .. } => Some(template),
             PbrSource::Compiled(c) => Some(c.instance.template()),

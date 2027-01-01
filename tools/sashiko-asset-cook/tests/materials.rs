@@ -271,8 +271,10 @@ fn authored_override_recooks_and_validation_rejects_bad_bindings() -> Result {
     let Project(ref root) = Project::new()?;
     let (mut doc, mut recipe) = inputs(root)?;
     let mut bad = doc.clone();
-    bad["extensionsRequired"] = json!(["KHR_materials_transmission"]);
-    assert!(!cook(root, &bad, &recipe)?.status.success());
+    bad["extensionsRequired"] = json!(["KHR_materials_pbrSpecularGlossiness"]);
+    let output = cook(root, &bad, &recipe)?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("metallic-roughness"));
     bad = doc.clone();
     bad["materials"][0]["extensions"]["KHR_materials_specular"]["specularTexture"]["index"] =
         json!(99);
@@ -284,7 +286,11 @@ fn authored_override_recooks_and_validation_rejects_bad_bindings() -> Result {
         .as_object_mut()
         .unwrap()
         .remove("TEXCOORD_1");
-    assert!(!cook(root, &doc, &recipe)?.status.success());
+    assert!(cook(root, &doc, &recipe)?.status.success());
+    let scene = root.join("scene");
+    let package = ScenePackage::open(&scene)?;
+    let mesh = ObjectStore::new(&scene).load(&package.primitives[0].mesh)?;
+    assert!(mesh.mesh()?.vertices.iter().all(|v| v.uv1 == Some([0.; 2])));
     recipe["material_overrides"] = json!({"0":"source/stripe.material.json"});
     let path = root.join("source/stripe.material.json");
     let mut authored = json!({"version":1,"nodes":[{"op":"surface","material":{

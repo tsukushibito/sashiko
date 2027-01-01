@@ -153,20 +153,38 @@ impl Fixture {
         let indices = (0..vertices.len() as u32).collect::<Vec<_>>();
         let a = meshes.create(MeshData::surface(&vertices, &indices)?)?;
         let b = meshes.create(MeshData::surface(&tri.map(vertex), &[0, 1, 2])?)?;
+        // Exercise both layout classes across the fixed and tracked DDGI suites.
+        let module = if tracked {
+            ComputeSkinProgram::MODULE
+        } else {
+            ComputeSkinProgram::UV1_MODULE
+        };
         let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("standard-shaders")
             .join(format.asset_directory())
-            .join(format!("skin.comp.{}", format.extension()));
-        let kernel = ComputeSkinProgram::import(format, &std::fs::read(shader)?)?;
-        let skin = MeshData::skinned_surface(
-            &tri.map(vertex),
-            &[0, 1, 2],
-            1,
-            &[JointWeights {
-                joints: [0; 4],
-                weights: [1., 0., 0., 0.],
-            }; 3],
-        )?;
+            .join(format!("{module}.{}", format.extension()));
+        let bytes = std::fs::read(shader)?;
+        let weights = [JointWeights {
+            joints: [0; 4],
+            weights: [1., 0., 0., 0.],
+        }; 3];
+        let (skin, kernel) = if tracked {
+            (
+                MeshData::skinned_surface(&tri.map(vertex), &[0, 1, 2], 1, &weights)?,
+                ComputeSkinProgram::import(format, &bytes)?,
+            )
+        } else {
+            (
+                MeshData::skinned_surface_uv1(
+                    &tri.map(vertex),
+                    &[[0.75, 0.25]; 3],
+                    &[0, 1, 2],
+                    1,
+                    &weights,
+                )?,
+                ComputeSkinProgram::import_uv1(format, &bytes)?,
+            )
+        };
         let mut prep = Preparation::new(NonZeroUsize::MIN);
         let skin_program = skin.prepare_compute_skin(&kernel)?;
         skin_program.reserve_pose(&mut prep)?;

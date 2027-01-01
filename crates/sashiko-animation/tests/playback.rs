@@ -211,3 +211,14 @@ fn synchronized_root_intervals_cross_the_seam_from_a_negative_phase() {
         [2., 0., 0.]
     );
 }
+
+#[test]
+fn bind_workspace_preserves_joint_indices_in_an_unordered_skeleton() {
+    let skeleton = Skeleton::new(vec![Some(1), None]).unwrap();
+    let bind =
+        sashiko_animation::BindPose::new(skeleton, |i| local(DVec3::Y * (i + 1) as f64)).unwrap();
+    let pose = PoseWorkspace::from_bind(&bind);
+    for joint in 0..2 {
+        assert_eq!(pose.joint(joint), bind.joint(joint));
+    }
+}

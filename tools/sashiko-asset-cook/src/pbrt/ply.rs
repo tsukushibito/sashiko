@@ -210,15 +210,20 @@ pub(super) fn cook(
     let id = AssetId::from_u128(u128::from_be_bytes(identifier[..16].try_into()?));
     let recipe = format!("metres={:08x},reverse={reverse}", scale.to_bits());
     let mesh = cache.convert(id, "pbrt-ply", &recipe, &bytes, || {
-        geometry::triangles(
-            positions,
-            normals,
-            uvs,
-            None,
-            geometry::Tangents::GeneratePbrt,
-            indices,
+        Ok(geometry::triangles(
+            geometry::Surface {
+                positions,
+                normals,
+                uvs,
+                secondary: None,
+                tangents: geometry::Tangents::GeneratePbrt,
+                indices,
+                influences: Vec::new(),
+            },
             super::change_basis(),
-        )
+        )?
+        .mesh
+        .encode()?)
     })?;
     Ok((mesh, nf, zero_normals))
 }

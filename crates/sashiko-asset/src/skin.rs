@@ -150,51 +150,108 @@ fn geometry(
     Ok((vertices, indices))
 }
 
-/// Mesh-local palette entries are independent of any animation frames. The
-/// skeleton digest binds palette indices to a specific rest hierarchy.
-pub struct SkinBinding {
+/// Four joint indices into a mesh palette and their normalized weights.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Influence {
+    pub joints: [u16; 4],
+    pub weights: [f32; 4],
+}
+
+/// Attaches one cooked mesh to a rest skeleton. Influences share the mesh's
+/// vertex order. The palette lists only the joints this mesh uses, and the
+/// digest binds those joint numbers to a specific rest hierarchy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinBlob {
     pub skeleton: crate::Digest,
-    pub vertices: Vec<SkinVertex>,
-    pub indices: Vec<u32>,
+    pub influences: Vec<Influence>,
     pub joints: Vec<u32>,
     pub inverse_bind: Vec<[[f32; 4]; 3]>,
 }
 
-impl SkinBinding {
-    pub fn decode(mut input: &[u8]) -> io::Result<Self> {
-        if records::<8>(&mut input, 1)?[0] != *b"SKMESH01" {
-            return Err(invalid("unsupported skinned mesh"));
-        }
-        let skeleton = crate::Digest::from_sha256(records::<32>(&mut input, 1)?[0]);
-        let sizes = records::<4>(&mut input, 3)?;
-        let [points, elements, joints] =
-            std::array::from_fn(|i| u32::from_le_bytes(sizes[i]) as usize);
-        if joints == 0 || joints > (u16::MAX as usize) + 1 {
+pub(super) const SKIN: &[u8] = b"RSKIN001";
+
+impl SkinBlob {
+    fn check(&self) -> io::Result<()> {
+        let palette = self.joints.len();
+        if palette == 0 || palette > usize::from(u16::MAX) + 1 || palette != self.inverse_bind.len()
+        {
             return Err(invalid("invalid mesh palette size"));
         }
-        let v = records::<72>(&mut input, points)?;
-        let ix = records::<4>(&mut input, elements)?;
-        let palette = records::<52>(&mut input, joints)?;
-        if !input.is_empty() {
-            return Err(invalid("trailing mesh data"));
-        }
-        let (vertices, indices) = geometry(v, ix, joints)?;
-        let (joints, inverse_bind) = palette
-            .iter()
-            .map(|record| {
-                (
-                    u32::from_le_bytes(record[..4].try_into().unwrap()),
-                    rows(&record[4..]),
-                )
+        if self.influences.is_empty()
+            || self.influences.iter().any(|v| {
+                v.weights.iter().any(|w| !w.is_finite() || *w < 0.)
+                    || (v.weights.iter().sum::<f32>() - 1.).abs() > 1e-3
+                    || v.joints.iter().any(|&j| usize::from(j) >= palette)
             })
-            .unzip();
-        Ok(Self {
+        {
+            return Err(invalid("invalid cooked joint indices or weights"));
+        }
+        if !self
+            .inverse_bind
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|v| v.is_finite())
+        {
+            return Err(invalid("nonfinite inverse bind"));
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        self.check()?;
+        let mut out = SKIN.to_vec();
+        out.extend(self.skeleton.to_bytes());
+        for n in [self.influences.len(), self.joints.len()] {
+            out.extend(u32::try_from(n).map_err(invalid)?.to_le_bytes());
+        }
+        for v in &self.influences {
+            out.extend(v.joints.iter().flat_map(|j| j.to_le_bytes()));
+            out.extend(v.weights.iter().flat_map(|w| w.to_le_bytes()));
+        }
+        for (joint, bind) in self.joints.iter().zip(&self.inverse_bind) {
+            out.extend(joint.to_le_bytes());
+            out.extend(bind.iter().flatten().flat_map(|v| v.to_le_bytes()));
+        }
+        Ok(out)
+    }
+
+    pub fn decode(mut input: &[u8]) -> io::Result<Self> {
+        if records::<8>(&mut input, 1)?[0] != *SKIN {
+            return Err(invalid("unsupported mesh skin"));
+        }
+        let skeleton = crate::Digest::from_sha256(records::<32>(&mut input, 1)?[0]);
+        let sizes = records::<4>(&mut input, 2)?;
+        let [points, palette] = std::array::from_fn(|i| u32::from_le_bytes(sizes[i]) as usize);
+        let vertices = records::<24>(&mut input, points)?;
+        let joints = records::<52>(&mut input, palette)?;
+        if !input.is_empty() {
+            return Err(invalid("trailing skin data"));
+        }
+        let skin = Self {
             skeleton,
-            vertices,
-            indices,
-            joints,
-            inverse_bind,
-        })
+            influences: vertices
+                .iter()
+                .map(|v| Influence {
+                    joints: std::array::from_fn(|i| u16::from_le_bytes([v[2 * i], v[2 * i + 1]])),
+                    weights: floats(v, 8),
+                })
+                .collect(),
+            joints: joints
+                .iter()
+                .map(|r| u32::from_le_bytes(r[..4].try_into().unwrap()))
+                .collect(),
+            inverse_bind: joints.iter().map(|r| rows(&r[4..])).collect(),
+        };
+        skin.check()?;
+        Ok(skin)
+    }
+
+    #[cfg(feature = "metrics")]
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.influences.capacity() * size_of::<Influence>()
+            + self.joints.capacity() * size_of::<u32>()
+            + self.inverse_bind.capacity() * size_of::<[[f32; 4]; 3]>()
     }
 }
 
@@ -250,5 +307,34 @@ mod tests {
         ] {
             assert!(Skin::decode(bytes).is_err());
         }
+    }
+
+    #[test]
+    fn mesh_skins_round_trip_and_reject_foreign_palette_slots() -> io::Result<()> {
+        let skin = SkinBlob {
+            skeleton: crate::Digest::of(b"rig"),
+            influences: vec![
+                Influence {
+                    joints: [1, 0, 0, 0],
+                    weights: [0.75, 0.25, 0., 0.],
+                },
+                Influence {
+                    joints: [0; 4],
+                    weights: [1., 0., 0., 0.],
+                },
+            ],
+            joints: vec![4, 9],
+            inverse_bind: vec![[[1., 0., 0., 2.], [0., 1., 0., 3.], [0., 0., 1., 4.]]; 2],
+        };
+        let bytes = skin.encode()?;
+        assert_eq!(SkinBlob::decode(&bytes)?, skin);
+        assert!(SkinBlob::decode(&bytes[..bytes.len() - 1]).is_err());
+        let mut foreign = skin.clone();
+        foreign.influences[0].joints[0] = 2;
+        assert!(foreign.encode().is_err());
+        let mut light = skin;
+        light.influences[1].weights[0] = 0.5;
+        assert!(light.encode().is_err());
+        Ok(())
     }
 }

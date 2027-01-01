@@ -21,6 +21,7 @@ pub use blob::{ImageBlob, ImageBlobFormat, MeshBlob, MeshVertex};
 pub use catalog::{
     AssetId, BlobRef, Catalog, Digest, Equipment, Generation, MaterialSlot, Primitive,
 };
+pub use skin::SkinBlob;
 #[cfg(feature = "metrics")]
 pub use store::StoreStats;
 pub use store::{ObjectBytes, ObjectStore};

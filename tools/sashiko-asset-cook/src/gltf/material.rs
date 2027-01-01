@@ -79,6 +79,7 @@ pub(super) struct SourceMaterial {
     pub(super) blob: MaterialBlob,
     pub(super) images: Vec<(usize, ImageRecipe)>,
     pub(super) uv1: bool,
+    pub(super) sets: [u32; 2],
     pub(super) tangent_uv1: bool,
 }
 
@@ -131,6 +132,7 @@ impl SourceMaterial {
             blob,
             images,
             uv1,
+            sets: [0, 1],
             tangent_uv1,
         }
     }
@@ -139,6 +141,7 @@ impl SourceMaterial {
         source: gltf::Material<'_>,
         policy: &TexturePolicy,
         model: &std::path::Path,
+        notes: &mut Vec<String>,
     ) -> Result<Self> {
         let raw: Inputs = if let Some(i) = source.index() {
             serde_json::from_value(serde_json::to_value(&document.as_json().materials[i])?)?
@@ -150,6 +153,8 @@ impl SourceMaterial {
             policy,
             model,
             images: Vec::new(),
+            sets: [None; 2],
+            omitted: Default::default(),
         };
         let pbr = source.pbr_metallic_roughness();
         let [r, g, b, a] = pbr.base_color_factor();
@@ -255,7 +260,22 @@ impl SourceMaterial {
                 Ok(ports.images[index])
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self::new(blob, images))
+        let mut material = Self::new(blob, images);
+        for (i, set) in ports.sets.into_iter().enumerate() {
+            if let Some(source) = set {
+                material.sets[i] = source;
+            }
+        }
+        for set in ports.omitted {
+            let name = source
+                .name()
+                .map(str::to_owned)
+                .unwrap_or_else(|| source.index().unwrap_or_default().to_string());
+            notes.push(format!(
+                "Used zero UVs for TEXCOORD_{set} beyond two sets on material {name}."
+            ));
+        }
+        Ok(material)
     }
 
     // Imported glTF shares the base texture between RGB and coverage. The
@@ -270,20 +290,23 @@ impl SourceMaterial {
             .unwrap_or_default()
     }
 
-    pub(super) fn check_uvs(&self, primitive: &gltf::Primitive<'_>) -> Result<()> {
-        for map in self.blob.template().maps() {
-            let set = u32::from(map.texture.uv.set);
-            if primitive.get(&gltf::Semantic::TexCoords(set)).is_none() {
-                return Err(format!("textured primitive is missing TEXCOORD_{set}").into());
-            }
-        }
-        Ok(())
+    pub(super) fn missing_uvs(
+        &self,
+        primitive: &gltf::Primitive<'_>,
+    ) -> std::collections::BTreeSet<u32> {
+        self.blob
+            .template()
+            .maps()
+            .iter()
+            .map(|m| self.sets[usize::from(m.texture.uv.set)])
+            .filter(|&set| primitive.get(&gltf::Semantic::TexCoords(set)).is_none())
+            .collect()
     }
 
     pub(super) fn geometry_key(&self) -> [u8; 2] {
         [self.uv1.into(), self.tangent_uv1.into()]
     }
-    fn needs_pixels(&self) -> bool {
+    pub(super) fn needs_pixels(&self) -> bool {
         self.blob.lods().report().decision == ir::LodDecision::MissingSamples
     }
 
@@ -312,4 +335,20 @@ impl SourceMaterial {
         }
         Ok(crate::material::assess(self.blob.graph(), &maps)?.encode()?)
     }
+}
+
+// Reassess after all edits, using the full graph embedded in the published material.
+pub(crate) fn refresh(
+    id: sashiko_asset::AssetId,
+    part: &mut sashiko_asset::Primitive,
+    cache: &mut crate::cache::Cache<'_>,
+) -> Result<()> {
+    let root = cache.output();
+    let bytes = ObjectStore::new(root).load(&part.material)?;
+    let graph = MaterialBlob::decode(&bytes)?.graph().clone();
+    let material = SourceMaterial::new(crate::material::plan(graph)?, Vec::new());
+    part.material = cache.convert(id, "material", "", &material.inputs(&part.images)?, || {
+        material.cook(root, &part.images)
+    })?;
+    Ok(())
 }

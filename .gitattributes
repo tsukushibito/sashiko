@@ -76,7 +76,7 @@
 /crates/sashiko/tests/fixtures/characters/*.rgba binary
 /crates/sashiko/tests/fixtures/characters/*.skin binary
 /verification/fixtures/characters/*.sclip binary
-/verification/fixtures/characters/*.smesh binary
+/verification/fixtures/characters/*.glb binary
 /verification/fixtures/characters/*.srig -text
 /verification/fixtures/characters/*.json text eol=lf
 /tools/sashiko-asset-cook/python/motion/*.py text eol=lf

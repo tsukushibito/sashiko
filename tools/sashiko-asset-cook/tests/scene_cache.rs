@@ -196,3 +196,62 @@ fn ddgi_geometry_is_optional_and_loads_only_the_selected_path() -> Result {
     assert!(!gi.load_triangles(&store)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn static_commands_print_source_and_geometry_notes_once_even_on_cache_hits() -> Result {
+    let Project(ref root) = Project::new()?;
+    fs::write(
+        root.join("recipe.json"),
+        include_str!("materials/recipe.json"),
+    )?;
+    let path = root.join("source/narrow.gltf");
+    let mut model = read_json(&path)?;
+    model["nodes"] = json!([{"mesh":0},{"mesh":0,"translation":[1,0,0]}]);
+    model["scenes"][0]["nodes"] = json!([0, 1]);
+    model["extensionsRequired"] = json!(["KHR_lights_punctual"]);
+    model["extensionsUsed"] = model["extensionsRequired"].clone();
+    model["extensions"] =
+        json!({"KHR_lights_punctual":{"lights":[{"name":"Lamp","type":"point"}]}});
+    let primitives = model["meshes"][0]["primitives"].as_array_mut().unwrap();
+    primitives[0]["attributes"] = json!({"POSITION":0, "TANGENT":2});
+    primitives[0]["targets"] = json!([{"POSITION":0}]);
+    primitives.push(json!({"attributes":{"POSITION":0},"mode":1}));
+    fs::write(path, serde_json::to_vec(&model)?)?;
+
+    let scene = || {
+        run(
+            root,
+            "scene",
+            &["--cache", "cache", "--timings", "times.json"],
+        )
+    };
+    let tree = Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
+        .current_dir(root)
+        .args(["tree", "source/narrow.gltf", "mesh.tree"])
+        .output()?;
+    for output in [scene()?, scene()?, tree] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        for message in [
+            "marked required",
+            "Skipped light Lamp",
+            "missing TEXCOORD_0 on mesh 0 primitive 0 on node 0",
+            "morph targets at rest on mesh 0 primitive 0 on node 1",
+            "node 0 (Lines)",
+            "tangents without NORMAL",
+            "flat normals",
+        ] {
+            let mut lines = stderr.lines().filter(|line| line.contains(message));
+            assert!(
+                lines
+                    .next()
+                    .is_some_and(|line| line.contains("narrow.gltf")),
+                "{message}: {stderr}"
+            );
+            assert!(lines.next().is_none(), "{stderr}");
+        }
+    }
+    let times = read_json(&root.join("times.json"))?;
+    assert_eq!(times["conversions"]["local_mesh"]["reused"], 1);
+    Ok(())
+}

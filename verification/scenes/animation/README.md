@@ -6,17 +6,27 @@
 
 ## 人型と四足型の動き、固定目標への補正を比べる
 
-[animation-lab](src/main.rs) は [変換済みの素材](../../fixtures/characters/CREDITS.txt) を使います。画面を開かない `--check` には Python や原本の取得は不要です。描画と ZIP 作成には[シェーダーの事前クック](../../../docs/development/shaders.md#sample-cook)が必要です。最初のコマンドは画面を開かずに全動作の接地、目標との距離、障害物での停止を調べます。下の三つは Windows の実機用です。既定の D3D12 から Vulkan に切り替えるときは引数に `--vulkan` を加えます。
+[animation-lab](src/main.rs) は [4 体の GLB](../../fixtures/characters/CREDITS.txt) と、それぞれの骨格に合わせた動作を使います。画面を開かずに接地、目標との距離、障害物での停止を調べるには `cargo run --locked --release -p animation-lab -- --check` を実行します。骨格と動作は Git に入っているので、クック、Python、Git LFS は不要です。
 
-Windows 版の ZIP は `cargo sashiko --project verification/scenes/animation package --output "$run/lab"` で作成できます。`$run` は下の撮影例の課題別ディレクトリです。ビルド済みの依存クレートを使う場合は `--offline` を指定できます。配布用の `animation-lab-win64.zip` は 4 体の表示に使う 14 本のクリップ、シェーダー、書体、クレジットと操作説明を含みます。すべて展開して `animation-lab.exe` を開くと、同じ場所の `motion-lab` フォルダーから読み込みます。
+Windows で起動するには Python と[シェーダーの制作環境](../../../docs/development/shaders.md#sample-cook)を用意します。次の 1 行でモデルとシェーダーをクックして起動します。既定は D3D12 です。`--run` の後ろに `--vulkan`、`--human --bones`、`--warp --clip 1` などを指定できます。
 
 ```powershell
-cargo run --locked --release -p animation-lab -- --check
-cargo xtask shaders cook
-cargo xtask shaders materials --project renderer
-cargo sashiko --project verification/scenes/animation run
-cargo sashiko --project verification/scenes/animation run -- --human --bones
-cargo sashiko --project verification/scenes/animation run -- --warp --clip 1
+python verification/scenes/animation/cook.py "$taskRun/lab" --run
+```
+
+ZIP を作る場合も次の 1 行でクックから行います。新しい出力先を指定します。
+
+```powershell
+cargo sashiko --project verification/scenes/animation package --output "$taskRun/package"
+```
+
+`animation-lab-win64.zip` はカタログと描画用のオブジェクト、表示に使う 14 本のクリップ、シェーダー、書体、クレジットと操作説明を含みます。すべて展開して `animation-lab.exe` を開くと、同じ場所の `motion-lab` から読み込みます。
+
+クックと起動を分けるときは次のようにします。素材を更新したり、成果物が足りなかったりする場合は先頭のコマンドを再実行します。`--check-models` は両 API の描画準備をウィンドウなしで調べます。表示するにはこの引数を外します。
+
+```powershell
+cargo sashiko --project verification/scenes/animation cook --output "$taskRun/lab"
+cargo run --locked --release -p animation-lab --features desktop -- --cooked "$taskRun/lab" --check-models
 ```
 
 | キー | 1 | 2 | 3 |
@@ -32,24 +42,49 @@ cargo sashiko --project verification/scenes/animation run -- --warp --clip 1
 ```powershell
 $run = Join-Path $taskRun "animation-lab"
 New-Item -ItemType Directory -Path $run -Force | Out-Null
-cargo run --locked --release -p animation-lab --features capture -- --warp --frame 97 --shot "$run/contact.png"
-cargo run --locked --release -p animation-lab --features capture -- --clip 2 --sequence "$run/walk"
+cargo run --locked --release -p animation-lab --features capture -- --cooked "$taskRun/lab" --warp --frame 97 --shot "$run/contact.png"
+cargo run --locked --release -p animation-lab --features capture -- --cooked "$taskRun/lab" --clip 2 --sequence "$run/walk"
 ```
 
-### クリップを選んで制作時に変換する
+<a id="preview"></a>
 
-Python 3.11 用の環境で次のように実行します。初回の `--fetch` は選択に必要な[原本](../../../tools/sashiko-asset-cook/python/motion/sources.json)だけを取得し、SHA-256 を照合します。全組の再生成には動作・モデルの原本と、FBX 用に bpy 4.2.0 を入れた Python を使います。再実行時は `--fetch` を外してオフラインで処理できます。
+### Blender から書き出したモデルを開く
+
+`--model` にクック済みフォルダーと `.meta.json` の `asset_id` を渡します。境界に合わせて視点を置き、モデルに収録したクリップを名前順の 1 番から選びます。`--clip 2` なら 2 番目です。指定を省くと最初の動作を再生し、動作がなければ基準姿勢で表示します。ドラッグ、Space、左右キー、R が使えます。
+
+```powershell
+$id = (Get-Content source/actor.glb.meta.json -Raw | ConvertFrom-Json).asset_id
+cargo run --locked --release -p animation-lab --features desktop -- --model "$taskRun/actor" $id
+```
+
+最初に[モデルを取り込み](../../../docs/development/asset-tools.md#equipment-cook)、次の手順で表示用の材質を用意します。モデルの単位や繰り返すクリップ名は `.meta.json` の `scale` と `loops` で指定できます。
+
+```powershell
+cargo run --locked --release -p sashiko-asset-cook -- import source/actor.glb
+cargo run --locked --release -p sashiko-asset-cook -- cook source "$taskRun/actor" --cache "$taskRun/actor-cache"
+python verification/scenes/animation/cook.py "$taskRun/actor" --materials
+```
+
+材質の構造が [Lab の承認値](materials.sha256) と異なる場合は、[シェーダーの審査手順](../../../docs/development/shaders.md#合成材質をコンパイルする)に従って両 API の出力を確認します。承認した値を `vulkan 空白 SHA-256`、`d3d12 空白 SHA-256` の 2 行で制作側のファイルに保存し、起動コマンドの前に `$env:SASHIKO_LAB_PREVIEW_PINS = Get-Content approved.sha256 -Raw` としてビルドに渡します。配布先のファイルからは承認しません。確認後に `Remove-Item Env:SASHIKO_LAB_PREVIEW_PINS` で元に戻します。
+
+<a id="retarget"></a>
+
+### 別の骨格から動作を移す
+
+モデル本体は先にクックします。次の例の `$taskRun/lab` は上のクック先です。Python 3.11 で、`--fetch` は選択した[動作の原本](../../../tools/sashiko-asset-cook/python/motion/sources.json)だけを取得して SHA-256 を照合します。取得済みなら外せます。FBX の動作には bpy 4.2.0 が必要です。
 
 ```powershell
 $tool = "tools/sashiko-asset-cook/python/motion"
 python -m pip install -r "$tool/requirements.txt"
 python -B "$tool/test_motion.py"
-python -B "$tool/cook.py" "$run/source" "$run/one" --fetch --targets primary --clips walk
+python -B "$tool/cook.py" "$taskRun/source" "$taskRun/one" --catalog "$taskRun/lab" --fetch --targets primary --clips walk
 python -m pip install bpy==4.2.0
-python -B "$tool/cook.py" "$run/source" "$run/all" --targets primary traveller fox shepherd --fetch --bpy (Get-Command python).Source
+python -B "$tool/cook.py" "$taskRun/source" "$taskRun/all" --catalog "$taskRun/lab" --targets primary traveller fox shepherd --fetch --bpy (Get-Command python).Source
 ```
 
-[recipes.json](../../../tools/sashiko-asset-cook/python/motion/recipes.json) の `profiles` で骨格の系統、関節列と別名、接地点、基準方向を定義します。`clips` で原本の区間、同期点、イベントとルート移動を設定し、`targets` でメッシュと必要な動作を選びます。装備や指先の役割は `sockets`、未対応の関節に与える姿勢は `postures` で指定します。後者はローカル軸と角度を表す回転ベクトルで、長さの単位は度です。`base` で既存の対象のメッシュや姿勢を引き継げます。`valley` の `overrides` はゲーム側の名前を保ったまま、待機や移動などの素材を差し替えます。モデルと同じ GLB に収録されている動作は関節回転を直接読み取ります。別の設定ファイルは `--recipe` で指定します。
+[recipes.json](../../../tools/sashiko-asset-cook/python/motion/recipes.json) の `targets` に、例えば `"actor": {"model":"actor.glb","profile":"human","clips":["walk"]}` を追加します。`model` はレシピから見た相対パスです。別のレシピは `--recipe`、対象は `--targets actor`、そのモデルのクック先は `--catalog` で指定します。骨名が違う場合は `profiles` に関節列と別名、接地点、基準方向を設定します。`sockets` は装備や指先の役割、`postures` は動作にない関節の回転ベクトル（度）、`clips` は区間、同期点、イベントとルート移動の指定です。`base` で設定を引き継ぎ、`overrides` で動作を差し替えられます。同じ骨格で収録した動作を `shared_rig` に列挙すると、親と基準位置を照合して指まで移します。
+
+出力は版 2 の JSON と、カタログからそのまま複製した `.srig`、動作ごとの `.sclip` です。`AnimationLibrary::open` で JSON を開き、`DrawableModel::load` に `Some(set.rig())` を渡します。モデルの骨格を変更したら動作も作り直します。
 
 接地する脚は `profiles` の `contacts` に末端の関節名を登録します。各クリップの `stance` は変換後の周期を 1 とした「開始位置、長さ」の組です。例えば `"hind_l": [0.76, 0.32]` は左の後ろ脚が周期の 76% から次の周期の 8% まで接地する指定です。姿勢の鏡映や開始位相の調整後に適用されます。ループしない動作で終端を超える設定や、同じ関節に複数の区間を指定することはできません。
 
@@ -58,5 +93,5 @@ python -B "$tool/cook.py" "$run/source" "$run/all" --targets primary traveller f
 準備時間を比べるには生成した JSON ファイルを渡します。次の例では 1 本、全件、同じ骨格で全件を再利用、1 本ずつ順に追加する場合を測ります。ファイルの読み込みとメッシュの準備は計測に含みません。
 
 ```powershell
-cargo xtask bench -p animation-lab --features memory-profiling --bench library -- "$run/all/primary.json"
+cargo xtask bench -p animation-lab --features memory-profiling --bench library -- "$taskRun/all/primary.json"
 ```

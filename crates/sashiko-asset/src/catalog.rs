@@ -126,11 +126,47 @@ pub struct Primitive {
     pub material: BlobRef,
     /// Exactly one reference per reachable map in template order.
     pub images: Vec<BlobRef>,
+    /// Joint influences in the mesh's vertex order. Absent on rigid parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<BlobRef>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One imported model. A rigged model also owns its rest skeleton and the
+/// clips from its source file, all bound to that skeleton by digest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Equipment {
     pub primitives: Vec<Primitive>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<BlobRef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub clips: BTreeMap<String, BlobRef>,
+}
+
+impl Equipment {
+    fn check(&self) -> Result<(), &'static str> {
+        if self.primitives.is_empty() {
+            return Err("no primitives");
+        }
+        if self.rig.is_none()
+            && (!self.clips.is_empty() || self.primitives.iter().any(|p| p.skin.is_some()))
+        {
+            return Err("skins or clips without a skeleton");
+        }
+        Ok(())
+    }
+
+    fn objects(&self) -> impl Iterator<Item = &BlobRef> {
+        self.primitives
+            .iter()
+            .flat_map(|part| {
+                [&part.mesh, &part.material]
+                    .into_iter()
+                    .chain(&part.images)
+                    .chain(&part.skin)
+            })
+            .chain(&self.rig)
+            .chain(self.clips.values())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -140,6 +176,15 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub const VERSION: u32 = 3;
+
+    pub fn new(assets: BTreeMap<AssetId, Equipment>) -> Self {
+        Self {
+            version: Self::VERSION,
+            assets,
+        }
+    }
+
     /// Read one immutable generation, verifying its content address and format.
     pub fn decode(bytes: &[u8], id: Digest) -> io::Result<Self> {
         if Digest::of(bytes) != id {
@@ -152,27 +197,20 @@ impl Catalog {
             assets: BTreeMap<AssetId, Equipment>,
         }
         let Record { version, assets } = serde_json::from_slice(bytes).map_err(invalid)?;
-        if version != 2 {
+        if version != Self::VERSION {
             return Err(invalid(format!("unsupported catalog version {version}")));
         }
         for (asset, equipment) in &assets {
-            if equipment.primitives.is_empty() {
-                return Err(invalid(format!("no primitives for equipment {asset}")));
-            }
+            equipment
+                .check()
+                .map_err(|e| invalid(format!("equipment {asset}: {e}")))?;
         }
         Ok(Self { version, assets })
     }
 
-    /// Payloads referenced by every equipment primitive, including shared objects.
+    /// Payloads referenced by every model, including shared objects.
     pub fn objects(&self) -> impl Iterator<Item = &BlobRef> {
-        self.assets
-            .values()
-            .flat_map(|equipment| &equipment.primitives)
-            .flat_map(|part| {
-                [&part.mesh, &part.material]
-                    .into_iter()
-                    .chain(part.images.iter())
-            })
+        self.assets.values().flat_map(Equipment::objects)
     }
 }
 

@@ -96,6 +96,15 @@ pub fn reviewed_digest(format: ShaderFormat, name: &str) -> Option<[u8; 32]> {
         ("skin.comp", Wgsl) => {
             const { digest(b"5a229efda505f8d671c2dad80da9a36c67592e740be9503841f28f48809d9e83") }
         }
+        ("skin_uv1.comp", SpirV) => {
+            const { digest(b"a531e6c99ca4760668a82ecca8e5187f24fd8c11a70dfa0f2a4b971d58d0017b") }
+        }
+        ("skin_uv1.comp", Dxil) => {
+            const { digest(b"3d158097d4af0404e63c0d1c93a207c3d2bea18d33d53ec4656b8f026e2a6e94") }
+        }
+        ("skin_uv1.comp", Wgsl) => {
+            const { digest(b"dba95f59840910d0c2b57818f5352c461bcf2fff8bc9f205bf09587c04cb649b") }
+        }
         ("ui.frag", SpirV) => {
             const { digest(b"746d1f562467520e4a52cc5b1e3ad5af5fea458bddab9f80e75c5155014cabc6") }
         }

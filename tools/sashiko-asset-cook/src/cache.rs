@@ -1,6 +1,6 @@
 use crate::{Error, PROFILE, store, timing::Meter};
 use sashiko_asset::{AssetId, BlobRef, Digest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,8 +17,15 @@ pub(super) struct Event {
     hash: Digest,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Note {
+    pub asset_id: AssetId,
+    message: String,
+}
 #[derive(Serialize)]
 pub(super) struct Report {
+    pub notes: Vec<Note>,
     pub generation: Digest,
     pub converter_sha256: Digest,
     pub events: Vec<Event>,
@@ -26,24 +33,51 @@ pub(super) struct Report {
     pub generated_bytes: u64,
 }
 
-pub(super) struct Conversion {
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct Details {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draws: Option<usize>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Recipe {
+    #[serde(flatten)]
     pub object: BlobRef,
+    #[serde(flatten)]
+    pub details: Details,
+}
+pub(super) struct Conversion {
+    pub recipe: Recipe,
     action: &'static str,
     reason: &'static str,
     input_sha256: Digest,
     key: Digest,
 }
 
+impl Note {
+    pub fn print_all(notes: &[Self]) {
+        for n in notes {
+            eprintln!("{}: {}", n.asset_id, n.message);
+        }
+    }
+}
+
 pub(super) struct Cache<'a> {
+    notes: Vec<Note>,
     converter: Digest,
     directory: &'a Path,
     output: &'a Path,
-    recipes: BTreeMap<Digest, BlobRef>,
+    recipes: BTreeMap<Digest, Recipe>,
     published_bytes: u64,
     events: Vec<Event>,
 }
 
 impl<'a> Cache<'a> {
+    pub fn output(&self) -> &'a Path {
+        self.output
+    }
     pub fn converter() -> Result<Digest, Error> {
         // The executable includes the selected Rust and native converter code and build flags.
         let mut digest = Sha256::new();
@@ -64,9 +98,13 @@ impl<'a> Cache<'a> {
             recipes: BTreeMap::new(),
             published_bytes: 0,
             events: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
+    pub fn note(&mut self, asset_id: AssetId, message: String) {
+        self.notes.push(Note { asset_id, message });
+    }
     pub fn convert(
         &mut self,
         asset: AssetId,
@@ -75,6 +113,20 @@ impl<'a> Cache<'a> {
         inputs: &[u8],
         convert: impl FnOnce() -> Result<Vec<u8>, Error>,
     ) -> Result<BlobRef, Error> {
+        Ok(self
+            .annotated(asset, stage, variant, inputs, |_| convert())?
+            .object)
+    }
+
+    // Replay conversion diagnostics and split counts without rebuilding geometry on a hit.
+    pub fn annotated(
+        &mut self,
+        asset: AssetId,
+        stage: &'static str,
+        variant: &str,
+        inputs: &[u8],
+        convert: impl FnOnce(&mut Details) -> Result<Vec<u8>, Error>,
+    ) -> Result<Recipe, Error> {
         let result = self.resolve(stage, variant, inputs, &mut Meter::default(), convert)?;
         self.events.push(Event {
             asset_id: asset,
@@ -83,10 +135,10 @@ impl<'a> Cache<'a> {
             reason: result.reason,
             input_sha256: result.input_sha256,
             recipe_sha256: result.key,
-            bytes: result.object.size,
-            hash: result.object.hash,
+            bytes: result.recipe.object.size,
+            hash: result.recipe.object.hash,
         });
-        Ok(result.object)
+        Ok(result.recipe)
     }
 
     pub fn resolve(
@@ -95,7 +147,7 @@ impl<'a> Cache<'a> {
         variant: &str,
         inputs: &[u8],
         meter: &mut Meter<'_>,
-        convert: impl FnOnce() -> Result<Vec<u8>, Error>,
+        convert: impl FnOnce(&mut Details) -> Result<Vec<u8>, Error>,
     ) -> Result<Conversion, Error> {
         // The recipe digest locates a candidate. Its output digest separately verifies bytes.
         let input_sha256 = meter.time("input_hash", |_| Digest::of(inputs));
@@ -103,8 +155,8 @@ impl<'a> Cache<'a> {
             serde_json::to_vec(&(self.converter, PROFILE, stage, variant, input_sha256))
                 .map(|serialized| Digest::of(&serialized))
         })?;
-        let (object, action, reason) = if let Some(existing) = self.recipes.get(&key) {
-            (*existing, "reused", "shared recipe")
+        let (recipe, action, reason) = if let Some(existing) = self.recipes.get(&key) {
+            (existing.clone(), "reused", "shared recipe")
         } else {
             let recipe_path = self.directory.join("recipes").join(key.to_string());
             let _lock = meter.time("recipe_lock", |_| {
@@ -117,10 +169,11 @@ impl<'a> Cache<'a> {
             })?;
             let record = meter.time("recipe_read", |_| store::read_if_present(&recipe_path))?;
             let mut bytes = None;
-            if let Some(reference) = record
+            if let Some(recipe) = record
                 .as_deref()
-                .and_then(|v| serde_json::from_slice::<BlobRef>(v).ok())
+                .and_then(|v| serde_json::from_slice::<Recipe>(v).ok())
             {
+                let reference = recipe.object;
                 let path = self
                     .directory
                     .join("objects")
@@ -129,13 +182,14 @@ impl<'a> Cache<'a> {
                     meter.time("cache_object_read", |_| store::read_if_present(&path))?
                     && meter.time("object_hash", |_| BlobRef::of(&cached)) == reference
                 {
-                    bytes = Some((reference, cached));
+                    bytes = Some((recipe, cached));
                 }
             }
-            let (reference, data, action, reason) = if let Some((reference, data)) = bytes {
-                (reference, data, "reused", "verified cache hit")
+            let (recipe, data, action, reason) = if let Some((recipe, data)) = bytes {
+                (recipe, data, "reused", "verified cache hit")
             } else {
-                let data = convert()?;
+                let mut details = Details::default();
+                let data = convert(&mut details)?;
                 let reference = meter.time("object_hash", |_| BlobRef::of(&data));
                 let object_path = self
                     .directory
@@ -163,10 +217,14 @@ impl<'a> Cache<'a> {
                         self.published_bytes += reference.size;
                     }
                 }
+                let recipe = Recipe {
+                    object: reference,
+                    details,
+                };
                 meter.time("recipe_publish", |m| -> Result<(), Error> {
                     Ok(store::publish_timed(
                         &recipe_path,
-                        &serde_json::to_vec(&reference)?,
+                        &serde_json::to_vec(&recipe)?,
                         m,
                     )?)
                 })?;
@@ -175,8 +233,9 @@ impl<'a> Cache<'a> {
                 } else {
                     "new recipe inputs or converter"
                 };
-                (reference, data, "built", reason)
+                (recipe, data, "built", reason)
             };
+            let reference = recipe.object;
             let path = self.output.join("objects").join(reference.hash.to_string());
             if self.directory != self.output
                 && meter
@@ -188,11 +247,11 @@ impl<'a> Cache<'a> {
                 })?;
                 self.published_bytes += reference.size;
             }
-            self.recipes.insert(key, reference);
-            (reference, action, reason)
+            self.recipes.insert(key, recipe.clone());
+            (recipe, action, reason)
         };
         Ok(Conversion {
-            object,
+            recipe,
             action,
             reason,
             input_sha256,
@@ -213,6 +272,7 @@ impl<'a> Cache<'a> {
             published_bytes: self.published_bytes,
             generated_bytes,
             events: self.events,
+            notes: self.notes,
         }
     }
 }

@@ -1,0 +1,15 @@
+{
+  "targets": [{
+    "backends": ["vulkan", "d3d12"],
+    "settings": {
+      "virtual_shadows": true,
+      "virtual_shadow_meshlets": true,
+      "geometry": [{
+        "techniques": ["forward_plus"],
+        "max_transforms": 16,
+        "local_lights": false,
+        "shadows": true
+      }]
+    }
+  }]
+}

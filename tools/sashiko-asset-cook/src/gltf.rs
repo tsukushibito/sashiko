@@ -1,4 +1,4 @@
-//! Static glTF 2 equipment importer. The selected scene defines model-local space.
+//! glTF 2 equipment importer. The selected scene defines model-local space.
 use glam::Mat4;
 use gltf::{
     Document,
@@ -6,6 +6,7 @@ use gltf::{
 };
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     error::Error,
     fs,
@@ -14,8 +15,16 @@ use std::{
 };
 
 use crate::texture::{ImageRecipe, TexturePolicy};
+mod accessor;
+mod clip;
+mod document;
+pub(crate) mod equipment;
 mod geometry;
-mod material;
+pub(crate) mod material;
+mod rig;
+mod skin;
+#[cfg(test)]
+pub(crate) mod tests;
 pub(crate) mod tree;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -23,6 +32,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub(crate) use crate::image::ImageRole;
 
 struct Part {
+    node: usize,
+    morph: Vec<f32>,
     mesh: usize,
     primitive: usize,
     transform: Mat4,
@@ -30,33 +41,14 @@ struct Part {
 }
 
 pub(crate) struct Source {
+    path: PathBuf,
+    printed: RefCell<HashSet<String>>,
     document: Document,
+    rig: rig::Rig,
+    notes: Vec<String>,
     buffers: Vec<Vec<u8>>,
     images: Vec<Option<Vec<u8>>>,
     parts: Vec<Part>,
-}
-
-// gltf-json's required-extension list is tied to its compiled-in features.
-// We parse additional extensions below. Keep full core validation, including
-// all checked indices, before following *any* document reference.
-fn parse(bytes: &[u8]) -> Result<gltf::Gltf> {
-    let file = gltf::Gltf::from_slice_without_validation(bytes)?;
-    let mut root = file.document.into_json();
-    for name in std::mem::take(&mut root.extensions_required) {
-        match name.as_str() {
-            "KHR_materials_emissive_strength"
-            | "KHR_materials_ior"
-            | "KHR_materials_specular"
-            | "KHR_materials_clearcoat"
-            | "KHR_materials_sheen"
-            | "KHR_texture_transform" => (),
-            _ => return Err(format!("unsupported required extension {name}").into()),
-        }
-    }
-    Ok(gltf::Gltf {
-        document: Document::from_json(root)?,
-        blob: file.blob,
-    })
 }
 
 impl Source {
@@ -70,8 +62,23 @@ impl Source {
         policy: &TexturePolicy,
         overrides: &BTreeMap<usize, PathBuf>,
     ) -> Result<Self> {
+        let mut source = Self::load(path, source_root, policy, overrides, None)?;
+        for message in std::mem::take(&mut source.notes) {
+            source.print_note(message);
+        }
+        Ok(source)
+    }
+
+    fn load(
+        path: &Path,
+        source_root: &Path,
+        policy: &TexturePolicy,
+        overrides: &BTreeMap<usize, PathBuf>,
+        scale: Option<f64>,
+    ) -> Result<Self> {
         let bytes = fs::read(path)?;
-        let gltf = parse(&bytes)?;
+        let mut notes = Vec::new();
+        let gltf = document::parse(&bytes, &mut notes)?;
         let document = gltf.document;
         let asset = &document.as_json().asset;
         if asset.version != "2.0" || asset.min_version.as_deref().is_some_and(|v| v != "2.0") {
@@ -81,19 +88,22 @@ impl Source {
             )
             .into());
         }
-        if document.animations().next().is_some() || document.skins().next().is_some() {
-            return Err("equipment requires a static, unskinned scene".into());
+        if scale.is_none()
+            && (document.animations().next().is_some() || document.skins().next().is_some())
+        {
+            return Err("scene and tree require static models without skins or animations".into());
         }
         let root = path
             .canonicalize()?
             .parent()
             .ok_or("missing source directory")?
             .to_owned();
+        let mut bin = gltf.blob;
         let mut buffers = Vec::new();
         for buffer in document.buffers() {
             let data = match buffer.source() {
                 gltf::buffer::Source::Uri(uri) => read_uri(source_root, &root, uri)?,
-                gltf::buffer::Source::Bin => gltf.blob.clone().ok_or("missing BIN chunk")?,
+                gltf::buffer::Source::Bin => bin.take().ok_or("missing BIN chunk")?,
             };
             if data.len() < buffer.length() {
                 return Err(
@@ -102,16 +112,7 @@ impl Source {
             }
             buffers.push(data);
         }
-        for view in document.views() {
-            let end = view
-                .offset()
-                .checked_add(view.length())
-                .ok_or("buffer view size overflow")?;
-            if end > view.buffer().length() {
-                return Err(format!("buffer view {} exceeds declared buffer", view.index()).into());
-            }
-        }
-
+        let scene = rig::Scene::read(&document, scale.unwrap_or(1.), &mut notes)?;
         let model = path.canonicalize()?;
         let mut authored = HashMap::new();
         let mut loaded = HashMap::new();
@@ -135,16 +136,23 @@ impl Source {
             policy,
             model.strip_prefix(source_root)?,
             authored,
+            &scene,
+            &mut notes,
         )?;
         let selected = selected_images(&parts);
         let mut images = Vec::new();
         for image in document.images() {
             let data = if selected.contains(&image.index()) {
                 Some(match image.source() {
-                    gltf::image::Source::Uri { uri, .. } => read_uri(source_root, &root, uri)?,
-                    gltf::image::Source::View { view, .. } => buffers[view.buffer().index()]
-                        [view.offset()..view.offset() + view.length()]
-                        .to_vec(),
+                    gltf::image::Source::Uri { uri, .. } => read_uri(source_root, &root, uri)
+                        .map_err(|e| {
+                            format!(
+                                "image {} {}: {e}",
+                                image.index(),
+                                image.name().unwrap_or("")
+                            )
+                        })?,
+                    gltf::image::Source::View { view, .. } => view_bytes(&view, &buffers)?.to_vec(),
                 })
             } else {
                 None
@@ -153,9 +161,13 @@ impl Source {
         }
         images.extend(extra);
         Ok(Self {
+            path: model,
+            printed: RefCell::default(),
             document,
             buffers,
             parts,
+            rig: scene.rig,
+            notes,
             images,
         })
     }
@@ -175,23 +187,41 @@ impl Source {
             .unwrap()
     }
 
-    pub(crate) fn mesh_inputs(&self, i: usize) -> Result<Vec<u8>> {
-        let mut hash = Sha256::new();
-        for v in self.parts[i].transform.to_cols_array() {
-            hash.update(v.to_le_bytes());
-        }
-        hash.update(self.parts[i].material.geometry_key());
-        geometry::hash_inputs(self.primitive(i), &self.buffers, &mut hash)?;
-        Ok(hash.finalize().to_vec())
+    pub(crate) fn cook_mesh(&self, i: usize) -> Result<Vec<u8>> {
+        let mut notes = Vec::new();
+        let result = self.static_mesh(i, self.parts[i].transform, &mut notes);
+        self.print_mesh_notes(i, &notes);
+        result
     }
 
-    pub(crate) fn cook_mesh(&self, i: usize) -> Result<Vec<u8>> {
-        geometry::cook(
-            self.primitive(i),
+    fn print_note(&self, message: String) {
+        let mut printed = self.printed.borrow_mut();
+        if !printed.contains(&message) {
+            eprintln!("{}: {message}", self.path.display());
+            printed.insert(message);
+        }
+    }
+
+    pub(crate) fn print_mesh_notes(&self, i: usize, notes: &[String]) {
+        let (mesh, primitive) = self.local_primitive(i);
+        for message in notes {
+            self.print_note(format!("mesh {mesh} primitive {primitive}: {message}"));
+        }
+    }
+
+    fn static_mesh(&self, i: usize, transform: Mat4, notes: &mut Vec<String>) -> Result<Vec<u8>> {
+        let part = &self.parts[i];
+        let input = geometry::read(
+            &self.primitive(i),
             &self.buffers,
-            self.parts[i].transform,
-            &self.parts[i].material,
-        )
+            &part.material,
+            &part.morph,
+            Vec::new(),
+            notes,
+        )?;
+        Ok(crate::geometry::triangles(input, transform)?
+            .mesh
+            .encode()?)
     }
 
     pub(crate) fn material_index(&self, i: usize) -> Option<usize> {
@@ -206,18 +236,19 @@ impl Source {
         self.parts[i].transform.to_cols_array_2d()
     }
 
-    pub(crate) fn cook_local_mesh(&self, i: usize) -> Result<Vec<u8>> {
-        geometry::cook(
-            self.primitive(i),
-            &self.buffers,
-            Mat4::IDENTITY,
-            &self.parts[i].material,
-        )
+    pub(crate) fn cook_local_mesh(&self, i: usize, notes: &mut Vec<String>) -> Result<Vec<u8>> {
+        self.static_mesh(i, Mat4::IDENTITY, notes)
     }
 
     pub(crate) fn local_mesh_inputs(&self, i: usize) -> Result<Vec<u8>> {
         let mut hash = Sha256::new();
         hash.update(self.parts[i].material.geometry_key());
+        for set in self.parts[i].material.sets {
+            hash.update(set.to_le_bytes());
+        }
+        for w in &self.parts[i].morph {
+            hash.update(w.to_le_bytes());
+        }
         geometry::hash_inputs(self.primitive(i), &self.buffers, &mut hash)?;
         Ok(hash.finalize().to_vec())
     }
@@ -251,8 +282,38 @@ impl Source {
     }
 
     pub(crate) fn cook_image(&self, i: usize, recipe: ImageRecipe) -> Result<Vec<u8>> {
-        recipe.cook(self.image_inputs(i)?)
+        recipe.cook(self.image_inputs(i)?).map_err(|e| {
+            let name = self
+                .document
+                .images()
+                .nth(i)
+                .and_then(|v| {
+                    v.name().or_else(|| match v.source() {
+                        gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => {
+                            Some(uri)
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or("");
+            format!("image {i} {name}: {e}").into()
+        })
     }
+}
+
+fn view_bytes<'a>(view: &gltf::buffer::View<'_>, buffers: &'a [Vec<u8>]) -> Result<&'a [u8]> {
+    let end = view
+        .offset()
+        .checked_add(view.length())
+        .ok_or("buffer view size overflow")?;
+    let buffer = view.buffer();
+    if end > buffer.length() {
+        return Err(format!("buffer view {} exceeds declared buffer", view.index()).into());
+    }
+    buffers
+        .get(buffer.index())
+        .and_then(|b| b.get(view.offset()..end))
+        .ok_or_else(|| "invalid bufferView range".into())
 }
 
 fn scene_parts(
@@ -260,47 +321,41 @@ fn scene_parts(
     policy: &TexturePolicy,
     model: &Path,
     mut materials: HashMap<Option<usize>, Arc<material::SourceMaterial>>,
+    scene: &rig::Scene,
+    notes: &mut Vec<String>,
 ) -> Result<Vec<Part>> {
-    let scene = document
-        .default_scene()
-        .or_else(|| document.scenes().next())
-        .ok_or("missing scene")?;
-    let mut nodes: Vec<_> = scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
-    nodes.reverse();
-    let mut visited = HashSet::new();
     let mut parts = Vec::new();
-    while let Some((node, parent)) = nodes.pop() {
-        if !visited.insert(node.index()) {
-            return Err(format!("repeated or cyclic node {}", node.index()).into());
-        }
-        let transform = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
-        if !transform.is_finite() || transform.row(3) != glam::Vec4::W {
-            return Err(format!("node {} has invalid affine transform", node.index()).into());
-        }
+    let nodes: Vec<_> = document.nodes().collect();
+    for &index in &scene.order {
+        let node = &nodes[index];
+        let transform = scene.transforms[index];
         if let Some(mesh) = node.mesh() {
             for primitive in mesh.primitives() {
-                if primitive.mode() != Mode::Triangles || primitive.morph_targets().len() != 0 {
-                    return Err(format!(
-                        "mesh {} primitive {} needs static triangles without morph targets",
-                        mesh.index(),
-                        primitive.index()
-                    )
-                    .into());
+                let label = format!(
+                    "mesh {} primitive {} on node {index}",
+                    mesh.index(),
+                    primitive.index()
+                );
+                if !matches!(
+                    primitive.mode(),
+                    Mode::Triangles | Mode::TriangleFan | Mode::TriangleStrip
+                ) {
+                    notes.push(format!("Skipped {label} ({:?}).", primitive.mode()));
+                    continue;
                 }
-                for (semantic, _) in primitive.attributes() {
-                    if !matches!(
-                        semantic,
-                        Semantic::Positions
-                            | Semantic::Normals
-                            | Semantic::Tangents
-                            | Semantic::TexCoords(0 | 1)
-                    ) {
-                        return Err(format!(
-                            "mesh {} unsupported attribute {semantic:?}",
-                            mesh.index()
-                        )
-                        .into());
-                    }
+                if node.skin().is_none() && !transform.inverse().is_finite() {
+                    notes.push(format!("Skipped {label} with singular transform."));
+                    continue;
+                }
+                if primitive.morph_targets().len() > 0 {
+                    notes.push(format!("Imported morph targets at rest on {label}."));
+                }
+                if node.skin().is_none()
+                    && primitive
+                        .attributes()
+                        .any(|(s, _)| matches!(s, Semantic::Joints(_) | Semantic::Weights(_)))
+                {
+                    notes.push(format!("Ignored skin attributes on unskinned {label}."));
                 }
                 // A named glTF material has one graph for the whole document.
                 // Vertex requirements still apply separately to each primitive.
@@ -312,11 +367,20 @@ fn scene_parts(
                             primitive.material(),
                             policy,
                             model,
+                            notes,
                         )?)))
                     }
                 };
-                material.check_uvs(&primitive)?;
+                for set in material.missing_uvs(&primitive) {
+                    notes.push(format!("Used zeros for missing TEXCOORD_{set} on {label}."));
+                }
                 parts.push(Part {
+                    node: index,
+                    morph: node
+                        .weights()
+                        .or_else(|| mesh.weights())
+                        .unwrap_or_default()
+                        .to_vec(),
                     mesh: mesh.index(),
                     primitive: primitive.index(),
                     transform,
@@ -324,11 +388,9 @@ fn scene_parts(
                 });
             }
         }
-        let children: Vec<_> = node.children().collect();
-        nodes.extend(children.into_iter().rev().map(|child| (child, transform)));
     }
     if parts.is_empty() {
-        return Err("scene contains no static mesh primitives".into());
+        return Err(format!("scene contains no triangle primitives. {}", notes.join(" ")).into());
     }
     Ok(parts)
 }
@@ -347,6 +409,8 @@ pub(super) enum ExternalUse {
     Buffer,
     Image {
         primitive: usize,
+        parts: usize,
+        sampled: bool,
         slot: usize,
         role: ImageRecipe,
     },
@@ -357,24 +421,36 @@ pub(super) fn external_uses(
     policy: &TexturePolicy,
     model: &Path,
 ) -> Result<Vec<(PathBuf, ExternalUse)>> {
-    let document = parse(bytes)?.document;
+    let document = document::parse(bytes, &mut Vec::new())?.document;
+    let scene = rig::Scene::read(&document, 1., &mut Vec::new())?;
     let mut uses = Vec::new();
     for buffer in document.buffers() {
-        if let gltf::buffer::Source::Uri(uri) = buffer.source() {
+        if let gltf::buffer::Source::Uri(uri) = buffer.source()
+            && !uri.starts_with("data:")
+        {
             uses.push((decode_uri(uri)?, ExternalUse::Buffer));
         }
     }
     let images: Vec<_> = document.images().collect();
-    for (primitive, part) in scene_parts(&document, policy, model, HashMap::new())?
-        .iter()
-        .enumerate()
-    {
+    let parts = scene_parts(
+        &document,
+        policy,
+        model,
+        HashMap::new(),
+        &scene,
+        &mut Vec::new(),
+    )?;
+    for (primitive, part) in parts.iter().enumerate() {
         for (slot, (index, role)) in part.material.images.iter().enumerate() {
-            if let gltf::image::Source::Uri { uri, .. } = images[*index].source() {
+            if let gltf::image::Source::Uri { uri, .. } = images[*index].source()
+                && !uri.starts_with("data:")
+            {
                 uses.push((
                     decode_uri(uri)?,
                     ExternalUse::Image {
                         primitive,
+                        parts: parts.len(),
+                        sampled: part.material.needs_pixels(),
                         slot,
                         role: *role,
                     },
@@ -387,6 +463,12 @@ pub(super) fn external_uses(
 
 pub(super) fn decode_uri(uri: &str) -> Result<std::path::PathBuf> {
     // External relative files only. Resolve escaped UTF-8 before checking the path.
+    let decoded = unescape(uri)?;
+    let name = std::str::from_utf8(&decoded)?;
+    external_path(name, uri)
+}
+
+fn unescape(uri: &str) -> Result<Vec<u8>> {
     let mut bytes = uri.bytes();
     let mut decoded = Vec::new();
     while let Some(byte) = bytes.next() {
@@ -402,7 +484,10 @@ pub(super) fn decode_uri(uri: &str) -> Result<std::path::PathBuf> {
             decoded.push(byte);
         }
     }
-    let name = std::str::from_utf8(&decoded)?;
+    Ok(decoded)
+}
+
+fn external_path(name: &str, uri: &str) -> Result<PathBuf> {
     if name.contains([':', '\\', '?', '#', '\0'])
         || name.is_empty()
         || Path::new(name).components().any(|c| {
@@ -418,6 +503,26 @@ pub(super) fn decode_uri(uri: &str) -> Result<std::path::PathBuf> {
 }
 
 fn read_uri(source_root: &Path, directory: &Path, uri: &str) -> Result<Vec<u8>> {
+    if let Some(data) = uri.strip_prefix("data:") {
+        use base64::Engine;
+        let (media, encoded) = data.split_once(',').ok_or("invalid data URI")?;
+        if !media.ends_with(";base64") {
+            return Err("expected base64 data URI".into());
+        }
+        let decoded;
+        let bytes = if encoded.contains('%') {
+            decoded = unescape(encoded)?;
+            &decoded[..]
+        } else {
+            encoded.as_bytes()
+        };
+        let engine = if bytes.len().is_multiple_of(4) {
+            base64::engine::general_purpose::STANDARD
+        } else {
+            base64::engine::general_purpose::STANDARD_NO_PAD
+        };
+        return Ok(engine.decode(bytes)?);
+    }
     let resolved = directory
         .join(decode_uri(uri)?)
         .canonicalize()
@@ -429,7 +534,7 @@ fn read_uri(source_root: &Path, directory: &Path, uri: &str) -> Result<Vec<u8>> 
 }
 
 #[cfg(test)]
-mod tests {
+mod comparison {
     use super::*;
     use sashiko_asset::{MaterialBlob, MeshBlob};
 
@@ -481,9 +586,9 @@ mod tests {
             t.maps()[base].texture.sampler,
             t.maps()[emission].texture.sampler
         );
-        let initial_key = source.mesh_inputs(0)?;
+
         source.parts[0].transform = Mat4::from_scale(glam::vec3(-2., 3., 1.5));
-        assert_ne!(source.mesh_inputs(0)?, initial_key);
+
         let mirrored = MeshBlob::decode(&source.cook_mesh(0)?)?;
         for (original, reflected) in mesh
             .indices

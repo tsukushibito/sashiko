@@ -116,8 +116,8 @@
     "bound": {"file":"fox.glb","scale":0.01,"profile":"fox","action":"Run","loop":true,"stance":{"front_l":[0.54,0.18],"front_r":[0.4,0.14],"hind_l":[0.97,0.17],"hind_r":[0.09,0.18]}}
   },
   "targets": {
-    "valley": {"model":"quaternius/UAL2_Standard.glb","motion_root":"root","profile":"human",
-      "shared_rig":["quaternius/UAL1_Standard.glb"],
+    "valley": {"model":"source/quaternius/UAL2_Standard.glb","profile":"human",
+      "shared_rig":["quaternius/UAL1_Standard.glb","quaternius/UAL2_Standard.glb"],
       "overrides":{"idle":"mannequin_idle","run":"jog","resonate":"mannequin_resonate"},
       "postures":{"relaxed":{
         "thumb_01_l":[7,9,-4], "thumb_02_l":[14,21,2], "thumb_03_l":[42,76,0],
@@ -134,7 +134,7 @@
       "clips":["idle","stroll","run","sprint","back","left","right","retreat","strafe_l","strafe_r","evade","rise","descend","impact","resonate"],
       "pairs":["start_walk","start_jog","start_sprint","stop_walk","stop_jog","stop_sprint","step_walk","spin_walk","step_jog","spin_jog","step_sprint","spin_sprint","reverse_step_walk","reverse_spin_walk","reverse_step_jog","reverse_spin_jog","reverse_step_sprint","reverse_spin_sprint"],
       "sockets":{"upper":"spine_01","chest":"spine_03","neck":"neck_01","touch_l":"middle_03_l","hand_l":"middle_01_l","hand_r":"middle_01_r"}},
-    "traveller": {"model":"makehuman","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate","turn"],
+    "traveller": {"model":"../../../../verification/fixtures/characters/traveller.glb","profile":"human","clips":["idle","walk","run","back","left","right","roll","takeoff","air","land","resonate","turn"],
       "sockets":{"upper":"spine_01","chest":"spine_03","neck":"neck_01","touch_l":"middle_03_l"},
       "postures":{"relaxed":{
         "index_01_l":[6,-6,-6], "index_02_l":[11,-12,-12], "index_03_l":[5,-5,-5],
@@ -147,7 +147,7 @@
         "pinky_01_r":[4,4,16], "pinky_02_r":[7,6,24], "pinky_03_r":[4,4,14]
       }}
     },
-    "primary": {"model":"primary","profile":"human","clips":["idle","walk","run"],
+    "primary": {"model":"../../../../verification/fixtures/characters/primary.glb","profile":"human","clips":["idle","walk","run"],
       "postures":{"relaxed":{
         "index_01_l":[0,0,-15], "index_02_l":[0,0,-25], "index_03_l":[0,0,-13],
         "index_01_r":[0,0,15], "index_02_r":[0,0,25], "index_03_r":[0,0,13],
@@ -159,7 +159,7 @@
         "pinky_01_r":[0,0,21], "pinky_02_r":[0,0,31], "pinky_03_r":[0,0,19]
       }}
     },
-    "fox": {"model":"fox.glb","scale":0.01,"profile":"fox","clips":["survey","prowl","bound"]},
-    "shepherd": {"model":"dog.glb","profile":"shepherd","clips":["survey","prowl","bound"]}
+    "fox": {"model":"../../../../verification/fixtures/characters/fox.glb","profile":"fox","clips":["survey","prowl","bound"]},
+    "shepherd": {"model":"../../../../verification/fixtures/characters/shepherd.glb","profile":"shepherd","clips":["survey","prowl","bound"]}
   }
 }

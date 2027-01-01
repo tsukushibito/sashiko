@@ -101,7 +101,7 @@ API v2 では複数画像でも `meshy-7.5` の `geometry_resolution` を `2k` �
 - 首を襟の中まで入れ、袖と手首、脚絆と足の境目も、曲げたときに隙間から背景が見えない長さにします。
   別に動かす物はここで接合せず、取り付け位置を合わせます。
 
-[MakeHuman の既存処理](../../tools/sashiko-asset-cook/python/motion/makehuman.py)は頭や手の周辺の面を残して衣服と組み合わせています。
+[Animation Lab の旅人](../../verification/fixtures/characters/CREDITS.txt)は MakeHuman の頭や手の周辺の面を残して衣服と組み合わせています。
 その頭と手を Meshy の着衣の体に合わせる案は有望ですが、**この組み合わせは未検証**です。
 
 ### UV と焼き込み
@@ -223,26 +223,13 @@ Blender 5.2.6 の CPU で合成モデルを確認しました。格子は 2 × 2
 
 ## Sashiko へ渡す
 
-**静的な装備と骨付きモデルでは変換方法が違います。** 編集用の `.blend`、原型、焼き込んだ各画像を残します。
-`File > Export > glTF 2.0` ではゲーム用の部品と必要な骨格だけを選び、`Selected Objects` と `+Y Up` を有効にします。
+鈴や武器も、骨付きの人物や獣も、[同じ手順で取り込みます](../development/asset-tools.md#equipment-cook)。編集用の `.blend`、原型、焼き込んだ各画像を残します。
+`File > Export > glTF 2.0` ではゲーム用の部品と必要な骨格だけを選び、`Selected Objects` と `+Y Up` を有効にします。GLB にまとめるときも材質を部品ごとに割り当てます。
 
-- **鈴や武器**は[静的な glTF 装備](../development/asset-tools.md#equipment-cook)として、三角形、法線、最初の UV セット、PNG を用意します。
-  スキン、モーフ、アニメーションは外します。[glTF 材質](../design/asset-pipeline.md#gltf材質テクスチャのクック設定)の法線マップは `+Y`、画像をまとめる場合は R に遮蔽、G に粗さ、B に金属度を入れます。
-- **骨付きモデル**は[動作用の GLB 読み込み](../../tools/sashiko-asset-cook/python/motion/formats.py)に合わせます。
-  `Include All Bone Influences` をオフにし、1 ファイルにスキン一つ、面は三角形、上は `+Y`、正面は `+Z` とします。
-  骨名は重複させず、親から子の順にたどれるようにします。各関節の基準変換に逆バインド行列を掛けた結果が全関節で一致し、鏡映にならないことを確認します。
-  頂点に位置、法線、`TEXCOORD_0`、`JOINTS_0`、`WEIGHTS_0` を持たせます。
-  [スキンの重み](../../crates/sashiko-asset/src/skin.rs)は有限の非負値で、全て 0 の頂点は不可です。`JOINTS_1` が出たら書き出し前に 4 本に減らします。
-- **動作**はノードの行列を移動・回転・拡縮に分け、補間を `LINEAR` か `STEP` にして、骨の拡縮は動かしません。
-  [レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)にモデル、骨の役割、動作を対応付け、[骨格・メッシュ・クリップ](../design/animation.md#animation-library)に変換します。
-  人型の動作をそのまま四足には移せません。新しいモデルには対応するレシピが必要です。
-  [`SURSKIN2` の書き出し](../../tools/sashiko-asset-cook/python/sashiko_skin.py)は別経路で、頂点と三角形に加え、親子関係、基準姿勢、各フレームの関節行列を渡します。
-
-動作用の GLB は各部に材質を割り当て、基本色の画像をファイル内に埋め込みます。
-この経路は[変換時に接線を計算し、基本色を一枚の画像にまとめます](../../tools/sashiko-asset-cook/python/motion/encode.py)。
-通常は部品ごとに 512 px 四方のうち余白を除く 504 px 四方に収めるため、原型の `4k` 画像をそのままの解像度では使えません。
-法線マップ、粗さ、金属度の利用には別途、画像と材質の受け渡しが必要です。
-[FBX の動作変換](../../tools/sashiko-asset-cook/python/motion/fbx.py)と [Mixamo の取り込み](../../tools/sashiko-asset-cook/python/motion/mixamo.py)は `bpy` 4.2.0 固定で、上の Blender 5.2.6 では動きません。
+- Mixamo などから持ってきた素材は、基本色・法線・粗さ・金属度・遮蔽・発光が glTF に書き出されるように Principled BSDF に接続します。法線は `+Y` です。遮蔽は別画像でも、粗さと金属度を入れた画像の R でも使えます。G は粗さ、B は金属度です。透ける毛先はアルファの方式としきい値、裏側も見える布は両面指定を確認します。
+- 骨名を区別し、補助ボーンと親の変換を残します。変形に効く骨は頂点ごとに 4 本までに調整すると、取込時の削減を避けられます。表情などのモーフは基準形だけを使います。
+- モデルと一緒に書き出した動作は [Animation Lab](../../verification/scenes/animation/README.md#preview) でそのまま確認できます。大きさが違えばメタデータの `scale` を直し、周期動作の名前は `loops` に加えて再クックします。変換結果の `notes` で、使われなかった属性や材質拡張を確認します。
+- 別の動作を移すときは、[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)で対象 GLB、関節の役割、動作を指定します。人型には人型、四足には四足の動作を選びます。[FBX の動作抽出](../../tools/sashiko-asset-cook/python/motion/fbx.py)に限り、別環境の `bpy` 4.2.0 を使います。
 
 ### 里山で見る
 

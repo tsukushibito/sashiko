@@ -223,12 +223,12 @@ impl TexturePolicy {
             by_role
         } else {
             let key = match image.source() {
-                gltf::image::Source::Uri { uri, .. } => {
+                gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => {
                     crate::inputs::normalized(model, &crate::gltf::decode_uri(uri)?)?
                         .to_string_lossy()
                         .replace('\\', "/")
                 }
-                gltf::image::Source::View { .. } => format!(
+                _ => format!(
                     "{}#image:{}",
                     model.to_string_lossy().replace('\\', "/"),
                     image.index()

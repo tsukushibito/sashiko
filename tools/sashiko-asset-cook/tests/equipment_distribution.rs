@@ -148,10 +148,10 @@ fn clean_cook_matches_reference_generation_and_loads_without_sources() -> Result
     fs::remove_dir_all(project.0.join("source"))?;
     fs::remove_dir_all(project.0.join("cache"))?;
     let generation = Generation::open(&actual)?;
-    // The v2 catalog commits to RMATL003 graphs with their LOD plans and all mesh/image bytes.
+    // The v3 catalog commits to RMATL003 graphs with their LOD plans and all mesh/image bytes.
     assert_eq!(
         generation.id().to_string(),
-        "a343c9fedd41aaf411b428406c611590913e540f0d674996087b854b8e0fa9c3"
+        "f0f5abe0d7044eff63161d8a61007635663099bd0d3153d4a702b43a56ea39b4"
     );
     let catalog = Catalog::decode(
         &fs::read(actual.join("catalogs").join(generation.id().to_string()))?,

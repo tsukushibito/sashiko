@@ -117,22 +117,45 @@ impl TemporalPrograms {
             .is_some_and(|r| r.quality == TemporalQuality::High)
     }
 
-    /// Enable per-triangle reprojection. Reserve one vertex count per distinct
+    /// Enable per-triangle reprojection. Reserve one 48-byte-layout vertex count per distinct
     /// simultaneous skinned stream. Rigid objects need no stream copies.
     pub fn with_object_motion(
-        mut self,
+        self,
         format: ShaderFormat,
         vertex: &[u8],
         fragment: &[u8],
         max_objects: usize,
         posed_vertex_counts: &[u32],
     ) -> Result<Self, ShaderImportError> {
+        self.with_motion_streams(
+            format,
+            vertex,
+            fragment,
+            max_objects,
+            posed_vertex_counts
+                .iter()
+                .map(|&n| crate::core::graph::BufferDesc {
+                    size: u64::from(n) * u64::from(crate::pbr::PbrVertex::STRIDE),
+                }),
+        )
+    }
+
+    /// Reserve exact per-pose buffers for mixed layouts and compute padding.
+    /// Supply one [crate::mesh::Meshes::pose_buffer] per simultaneous pose.
+    pub fn with_motion_streams(
+        mut self,
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+        max_objects: usize,
+        poses: impl IntoIterator<Item = crate::core::graph::BufferDesc>,
+    ) -> Result<Self, ShaderImportError> {
         self.geometry = Some(geometry::GeometryProgram::import(
             format,
             vertex,
             fragment,
             max_objects,
-            posed_vertex_counts,
+            poses.into_iter().collect(),
         )?);
         Ok(self)
     }

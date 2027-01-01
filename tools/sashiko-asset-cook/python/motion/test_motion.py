@@ -1,14 +1,13 @@
 """Small offline contract tests, independent of the downloadable assets."""
 
+import hashlib
 import json
-import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
 import numpy as np
-from PIL import Image
 from scipy.spatial.transform import Rotation
 
 from cook import (
@@ -16,12 +15,10 @@ from cook import (
     native_pose, target_spec,
 )
 from inputs import glb_take
-from mixamo import canonical, write_texture
-from encode import channel
+from encode import animation, channel, compact
 from formats import bvh
-from prepare_traveller import clear_slide_floor
 from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
-from scene import Motion, Rig, normalize, relative, yaw
+from scene import ImportedRig, Motion, Rig, normalize, relative, yaw
 from stride import fit_stride, mirror_blend, settle_feet, stride_phases
 
 
@@ -116,7 +113,7 @@ class MotionTests(unittest.TestCase):
         recipe = load_recipe(Path(__file__).with_name("recipes.json"))
         valley = target_spec(recipe, "valley")
         primary = recipe["targets"]["primary"]
-        self.assertEqual(valley["model"], "quaternius/UAL2_Standard.glb")
+        self.assertEqual(valley["model"], "source/quaternius/UAL2_Standard.glb")
         basic = {
             "idle": "Idle_Loop", "stroll": "Walk_Loop", "run": "Jog_Fwd_Loop",
             "sprint": "Sprint_Loop", "rise": "Jump_Start", "descend": "Jump_Start",
@@ -124,14 +121,14 @@ class MotionTests(unittest.TestCase):
         }
         actions = {"evade": "Slide_Start", "resonate": "Chest_Open"}
         self.assertTrue((basic.keys() | actions.keys()).issubset(valley["clips"]))
-        self.assertEqual(valley["shared_rig"], ["quaternius/UAL1_Standard.glb"])
+        self.assertEqual(valley["shared_rig"], ["quaternius/UAL1_Standard.glb", "quaternius/UAL2_Standard.glb"])
         for slot in valley["clips"]:
             take = clip_spec(recipe, valley, slot)
             if slot in basic:
                 self.assertEqual(take["file"], valley["shared_rig"][0])
                 self.assertEqual(take["action"], basic[slot])
             elif slot in actions:
-                self.assertEqual(take["file"], valley["model"])
+                self.assertEqual(take["file"], valley["shared_rig"][1])
                 self.assertEqual(take["action"], actions[slot])
             else:
                 self.assertEqual(take["profile"], "100style")
@@ -141,9 +138,6 @@ class MotionTests(unittest.TestCase):
         self.assertNotIn("evade", primary["clips"])
         self.assertIn("evade", valley["clips"])
         self.assertIn("touch_l", valley["sockets"])
-        self.assertEqual(canonical("mixamorig:Hips"), "mixamorig:Hips")
-        self.assertEqual(canonical("mixamorig:LeftHandMiddle3"), valley["sockets"]["touch_l"])
-        self.assertIn(canonical("RightHandPinky1"), valley["postures"]["relaxed"])
 
     def test_native_pose_preserves_hip_motion_and_unmapped_joint_rotations(self):
         target = ribbon(3)
@@ -263,22 +257,6 @@ class MotionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             settle_feet(world, profile, [-0.1, 0.25, 0.2, 0.4])
 
-    def test_slide_fits_the_lowest_skinned_part_without_changing_travel(self):
-        rig = Rig(["root", "wrist"], [None, 0], np.array([[0., 0., 0.], [0., 0.10, 0.]]))
-        turns = np.tile(np.eye(3), (5, 2, 1, 1))
-        offsets = np.tile(rig.offsets, (5, 1, 1))
-        # Only the second mesh crosses the floor as the joint rotates.
-        turns[2, 1] = Rotation.from_euler("z", np.pi).as_matrix()
-        offsets[:, 0, 2] = np.arange(5)
-        parts = [
-            SimpleNamespace(points=np.array([[0., y, 0.]]),
-                            joints=np.array([[0, 1]]), weights=np.array([[0.25, 0.75]]))
-            for y in (0.1, 0.38)
-        ]
-        clear_slide_floor(rig, parts, turns, offsets)
-        np.testing.assert_allclose(offsets[:, 0, 1], [0., 0.01, 0.04, 0.01, 0.])
-        np.testing.assert_allclose(offsets[:, 0, 2], np.arange(5))
-
     def test_roll_curve_uses_tick_boundaries_and_holds_recovery(self):
         distance = curve([[0, 0], [4, 1], [7, 2], [10, 2]], 10)
         self.assertEqual(len(distance), 11)
@@ -287,22 +265,6 @@ class MotionTests(unittest.TestCase):
         for bad in ([[0, 1], [9, 2]], [[0, 0], [0, 2], [10, 3]], [[0, 0], [10, np.nan]]):
             with self.assertRaises(ValueError):
                 curve(bad, 10)
-
-    def test_traveller_mips_preserve_linear_light_coverage_and_unit_normals(self):
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "map.rgba"
-            image = Image.new("RGBA", (2, 2))
-            image.putdata([(0, 0, 0, 255), (255, 255, 255, 255)] + [(255, 0, 0, 0)] * 2)
-            write_texture(path, image)
-            data = path.read_bytes()
-            self.assertEqual(struct.unpack_from("<III", data), (2, 2, 2))
-            self.assertEqual(data[12:28], image.tobytes())
-            self.assertEqual(data[28:], bytes([188, 188, 188, 128]))
-            image.putdata([(255, 128, 128, 255), (128, 128, 255, 255)] * 2)
-            write_texture(path, image, normal=True)
-            n = np.array(list(path.read_bytes()[-4:-1])) / 127.5 - 1
-            self.assertAlmostEqual(np.linalg.norm(n), 1, delta=0.01)
-            self.assertAlmostEqual(n[0], n[2], delta=0.01)
 
     def test_trimming_preserves_source_bind_height_and_world_transforms(self):
         full = bvh(TAKE).section(0, 2)
@@ -353,7 +315,21 @@ class MotionTests(unittest.TestCase):
             path = base / "take.bvh"
             path.write_text(TAKE, "utf8")
             spec = {"file": path.name, "profile": "source"}
-            item = {"model": "primary", "profile": "destination", "clips": ["a", "b"]}
+            # Mirror the catalog layout without running the importer or reading LFS.
+            fixtures = Path(__file__).resolve().parents[4] / "verification/fixtures/characters"
+            model = fixtures / "primary.glb"
+            key = json.loads((fixtures / "primary.json").read_bytes())["rig"]
+            rig = (fixtures / (key + ".srig")).read_bytes()
+            asset = json.loads((fixtures / "primary.glb.meta.json").read_bytes())["asset_id"]
+            (base / "objects").mkdir()
+            (base / "objects" / key).write_bytes(rig)
+            ref = {"hash": key, "size": len(rig)}
+            catalog = compact({"version": 3, "assets": {asset: {"rig": ref}}})
+            (base / "catalogs").mkdir()
+            generation = hashlib.sha256(catalog).hexdigest()
+            (base / "catalogs" / generation).write_bytes(catalog)
+            (base / "current").write_text(generation, "ascii")
+            item = {"model": str(model), "profile": "destination", "clips": ["a", "b"]}
             data = {
                 "profiles": {
                     "source": PROFILE,
@@ -365,6 +341,7 @@ class MotionTests(unittest.TestCase):
             recipe.write_text(json.dumps(data), "utf8")
             args = SimpleNamespace(
                 inputs=base,
+                catalog=base,
                 output=output,
                 recipe=recipe,
                 fetch=False,
@@ -378,6 +355,9 @@ class MotionTests(unittest.TestCase):
                 return json.loads((output / "first.json").read_bytes())
 
             a = manifest()
+            self.assertEqual(a["version"], 2)
+            self.assertEqual(a["rig"], key)
+            self.assertEqual((output / (key + ".srig")).read_bytes(), rig)
             self.assertEqual(a, json.loads((output / "second.json").read_bytes()))
             self.assertEqual(set(a["clips"]), {"a"})
             self.assertEqual(len(list(output.glob("*.sclip"))), 1)
@@ -424,6 +404,54 @@ class MotionTests(unittest.TestCase):
             SkeletonProfile.resolve(rig, {"chains": {"body": ["Head", "hips"]}})
         with self.assertRaisesRegex(ValueError, "families"):
             RetargetMap(rig, rig, dict(exact, family="A"), dict(exact, family="B"))
+
+    def test_rotated_scaled_import_with_helper_reproduces_world_motion(self):
+        motion = bvh(TAKE).section(1, 3)
+        plain = ribbon(2)
+        deltas, offsets, *_ = convert(motion, plain, PROFILE, PROFILE, {})
+        expected = plain.fk(deltas, offsets)
+        # A rotated, scaled exporter root, different bone axes and an
+        # untracked child. Bone lengths and positions match the plain rig.
+        rotations = Rotation.from_euler("z", [90, -90, 40, 20], degrees=True)
+        rest = []
+        for i, (name, t, p) in enumerate([
+            ("armature", [0, 0, 0], None), ("hips", [0.5, 0, 0], 0),
+            ("Head", [0, 0.5, 0], 1), ("helper", [0.1, 0, 0], 2),
+        ]):
+            rest.append(dict(name=name, parent=p, local=dict(
+                translation=t, rotation=rotations[i].as_quat(), scale=[2 if i == 0 else 1] * 3,
+            )))
+        rig = ImportedRig.from_rest({"joints": rest})
+        world, shifts, *_ = convert(motion, rig, PROFILE, PROFILE, {})
+        t = np.tile(rig.rest_translation, (len(world), 1, 1))
+        r = np.tile(rotations.as_matrix(), (len(world), 1, 1, 1))
+        with TemporaryDirectory() as tmp:
+            digest = animation(Path(tmp), "00" * 32, rig, world, shifts, False, {})
+            data = (Path(tmp) / (digest + ".sclip")).read_bytes()
+        # Root and helper inherit all rest channels, including the root scale.
+        # The hip translates and the head rotates in their own local frames.
+        start = 48 + int.from_bytes(data[44:48], "little")
+        self.assertEqual(data[start:start + 4], bytes([0, 0, 0, 2]))
+        n = len(world)
+        t[:, 1] = np.frombuffer(data, "<f4", n * 3, start + 4).reshape(n, 3)
+        start += 4 + n * 12
+        self.assertEqual(data[start:start + 4], bytes([0, 0, 0, 2]))
+        q = np.frombuffer(data, "<f4", n * 4, start + 4).reshape(n, 4)
+        r[:, 2] = Rotation.from_quat(q).as_matrix()
+        self.assertEqual(data[start + 4 + n * 16:], bytes(4))
+        # Independent FK on actual local TRS, including inherited scales.
+        linear = r * rig.rest_scale[:, None, :]
+        for i, p in enumerate(rig.parents):
+            if p is not None:
+                t[:, i] = t[:, p] + apply(linear[:, p], t[:, i])
+                linear[:, i] = linear[:, p] @ linear[:, i]
+        np.testing.assert_allclose(t[:, 1:3], expected, atol=1e-7)
+        axes = rotations.as_matrix()
+        for i in range(1, 4):
+            axes[i] = axes[i - 1] @ axes[i]
+        actual = (linear / 2) @ axes.transpose(0, 2, 1)
+        np.testing.assert_allclose(actual[:, 1:3], deltas, atol=1e-7)
+        np.testing.assert_allclose(actual[:, 3], deltas[:, 1], atol=1e-7)
 
     def test_custom_chain_interpolates_rotation_without_stretching(self):
         src, dst = ribbon(2), ribbon(5)

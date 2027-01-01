@@ -13,6 +13,14 @@ use std::{error::Error, num::NonZeroUsize, time::Duration};
 // Two independent views consume one compute output. Read back both raster
 // results and every attribute, including the tail of a second workgroup.
 fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
+    for wide in [false, true] {
+        check_stream(api, wide)?;
+    }
+    Ok(())
+}
+
+fn check_stream(api: RuntimeConfig, wide: bool) -> Result<(), Box<dyn Error>> {
+    use crate::mesh::ComputeSkinProgram;
     let vertices: Vec<_> = (0..65)
         .map(|i| {
             let [x, y] = [[-0.6, -0.6], [0.6, -0.6], [0., 0.6]][i % 3];
@@ -32,13 +40,31 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         joints: [0, 1, u16::MAX, 0],
         weights: [1., 3., 0., 0.],
     };
-    let mesh = MeshData::skinned_surface(&vertices, &[0, 64, 2], 2, &[weights; 65])?;
+    let uv1: Vec<_> = (0..65).map(|i| [0.75, i as f32 / 65.]).collect();
+    let (mesh, module, stride) = if wide {
+        (
+            MeshData::skinned_surface_uv1(&vertices, &uv1, &[0, 64, 2], 2, &[weights; 65])?,
+            ComputeSkinProgram::UV1_MODULE,
+            56,
+        )
+    } else {
+        (
+            MeshData::skinned_surface(&vertices, &[0, 64, 2], 2, &[weights; 65])?,
+            ComputeSkinProgram::MODULE,
+            48,
+        )
+    };
     let format = api.shader_format();
     let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/sashiko-renderer-pbr/standard-shaders")
         .join(format.asset_directory())
-        .join(format!("skin.comp.{}", format.extension()));
-    let kernel = crate::mesh::ComputeSkinProgram::import(format, &std::fs::read(shader)?)?;
+        .join(format!("{module}.{}", format.extension()));
+    let bytes = std::fs::read(shader)?;
+    let kernel = if wide {
+        ComputeSkinProgram::import_uv1(format, &bytes)?
+    } else {
+        ComputeSkinProgram::import(format, &bytes)?
+    };
     let skin = mesh.prepare_compute_skin(&kernel)?;
     let bind_desc = BufferDesc {
         size: skin.bind_bytes().len() as u64,
@@ -58,12 +84,13 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         .join("../../crates/sashiko-renderer-pbr/tests/fixtures/shaders")
         .join(format.asset_directory());
     let read = |name: &str| std::fs::read(root.join(format!("{name}.{}", format.extension())));
-    let [pick, _] = PickPrograms::import(
+    let [standard, _, uv] = PickPrograms::import(
         format,
         &read(PickPrograms::VERTEX)?,
         &read(PickPrograms::FRAGMENT)?,
     )?
     .by_layout;
+    let pick = if wide { uv } else { standard };
     for view in ["first view", "second view"] {
         prep.reserve_raster_pass(view, SampleCount::X1, |pass| {
             pass.transient_attachment(COLOR, color)?;
@@ -142,7 +169,7 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         )?;
         images.push((graph.readback_image("picked pixels", image)?, id));
     }
-    let read = graph.readback_buffer("skinned stream", posed, 0, 128 * 48)?;
+    let read = graph.readback_buffer("skinned stream", posed, 0, 128 * stride as u64)?;
     let plan = graph.compile()?;
     assert_eq!(
         plan.ordered_pass_names()
@@ -162,9 +189,12 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         done.readback_into(image, &mut pixels)?;
         assert_eq!(pixels.as_chunks::<4>().0[4 * 8 + 4], id.to_le_bytes());
     }
-    let mut bytes = [0; 128 * 48];
+    let mut bytes = vec![0; 128 * stride];
     done.readback_into(read, &mut bytes)?;
-    for (vertex, actual) in vertices.iter().zip(bytes.as_chunks::<48>().0) {
+    for ((vertex, uv), actual) in vertices.iter().zip(uv1).zip(bytes.chunks_exact(stride)) {
+        if wide {
+            assert_eq!(&actual[48..], uv.map(f32::to_le_bytes).as_flattened());
+        }
         let expected = vertex
             .skinned(palette.into_iter().zip([0.25, 0.75]))?
             .encode();
@@ -177,7 +207,7 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
             assert!((f32::from_le_bytes(*a) - f32::from_le_bytes(*b)).abs() < 1e-5);
         }
     }
-    assert!(bytes[65 * 48..].iter().all(|&byte| byte == 0));
+    assert!(bytes[65 * stride..].iter().all(|&byte| byte == 0));
     drop(done);
     runtime.delete(key)?;
     crate::validation::check_validation(runtime)

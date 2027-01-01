@@ -54,7 +54,7 @@ const PICK_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
 
 /// Application-owned picking stages prepared for PBR and vertex-color geometry.
 pub struct PickPrograms {
-    by_layout: [ManagedRasterProgram; 2],
+    by_layout: [ManagedRasterProgram; 3],
 }
 
 impl PickPrograms {
@@ -93,6 +93,7 @@ impl PickPrograms {
             by_layout: [
                 load(PbrVertex::STRIDE)?,
                 load(ManagedRasterProgram::MESH_VERTEX_STRIDE)?,
+                load(PbrVertex::UV1_STRIDE)?,
             ],
         })
     }
@@ -122,7 +123,7 @@ impl PickPass {
         prep.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
             pass.transient_attachment(COLOR, ImageDesc::rgba8(w, h))?;
             pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
-            // Either standard vertex layout can occupy every draw slot.
+            // Any supported vertex layout can occupy every draw slot.
             for program in &programs.by_layout {
                 pass.draws(program, max_parts)?;
             }
@@ -181,6 +182,7 @@ impl PickPass {
             let program = match scene.streams.meshes().position_stride(object.mesh)? {
                 PbrVertex::STRIDE => 0,
                 ManagedRasterProgram::MESH_VERTEX_STRIDE => 1,
+                PbrVertex::UV1_STRIDE => 2,
                 _ => {
                     return Err(GraphError::invalid_input(
                         "picking supports PBR and vertex-color geometry streams",

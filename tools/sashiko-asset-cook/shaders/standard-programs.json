@@ -1168,6 +1168,11 @@
       "defines": [],
       "group": "standard"
     },
+    "skin_uv1.comp": {
+      "source": "skinning/skin.comp.hlsl",
+      "defines": ["SKIN_UV1=1"],
+      "group": "standard"
+    },
     "skin_compare.vert": {
       "source": "skinning/skin_compare.vert.hlsl",
       "defines": [],

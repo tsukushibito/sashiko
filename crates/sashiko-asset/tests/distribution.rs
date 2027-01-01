@@ -217,12 +217,11 @@ fn rejected_generation_preserves_a_pinned_equipment_selection() -> io::Result<()
             mesh: obj,
             material: obj,
             images: vec![],
+            skin: None,
         }],
+        ..Default::default()
     };
-    let mut catalog = Catalog {
-        version: 2,
-        assets: [(id, equipment.clone())].into_iter().collect(),
-    };
+    let mut catalog = Catalog::new([(id, equipment.clone())].into());
     let publish = |bytes: Vec<u8>| -> io::Result<Digest> {
         let digest = Digest::of(&bytes);
         fs::write(root.join("catalogs").join(digest.to_string()), bytes)?;
@@ -231,14 +230,29 @@ fn rejected_generation_preserves_a_pinned_equipment_selection() -> io::Result<()
     };
     let before = publish(serde_json::to_vec(&catalog)?)?;
     let pinned = Generation::open(&root)?;
-    catalog.version = 3;
+    catalog.version += 1;
     let unknown = publish(serde_json::to_vec(&catalog)?)?;
     assert!(Generation::open(&root).is_err());
     fs::write(root.join("catalogs").join(unknown.to_string()), b"other")?;
     assert!(Generation::open(&root).is_err());
     let e = serde_json::to_string(&equipment)?;
-    publish(format!(r#"{{"version":2,"assets":{{"{id}":{e},"{id}":{e}}}}}"#).into_bytes())?;
+    let current = Catalog::VERSION;
+    let publish_assets = |assets: String| {
+        publish(format!(r#"{{"version":{current},"assets":{assets}}}"#).into_bytes())
+    };
+    publish_assets(format!(r#"{{"{id}":{e},"{id}":{e}}}"#))?;
     assert!(Generation::open(&root).is_err());
+    // A skin or clip is meaningless without the skeleton that numbers its joints.
+    let mut rigged = equipment.clone();
+    rigged.primitives[0].skin = Some(obj);
+    publish_assets(format!(r#"{{"{id}":{}}}"#, serde_json::to_string(&rigged)?))?;
+    assert!(Generation::open(&root).is_err());
+    rigged.rig = Some(BlobRef::of(b"rig"));
+    rigged.clips.insert("walk".into(), BlobRef::of(b"walk"));
+    publish_assets(format!(r#"{{"{id}":{}}}"#, serde_json::to_string(&rigged)?))?;
+    assert_eq!(Generation::open(&root)?.equipment(&id)?, &rigged);
+    let all = Catalog::new([(id, rigged)].into());
+    assert_eq!(all.objects().count(), 5);
     assert_eq!(pinned.id(), &before);
     assert_eq!(pinned.equipment(&id)?, &equipment);
     assert_eq!(

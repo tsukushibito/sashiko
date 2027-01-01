@@ -1,4 +1,4 @@
-//! Offline import, conversion, and atomic catalog publication for static equipment.
+//! Offline import, conversion, and atomic catalog publication for equipment.
 mod cache;
 mod development;
 mod diffuse;
@@ -20,7 +20,7 @@ mod timing;
 mod workspace;
 
 use cache::{Cache, Report};
-use sashiko_asset::{AssetId, Catalog, Digest, Equipment, Primitive};
+use sashiko_asset::{AssetId, Catalog, Digest, Equipment};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
@@ -37,6 +37,17 @@ struct Sidecar {
     schema: u32,
     asset_id: AssetId,
     profile: String,
+    #[serde(default = "metre", skip_serializing_if = "is_metre")]
+    scale: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loops: Vec<String>,
+}
+
+fn metre() -> f64 {
+    1.
+}
+fn is_metre(scale: &f64) -> bool {
+    *scale == 1.
 }
 
 fn sidecar(path: &Path) -> PathBuf {
@@ -58,6 +69,9 @@ fn read_sidecar(path: &Path) -> Result<Sidecar, Error> {
         )
         .into());
     }
+    if !meta.scale.is_finite() || meta.scale <= 0. {
+        return Err(format!("expected positive finite scale at {}", path.display()).into());
+    }
     Ok(meta)
 }
 
@@ -74,6 +88,8 @@ fn import(source: &Path) -> Result<AssetId, Error> {
             schema: 1,
             asset_id: id,
             profile: PROFILE.into(),
+            scale: 1.,
+            loops: Vec::new(),
         };
         let mut bytes = serde_json::to_vec_pretty(&meta)?;
         bytes.push(b'\n');
@@ -84,7 +100,7 @@ fn import(source: &Path) -> Result<AssetId, Error> {
 
 fn is_gltf(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("gltf"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gltf") || ext.eq_ignore_ascii_case("glb"))
 }
 
 fn sidecar_source(path: &Path) -> Option<PathBuf> {
@@ -132,46 +148,6 @@ fn discover(directory: &Path, sources: &mut BTreeMap<AssetId, PathBuf>) -> Resul
     Ok(())
 }
 
-fn cook_equipment(
-    id: AssetId,
-    path: &Path,
-    source_root: &Path,
-    policy: &texture::TexturePolicy,
-    output: &Path,
-    cache: &mut Cache<'_>,
-) -> Result<Equipment, Error> {
-    let src = gltf::Source::open(path, source_root, policy)?;
-    if src.len() == 0 {
-        return Err("equipment has no triangle primitives".into());
-    }
-    let mut primitives = Vec::with_capacity(src.len());
-    for i in 0..src.len() {
-        let mesh = cache.convert(id, "mesh", "", &src.mesh_inputs(i)?, || src.cook_mesh(i))?;
-        let images = src
-            .images(i)
-            .iter()
-            .map(|&(index, role)| {
-                cache.convert(id, "image", &role.key(), src.image_inputs(index)?, || {
-                    src.cook_image(index, role)
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        let material = cache.convert(
-            id,
-            "material",
-            "",
-            &src.material_inputs(i, &images)?,
-            || src.cook_material(i, output, &images),
-        )?;
-        primitives.push(Primitive {
-            mesh,
-            material,
-            images,
-        });
-    }
-    Ok(Equipment { primitives })
-}
-
 fn cook(
     source: &Path,
     output: &Path,
@@ -204,11 +180,11 @@ fn cook_into(
     };
     policy.diffuse = diffuse::Policy::load(&source)?;
     for (id, path) in sources {
-        let asset = cook_equipment(id, &path, &source, &policy, output, &mut cache)
+        let asset = gltf::equipment::cook(id, &path, &source, &policy, output, &mut cache)
             .map_err(|e| format!("cooking {id} ({}): {e}", path.display()))?;
         assets.insert(id, asset);
     }
-    publish_catalog(output, cache, Catalog { version: 2, assets })
+    publish_catalog(output, cache, Catalog::new(assets))
 }
 
 fn publish_catalog(output: &Path, cache: Cache<'_>, catalog: Catalog) -> Result<Report, Error> {
@@ -274,9 +250,10 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         }
         [cmd, source, output, opt, cache] if cmd == "cook" && opt == "--cache" => {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
+            cache::Note::print_all(&report.notes);
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook <run|preview|export|gc> --project MANIFEST [--local] [--target NAME] [--profile NAME] [--output DIR | -- COMMAND ...] | material-report <scene> | material <graph.material.json> <textures> <output.rmat> | shader <plan|cook|package> | vt <input> <output> <color|normal|orm> <auto|rgba8|bc1|bc3|bc5> <repeat|clamp> [--page-side 128|256] | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | tree <source.gltf|source.glb> <output.tree> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir> | bake-probes <package> <lighting-recipe> | probe-reference <package> <baseline-manifest> <new-output-dir> [view [pixel-list.json]]".into()),
+        _ => return Err("usage: sashiko-asset-cook <run|preview|export|gc> --project MANIFEST [--local] [--target NAME] [--profile NAME] [--output DIR | -- COMMAND ...] | material-report <scene> | material <graph.material.json> <textures> <output.rmat> | shader <plan|cook|package> | vt <input> <output> <color|normal|orm> <auto|rgba8|bc1|bc3|bc5> <repeat|clamp> [--page-side 128|256] | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | tree <source.gltf|source.glb> <output.tree> | import <source.gltf|source.glb> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir> | bake-probes <package> <lighting-recipe> | probe-reference <package> <baseline-manifest> <new-output-dir> [view [pixel-list.json]]".into()),
     }
     Ok(())
 }
@@ -293,9 +270,9 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
 
-    struct Sandbox(PathBuf);
+    pub(crate) struct Sandbox(pub(crate) PathBuf);
     impl Sandbox {
-        fn new() -> Result<Self, Error> {
+        pub(crate) fn new() -> Result<Self, Error> {
             let mut bytes = [0u8; 16];
             getrandom::fill(&mut bytes).map_err(|e| format!("creating test directory: {e}"))?;
             let path = std::env::temp_dir().join(format!(

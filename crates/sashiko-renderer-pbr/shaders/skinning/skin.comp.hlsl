@@ -7,7 +7,11 @@ RWByteAddressBuffer posed : register(u2);
 
 [numthreads(64, 1, 1)]
 void main(uint3 invocation : SV_DispatchThreadID) {
+#ifdef SKIN_UV1
+    uint src = invocation.x * 80;
+#else
     uint src = invocation.x * 72;
+#endif
     float3 p = asfloat(rest.Load3(src));
     float3 n = asfloat(rest.Load3(src + 12));
     float4 t = asfloat(rest.Load4(src + 24));
@@ -17,7 +21,12 @@ void main(uint3 invocation : SV_DispatchThreadID) {
     float sign_out;
     deform(p, n, t, uint4(indices.x, indices.x >> 16, indices.y, indices.y >> 16),
            weights, position, normal, tangent, sign_out);
+#ifdef SKIN_UV1
+    uint dst = invocation.x * 56;
+    posed.Store2(dst + 48, rest.Load2(src + 72));
+#else
     uint dst = invocation.x * 48;
+#endif
     posed.Store3(dst, asuint(position));
     posed.Store3(dst + 12, asuint(normal));
     posed.Store4(dst + 24, asuint(float4(tangent, sign_out)));

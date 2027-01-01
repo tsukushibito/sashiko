@@ -3,7 +3,9 @@ Sashiko character verification fixtures
 The Motion Lab traveller uses the MakeHuman Community / MPFB 2.0.18 CC0 base, GameEngine
 rig, morphs, Bronze skin, eyes, eyebrows and ponytail. Sweater and boots
 by MRT (toigo), cargo pants by cortu. We fitted and tinted the garments,
-removed hidden surfaces and packed the colors into a single atlas.
+removed hidden surfaces and combined the colors in the base color image.
+The GLB retains the existing texture detail. The original traveller
+sources were unavailable offline for a higher-resolution bake.
 https://github.com/makehumancommunity/mpfb2/tree/v2.0.18
 https://static.makehumancommunity.org/assets/assetpacks.html
 
@@ -40,7 +42,7 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 
-Source URLs and SHA-256 digests are pinned in
+Motion source URLs and SHA-256 digests are pinned in
 tools/sashiko-asset-cook/python/motion/sources.json.
 Clip selections and conversion settings are in recipes.json alongside it.
 

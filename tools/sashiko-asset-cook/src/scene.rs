@@ -389,6 +389,7 @@ fn cook_gltf(
                     mesh,
                     material: worker.material(&src, i, &images)?,
                     images,
+                    skin: None,
                 });
                 *entry.insert(index)
             }

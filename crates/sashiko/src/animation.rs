@@ -2,7 +2,11 @@
 #[cfg(feature = "physics")]
 pub mod footing;
 mod library;
+#[cfg(feature = "rendering")]
+mod model;
 pub use library::{AnimationLibrary, MeshBinding, MotionManifest, MotionRig, MotionSet};
+#[cfg(feature = "rendering")]
+pub use model::{DrawableModel, ModelLoad, ModelPose};
 pub use sashiko_animation_character as character;
 #[cfg(feature = "motion-matching")]
 pub use sashiko_animation_motion_matching as matching;

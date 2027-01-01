@@ -3,6 +3,7 @@ use sashiko_asset::{
     BlobRef, Digest, ImageBlob, ImageBlobFormat, MaterialSlot, MeshBlob, ObjectBytes, ObjectStore,
     Primitive,
 };
+pub mod model;
 pub mod scene;
 pub mod vt;
 use sashiko_renderer_pbr::{
@@ -34,22 +35,54 @@ impl RenderMesh for MeshBlob {
     }
 
     fn mesh_data(&self) -> PipelineResult<MeshData> {
-        let vertices = self
+        surface(self, None, self.vertices.iter().any(|v| v.uv1.is_some()))
+    }
+}
+
+fn surface(
+    mesh: &MeshBlob,
+    skin: Option<&sashiko_asset::SkinBlob>,
+    wide: bool,
+) -> PipelineResult<MeshData> {
+    let vertices = mesh
+        .vertices
+        .iter()
+        .map(|v| PbrVertex::new(v.position, v.normal, v.tangent, v.uv))
+        .collect::<Result<Vec<_>, _>>()?;
+    let weights: Vec<_> = skin
+        .into_iter()
+        .flat_map(|s| &s.influences)
+        .map(|v| sashiko_renderer_pbr::mesh::JointWeights {
+            joints: v.joints,
+            weights: v.weights,
+        })
+        .collect();
+    if wide {
+        let uv1 = mesh
             .vertices
             .iter()
-            .map(|v| PbrVertex::new(v.position, v.normal, v.tangent, v.uv))
-            .collect::<Result<Vec<_>, _>>()?;
-        if self.vertices.iter().any(|v| v.uv1.is_some()) {
-            let uv1 = self
-                .vertices
-                .iter()
-                .map(|v| v.uv1)
-                .collect::<Option<Vec<_>>>()
-                .ok_or("incomplete UV1")?;
-            Ok(MeshData::surface_uv1(&vertices, &uv1, &self.indices)?)
-        } else {
-            Ok(MeshData::surface(&vertices, &self.indices)?)
+            .map(|v| v.uv1)
+            .collect::<Option<Vec<_>>>()
+            .ok_or("incomplete UV1")?;
+        if let Some(skin) = skin {
+            return Ok(MeshData::skinned_surface_uv1(
+                &vertices,
+                &uv1,
+                &mesh.indices,
+                skin.joints.len(),
+                &weights,
+            )?);
         }
+        Ok(MeshData::surface_uv1(&vertices, &uv1, &mesh.indices)?)
+    } else if let Some(skin) = skin {
+        Ok(MeshData::skinned_surface(
+            &vertices,
+            &mesh.indices,
+            skin.joints.len(),
+            &weights,
+        )?)
+    } else {
+        Ok(MeshData::surface(&vertices, &mesh.indices)?)
     }
 }
 

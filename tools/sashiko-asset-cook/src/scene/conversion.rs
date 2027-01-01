@@ -1,5 +1,6 @@
 use crate::{
     Cache, Error,
+    cache::{Details, Recipe},
     gltf::Source,
     texture::{BatchLimits, Codec, Encoder, ImageRecipe},
     timing::{Meter, Seconds},
@@ -95,19 +96,19 @@ impl Worker<'_> {
         stage: &'static str,
         variant: &str,
         inputs: impl FnOnce() -> Result<Cow<'a, [u8]>, Error>,
-        convert: impl FnOnce(&mut Timings) -> Result<Vec<u8>, Error>,
-    ) -> Result<BlobRef, Error> {
+        convert: impl FnOnce(&mut Timings, &mut Details) -> Result<Vec<u8>, Error>,
+    ) -> Result<Recipe, Error> {
         let start = Instant::now();
         let mut conversion_s = None;
-        let build = || {
+        let build = |details: &mut Details| {
             let started = Instant::now();
-            let bytes = convert(&mut self.timings)?;
+            let bytes = convert(&mut self.timings, details)?;
             let seconds = started.elapsed().as_secs_f64();
             self.timings.add(stage, seconds);
             conversion_s = Some(seconds);
             Ok(bytes)
         };
-        let object = match &mut self.cache {
+        let recipe = match &mut self.cache {
             Some(cache) => {
                 let mut meter = Meter(
                     self.serial_cache_s
@@ -117,9 +118,13 @@ impl Worker<'_> {
                 let inputs = meter.time("prepare_inputs", |_| inputs())?;
                 cache
                     .resolve(stage, variant, &inputs, &mut meter, build)?
-                    .object
+                    .recipe
             }
-            None => super::object(self.output, &build()?)?,
+            None => {
+                let mut details = Details::default();
+                let object = super::object(self.output, &build(&mut details)?)?;
+                Recipe { object, details }
+            }
         };
         self.timings.add(
             "hash_cache_io",
@@ -131,16 +136,18 @@ impl Worker<'_> {
         } else {
             count.reused += 1
         }
-        Ok(object)
+        Ok(recipe)
     }
 
     pub fn mesh(&mut self, src: &Source, index: usize) -> Result<BlobRef, Error> {
-        self.convert(
+        let recipe = self.convert(
             "local_mesh",
             "",
             || Ok(src.local_mesh_inputs(index)?.into()),
-            |_| src.cook_local_mesh(index),
-        )
+            |_, details| src.cook_local_mesh(index, &mut details.notes),
+        )?;
+        src.print_mesh_notes(index, &recipe.details.notes);
+        Ok(recipe.object)
     }
 
     pub fn material(
@@ -154,8 +161,9 @@ impl Worker<'_> {
             "material",
             "",
             || Ok(src.material_inputs(index, images)?.into()),
-            |_| src.cook_material(index, output, images),
+            |_, _| src.cook_material(index, output, images),
         )
+        .map(|r| r.object)
     }
 
     pub fn finish(self, timings: &mut Timings) {
@@ -270,14 +278,14 @@ fn encode_jobs(
                             "image",
                             &variant,
                             || Ok(bytes.into()),
-                            |timings| {
+                            |timings, _| {
                                 recipe.cook_timed(bytes, encoder, |name, seconds| {
                                     timings.add(name, seconds)
                                 })
                             },
                         );
                         match result {
-                            Ok(object) => results.push(((index, recipe), object)),
+                            Ok(result) => results.push(((index, recipe), result.object)),
                             Err(e) => {
                                 next.store(jobs.len(), Ordering::Relaxed);
                                 return Err(format!("texture {index}: {e}"));

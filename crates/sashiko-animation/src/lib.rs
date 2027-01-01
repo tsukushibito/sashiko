@@ -385,6 +385,15 @@ impl PoseWorkspace {
         &self.skeleton
     }
 
+    /// Start a full workspace at rest, including rigs without any clips.
+    pub fn from_bind(bind: &BindPose) -> Self {
+        let mut pose = Self::all(bind.skeleton());
+        for (matrix, slot) in pose.matrices.iter_mut().zip(&pose.layout.slots) {
+            *matrix = bind.matrices[slot.joint];
+        }
+        pose
+    }
+
     pub fn all(skeleton: &Arc<Skeleton>) -> Self {
         Self::prepare(skeleton, skeleton.order.iter().copied())
     }

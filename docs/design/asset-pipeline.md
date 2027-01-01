@@ -121,12 +121,15 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 
 例えば、制作側は同じ画像の sRGB 用途と法線用途を区別して mip と圧縮形式を生成する。ロード側は対応形式を実機で確認して候補を選択する。必要なテクスチャ形式を扱えない場合は、宣言済みの代替か、対象 ID と理由を伴う失敗を返す。シェーダーも対象別バイナリと binding ABI を用意する。配布ハッシュはバイトの同一性を検証するために使い、プログラムのアクセス範囲などは既存の[外部シェーダー契約](implementation-policy.md#external-shader-assets)に従う。
 
-装備の配布形式は `sashiko-asset` が所有する。既定構成で ID、カタログ、オブジェクトストア、メッシュと画像を読み取れる。材質を読むときは `material` を有効にする。`sashiko` で `asset` と `rendering` を併用する場合もこの読込を使う。描画に変換する側は [`sashiko-asset-renderer`](../../crates/sashiko-asset-renderer/src/lib.rs) の `RenderMesh`、`RenderImage`、`scene::RenderCamera` を使う。カタログとシーンは版 2。旧形式を使うパッケージは原本から再クックする。
+装備の配布形式は `sashiko-asset` が所有する。既定構成で ID、カタログ、オブジェクトストア、メッシュと画像を読み取れる。材質を読むときは `material` を有効にする。`sashiko` で `asset` と `rendering` を併用する場合もこの読込を使う。描画に変換する側は [`sashiko-asset-renderer`](../../crates/sashiko-asset-renderer/src/lib.rs) の `RenderMesh`、`RenderImage`、`scene::RenderCamera` を使う。モデルのカタログは版 3、配置を記録するシーンは版 2。
 
 | オブジェクト | データ |
 | --- | --- |
 | `RMESH001` | 位置、法線、接線、UV0 の順に 48 B |
 | `RMESH002` | 同じ属性に UV1 を続けた 56 B。第 2 ストリームのライトマップ座標とは独立 |
+| `SKRIG001` | 親が先に来る関節列、名前、親番号と基準姿勢のローカル TRS |
+| `RSKIN001` | 骨格のハッシュ、頂点ごとの関節と重み、関節の対応と逆バインド行列 |
+| `SKCLIP01` | 骨格のハッシュ、時刻情報と関節ごとのローカル TRS |
 | `RMATL003` | [型付きグラフと材質 LOD](materials.md#material-lod)。`MaterialBlob::decode` が元のグラフとクック時の選択を検査し、各版の演算と画像の対応を確定する |
 
 `Primitive.images` と高精細版の画像列は `MaterialTemplate::maps()` と同じ順序で必要な参照だけを持つ。
@@ -371,7 +374,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer-pbr/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer-pbr/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/assets.md#asset-preparation)に示す。
 
-**初版の装備経路。** Rust の制作ツールが静的 glTF をモデルローカル座標で変換し、メッシュ・標準 PBR 材質・用途別画像を個別の不変オブジェクトとして保存する。カタログの装備 ID は複数の部位を参照でき、部位ごとにメッシュ、材質、画像の版を結び付ける。画像の画素だけが変わった場合、同じ材質設定とメッシュを再利用して新しいカタログを公開する。[取込・配布の手順](../development/asset-tools.md#equipment-cook)
+**モデルの取り込み。** 静的な装備と骨付きモデルを同じ `.gltf`・`.glb` の取込処理に通す。各部はメッシュ、PBR 材質、用途別画像、必要ならスキンを参照する。骨格と名前付きクリップはモデル単位で持つ。画像だけを編集した場合はメッシュと骨格を再利用できる。外部の動作を加える場合も、[動作一覧](animation.md#animation-library)とモデルが同じ骨格を参照する。[取込・配布の手順](../development/asset-tools.md#equipment-cook)
 
 ローダーは `current` を一度読み、内容ハッシュを照合した世代を要求の完了まで保持する。索引の作成費用は世代を開く時点で払う。実行時はその索引で装備を引き、利用中または読込中の同じオブジェクトのバイト列とデコード結果を共有する。ゲーム側は要求の取り消しや世代変更を装着先ごとに扱い、旧装備を描きながら転送を進める。性能判断には索引を開く時間と、公開済み世代内で装備を変更する費用を個別に記録する。[共有形式とローダー](../../crates/sashiko-asset/src/lib.rs)
 

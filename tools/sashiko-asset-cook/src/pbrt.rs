@@ -593,6 +593,7 @@ pub(super) fn cook(
                     mesh,
                     material,
                     images: image.into_iter().collect(),
+                    skin: None,
                 });
                 *e.insert((index, n))
             }

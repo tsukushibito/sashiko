@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Offline cook and publication of static equipment assets"
+description = "Offline cook and publication of equipment assets"
 
 [features]
 bake-vulkan = ["sashiko-lighting/vulkan", "dep:sashiko-lightmap-bake", "sashiko-lightmap-bake/vulkan"]
@@ -25,7 +25,8 @@ sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", featur
 sashiko-renderer-pbr = { version = "0.1.0", path = "../../crates/sashiko-renderer-pbr", default-features = false }
 getrandom = "0.4.3"
 glam = "0.30"
-gltf = { version = "1.4.1", default-features = false, features = ["utils", "extras", "extensions", "KHR_materials_emissive_strength"] }
+gltf = { version = "1.4.1", default-features = false, features = ["names", "extras", "extensions", "KHR_materials_emissive_strength"] }
+base64 = "0.22"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,25 +1,20 @@
-"""Pinned downloads, trusted FBX conversion and example-specific data sources."""
+"""Pinned downloads, trusted FBX conversion and imported motion data."""
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 from urllib.request import urlopen
 
 import numpy as np
-from PIL import Image
 
 from formats import Glb, bvh
-from scene import Motion, Part, Rig, apply, transpose
+from scene import ImportedRig, Motion, Rig, apply, transpose
 
 HERE = Path(__file__).resolve().parent
 SOURCES = json.loads((HERE / "sources.json").read_text("utf8"))
-HUMAN = {k for k in SOURCES if k.endswith(".zip")}
-ROOT = (HERE / "../../../..").resolve()
-PRIMARY = ROOT / "crates/sashiko/tests/fixtures/characters/primary"
 ORIGINALS = HERE / "source"
 
 
@@ -58,78 +53,28 @@ def verify(directory, names, fetch):
         return dict(pool.map(check, sorted(names)))
 
 
-def primary():
-    """Extract the mesh and rest positions only from the existing 62-joint fixture."""
-    data = PRIMARY.with_suffix(".skin").read_bytes()
-    version, vertices, indices, joints, frames = struct.unpack_from("<8s4I", data)
-    # The original Blender recipe sorts retained vertex-group names.
-    names = ["pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "Head"]
-    for side in "lr":
-        names.extend(
-            n + "_" + side
-            for n in ("thigh", "calf", "foot", "ball", "clavicle", "upperarm", "lowerarm", "hand")
-        )
-        names.extend(
-            f"{digit}_{segment}_{side}"
-            for digit in ("index", "middle", "pinky", "ring", "thumb")
-            for segment in ("01", "02", "03", "04_leaf")
-        )
-    names.sort()
-    if version != b"SURSKIN2" or len(names) != joints:
-        raise ValueError("unexpected Quaternius fixture")
-    v = np.frombuffer(data, dtype="12<f4,4<u2,4<f4", count=vertices, offset=24)
-    ix = np.frombuffer(data, dtype="<u4", count=indices, offset=24 + v.nbytes)
-    joints = np.frombuffer(
-        data, dtype="<u4,12<f4", offset=24 + v.nbytes + ix.nbytes + frames * joints * 48
-    )
-    parents = joints["f0"]
-    order = np.flatnonzero(parents == 0xFFFFFFFF).tolist()
-    for j in order:
-        order.extend(np.flatnonzero(parents == j).tolist())
-    inverse = np.argsort(order)
-    rig = Rig(
-        [names[i] for i in order],
-        [None if parents[i] == 0xFFFFFFFF else int(inverse[parents[i]]) for i in order],
-        joints["f1"][order, 3::4].astype(float),
-    )
-    image = Image.frombytes("RGBA", (256, 256), PRIMARY.with_suffix(".rgba").read_bytes())
-    points = v["f0"].astype(float)
-    return rig, [
-        Part(
-            points[:, :3],
-            ix.reshape(-1, 3),
-            points[:, 10:12],
-            inverse[v["f1"]],
-            v["f2"],
-            image,
-            points[:, 3:6],
-        )
-    ]
+def imported_rig(folder, model):
+    """Resolve the model sidecar against the selected catalog generation."""
+    def checked(directory, key):
+        if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+            raise ValueError("invalid object digest")
+        data = (folder / directory / key).read_bytes()
+        if hashlib.sha256(data).hexdigest() != key:
+            raise ValueError(f"corrupt {directory}/{key}")
+        return data
 
-
-def model(directory, item):
-    if item["model"] == "makehuman":
-        from makehuman import traveller
-
-        return traveller(directory)
-    if item["model"] == "primary":
-        return primary()
-    source = Glb(
-        (directory / item["model"]).read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0)
-    )
-    rig, parts = source.rig, list(source.parts())
-    if "motion_root" in item:
-        # In-place game poses start at the hips. A separate exporter root
-        # may only be discarded if it has no skin weights and one child.
-        if (rig.names[0] != item["motion_root"] or rig.parents.count(None) != 1
-                or rig.parents.count(0) != 1 or rig.parents[1] != 0):
-            raise ValueError("expected a single motion root above the hips")
-        for part in parts:
-            if np.any(part.weights[part.joints == 0]):
-                raise ValueError("motion root has skin weights")
-            part.joints = np.maximum(0, part.joints - 1)
-        rig = Rig(rig.names[1:], [None] + [p - 1 for p in rig.parents[2:]], rig.bind[1:])
-    return rig, parts
+    asset = json.loads(model.with_name(model.name + ".meta.json").read_bytes())["asset_id"]
+    generation = (folder / "current").read_text("ascii").strip()
+    catalog = json.loads(checked("catalogs", generation))
+    if catalog["version"] != 3:
+        raise ValueError("expected catalog version 3")
+    rig = catalog["assets"].get(asset, {}).get("rig")
+    if not rig:
+        raise ValueError(f"no imported rig for {model} in {folder}")
+    data = checked("objects", rig["hash"])
+    if not data.startswith(b"SKRIG001") or len(data) != rig["size"]:
+        raise ValueError("invalid rig object")
+    return ImportedRig.from_rest(json.loads(data[8:])), data
 
 
 def fbx(path, action, cache, bpy, actions):

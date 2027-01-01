@@ -4,6 +4,10 @@
     feature = "animation",
     any(feature = "vulkan", feature = "d3d12")
 ))]
+#[path = "skin_compare/imported.rs"]
+mod imported;
+#[path = "support/rigged.rs"]
+mod rigged;
 use sashiko::animation::CharacterCatalog;
 use sashiko_renderer_core::{
     ImageFormat,

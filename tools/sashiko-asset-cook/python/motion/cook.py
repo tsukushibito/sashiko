@@ -1,4 +1,4 @@
-"""Cook selected local animation clips and skins. All retargeting happens here."""
+"""Cook selected local animation clips for imported rigs. All retargeting happens here."""
 
 import argparse
 import hashlib
@@ -11,9 +11,8 @@ from scipy.interpolate import PchipInterpolator
 from scipy.spatial.transform import Rotation, Slerp
 
 import encode
-from inputs import HERE, HUMAN, PRIMARY, digest, model, source, verify
+from inputs import HERE, digest, imported_rig, source, verify
 from retarget import RetargetMap, SkeletonProfile, center_stride, extract_turn, mirror, seamless
-from scene import Rig
 from stride import fit_stride, mirror_blend, settle_feet, stride_phases
 
 
@@ -146,19 +145,29 @@ def footbase_contacts(positions, world, bind, profile, feet, markers):
 def native_pose(motion, target, pivot):
     """Transfer the original skin rotations and hip path, including the fingers."""
     source = motion.rig
-    if target.names != source.names[pivot:]:
-        raise ValueError("native action has different joints")
-    # A shared armature may live in another file. Check its actual bind
-    # hierarchy before reusing rotations, including unanimated end joints.
-    parents = [p + pivot if p is not None else None for p in target.parents[1:]]
-    if parents != source.parents[pivot + 1:] or not np.allclose(
-        target.bind, source.bind[pivot:], atol=1e-5, rtol=0
-    ):
+    # The importer keeps helper nodes and visits siblings in scene order.
+    # Match the shared armature by name, checking its hierarchy and bind.
+    index = {name: i for i, name in enumerate(target.names)}
+    try:
+        joints = [index[name] for name in source.names[pivot:]]
+    except KeyError as error:
+        raise ValueError("native action has different joints") from error
+    for i, j in enumerate(joints, pivot):
+        p = source.parents[i]
+        if p is not None and p >= pivot and target.parents[j] != joints[p - pivot]:
+            raise ValueError("native action has a different bind skeleton")
+    if not np.allclose(target.bind[joints], source.bind[pivot:], atol=1e-5, rtol=0):
         raise ValueError("native action has a different bind skeleton")
-    world = motion.rotations[:, pivot:].copy()
+    world = np.empty((len(motion.positions), len(target.names), 3, 3))
+    world[:, joints] = motion.rotations[:, pivot:]
+    mapped = set(joints)
+    for i, p in enumerate(target.parents):
+        if i not in mapped:
+            world[:, i] = np.eye(3) if p is None else world[:, p]
     offsets = np.tile(target.offsets, (len(world), 1, 1))
-    offsets[:, 0] = motion.positions[:, pivot]
-    if not np.allclose(target.fk(world, offsets), motion.positions[:, pivot:], atol=1e-5):
+    hip = joints[0]
+    offsets[:, hip] += motion.positions[:, pivot] - target.bind[hip]
+    if not np.allclose(target.fk(world, offsets)[:, joints], motion.positions[:, pivot:], atol=1e-5):
         raise ValueError("native action does not follow its bind skeleton")
     return world, offsets
 
@@ -275,11 +284,10 @@ def convert(motion, target, src, dst, item, posture=None, *, match_torso=False, 
 
 
 def fingerprint():
-    import PIL
     import scipy
 
     # Local modifications also invalidate the cache, independent of Git state.
-    parts = ["motion-v1", sys.version, np.__version__, scipy.__version__, PIL.__version__]
+    parts = ["motion-v2", sys.version, np.__version__, scipy.__version__]
     parts.extend(
         p.read_text("utf8") for p in sorted(HERE.glob("*.py")) if not p.name.startswith("test_")
     )
@@ -299,53 +307,6 @@ def read_index(path):
         return item if isinstance(item, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
-
-
-def geometry(inputs, folder, cache, hashes, name, item):
-    # Clip choices and mapping edits don't invalidate a mesh. Include the
-    # checked-in Primary geometry as well as all external model sources.
-    spec = {
-        k: v
-        for k, v in item.items()
-        if k not in ("clips", "profile", "postures", "sockets", "base", "overrides", "shared_rig")
-    }
-    if spec["model"] == "primary":
-        sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
-    elif spec["model"] == "makehuman":
-        sources = {k: hashes[k] for k in HUMAN}
-    else:
-        sources = hashes[spec["model"]]
-    index = cache / (
-        "model-" + hashlib.sha256(encode.compact([spec, sources])).hexdigest() + ".json"
-    )
-    saved = read_index(index)
-    texture = folder / (name + ".png")
-    if (
-        texture.is_file()
-        and digest(texture) == saved.get("albedo")
-        and cached_file(folder, saved.get("mesh"), ".smesh")
-        and cached_file(folder, saved.get("rig"), ".srig")
-    ):
-        # Preserve authoring precision for a new clip baked against a warm mesh.
-        rig = Rig(saved["names"], saved["parents"], np.asarray(saved["bind"]))
-        if encode.rest(folder, rig) == saved["rig"]:
-            return rig, saved["rig"], saved["mesh"]
-    rig, parts = model(inputs, item)
-    key = encode.rest(folder, rig)
-    mesh = encode.geometry(folder, key, rig, parts, texture.name)
-    index.write_bytes(
-        encode.compact(
-            dict(
-                rig=key,
-                mesh=mesh,
-                albedo=digest(texture),
-                names=rig.names,
-                parents=rig.parents,
-                bind=rig.bind.tolist(),
-            )
-        )
-    )
-    return rig, key, mesh
 
 
 def plant_interval(window, frames):
@@ -434,10 +395,6 @@ def cook(args):
             continue
         targets[name] = item, clips
         files.update(clip_spec(recipe, item, n)["file"] for n in clips)
-        if item["model"] == "makehuman":
-            files.update(HUMAN)
-        elif item["model"] != "primary":
-            files.add(item["model"])
     if not targets or (
         args.clips and set(args.clips).difference(n for _, clips in targets.values() for n in clips)
     ):
@@ -451,14 +408,13 @@ def cook(args):
     cache.mkdir(parents=True, exist_ok=True)
     selected = [clip_spec(recipe, item, k) for item, clips in targets.values() for k in clips]
     for name, (item, clips) in targets.items():
-        rig, key, mesh = geometry(args.inputs, folder, cache, hashes, item.get("base", name), item)
+        rig, data = imported_rig(args.catalog, args.recipe.parent / item["model"])
+        key = encode.output(folder, "srig", data)
         dst = profiles[item["profile"]]
         selection = {}
         for clip in clips:
             spec = clip_spec(recipe, item, clip)
-            native = "motion_root" in item and (
-                spec["file"] == item["model"] or spec["file"] in item.get("shared_rig", ())
-            )
+            native = spec["file"] in item.get("shared_rig", ())
             src = profiles[spec["profile"]]
             posture = item.get("postures", {}).get(spec.get("posture"))
             data_hash = hashes[spec["file"]]
@@ -484,7 +440,7 @@ def cook(args):
             index.write_bytes(encode.compact({"clip": content}))
             print(name, clip, len(data[0]), "frames", content[:12])
         chains = SkeletonProfile.resolve(rig, dst, item.get("sockets")).chains
-        document = dict(version=1, rig=key, mesh=mesh, clips=selection, chains=chains)
+        document = dict(version=2, rig=key, clips=selection, chains=chains)
         (folder / (name + ".json")).write_bytes(encode.compact(document) + b"\n")
 
 
@@ -492,6 +448,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--catalog", type=Path, required=True, help="cooked model folder")
     parser.add_argument("--recipe", type=Path, default=HERE / "recipes.json")
     parser.add_argument("--targets", nargs="+")
     parser.add_argument("--clips", nargs="+")

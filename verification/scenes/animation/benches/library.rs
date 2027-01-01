@@ -1,6 +1,7 @@
 //! Measure a cooked set without disk I/O or mesh allocation in the timed region.
 //! The optional first argument is a path to a model manifest.
 use sashiko::animation::{AnimationLibrary, LocalPose, MotionManifest};
+use sashiko::asset::Digest;
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
 use std::{
     collections::HashMap, fs, hint::black_box, mem::size_of, path::PathBuf, sync::Arc,
@@ -28,7 +29,13 @@ fn main() -> Result<()> {
     let mut files = HashMap::new();
     let mut shared = AnimationLibrary::new(BUDGET);
     let first = shared.prepare(&manifest, &[], |name| {
-        let bytes: Arc<[u8]> = fs::read(dir.join(name))?.into();
+        let rig = dir.join(format!("{name}.srig"));
+        let bytes: Arc<[u8]> = fs::read(if rig.exists() {
+            rig
+        } else {
+            dir.join(format!("{name}.sclip"))
+        })?
+        .into();
         files.insert(name.to_owned(), bytes.clone());
         Ok(bytes)
     })?;
@@ -40,7 +47,7 @@ fn main() -> Result<()> {
         files.values().map(|b| b.len()).sum::<usize>(),
         (BUDGET - shared.remaining_samples()) * size_of::<LocalPose>()
     );
-    let read = |key: &str| Ok(files[key].as_ref());
+    let read = |key: Digest| Ok(files[&key].as_ref());
     for mode in ["one", "all", "shared", "incremental"] {
         let mut times = [0; 31];
         let mut requests = [0; 31];

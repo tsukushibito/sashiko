@@ -1,4 +1,4 @@
-use crate::{BlobRef, Digest, ImageBlob, MeshBlob, invalid};
+use crate::{BlobRef, Digest, ImageBlob, MeshBlob, SkinBlob, invalid};
 #[cfg(feature = "metrics")]
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::{
@@ -125,6 +125,7 @@ enum Decoded {
     #[cfg(feature = "material")]
     Material(MaterialLods),
     Image(ImageBlob),
+    Skin(SkinBlob),
 }
 impl Decoded {
     #[cfg(feature = "metrics")]
@@ -137,6 +138,7 @@ impl Decoded {
             #[cfg(feature = "material")]
             Self::Material(template) => template.retained_bytes() as u64,
             Self::Image(i) => i.pixels.capacity() as u64,
+            Self::Skin(s) => s.retained_bytes() as u64,
         }
     }
 }
@@ -183,6 +185,8 @@ impl ObjectBytes {
                     MeshBlob::decode(self).map(Decoded::Mesh)
                 } else if self.starts_with(crate::blob::IMAGE) {
                     ImageBlob::decode(self).map(Decoded::Image)
+                } else if self.starts_with(crate::skin::SKIN) {
+                    SkinBlob::decode(self).map(Decoded::Skin)
                 } else {
                     #[cfg(feature = "material")]
                     {
@@ -212,6 +216,12 @@ impl ObjectBytes {
         match self.decode()? {
             Decoded::Image(i) => Ok(i),
             _ => Err(invalid("expected image object")),
+        }
+    }
+    pub fn skin(&self) -> io::Result<&SkinBlob> {
+        match self.decode()? {
+            Decoded::Skin(s) => Ok(s),
+            _ => Err(invalid("expected mesh skin object")),
         }
     }
     #[cfg(feature = "material")]

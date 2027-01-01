@@ -53,9 +53,9 @@ CPU ポーズ評価は単精度で、整数 tick・ルートの並進とヨー�
 
 ゲームが `DirectionalPose` などから作ったベース姿勢には `Character::apply_layers` を一度適用する。`ActionClip::Additive` はマスク内で先頭姿勢との差分を加え、`Posed` は指定の姿勢へ補間する。姿勢と足の接地結果は描画の再試行でも再利用する。転送時はキャラクター、方向遷移、足の支持情報をまとめてリセットする。
 
-[残響の谷](open-world-action.md)の標準モデルは [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキン。[GLB の取り込み](../../tools/sashiko-asset-cook/python/motion/inputs.py)では `motion_root` が指定された場合、スキンの重みがなく、子が腰だけの最上位関節を外す。腰を先頭にした 64 関節にメッシュの参照を付け替える。
+[残響の谷](open-world-action.md)の標準モデルは [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキン。[モデルの取り込み](../development/asset-tools.md#equipment-cook)では腰より上の親ノードも含めて骨格を作る。腰は関節番号で決めず、`body` の始点から求める。
 
-[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `overrides` でモデルごとに素材を選ぶ。モデル自身の GLB と `shared_rig` に指定した GLB では、使用する関節の名前・順序・親・基準位置を照合する。指を含めた関節の回転と腰の軌道を原本から直接読み、順運動学で各フレームの関節位置を復元できることを確かめる。宣言と違う骨格は変換エラーにする。100STYLE や比較用の別骨格には関節の役割を使うリターゲットを適用する。
+[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `overrides` で動作の素材を選ぶ。`shared_rig` に列挙した GLB では関節名を使って対応を取り、親と基準位置を照合する。指を含めた関節の回転と腰の軌道を原本から直接読み、順運動学で各フレームの関節位置を復元できることを確かめる。宣言と違う骨格は変換エラーにする。100STYLE など別の骨格には関節の役割を使うリターゲットを適用する。
 
 基本動作は [UAL1 Standard](https://quaternius.com/packs/universalanimationlibrary.html) から取る。待機の `Idle_Loop` には左右反転した姿勢を 36% 混ぜ、両足の前後差を抑えて腰の高さを足の平均高に合わせる。スライドと共鳴は同じマネキンの UAL2 を使う。`then` では境界の全関節の位置と回転が一致するときだけ終端を共有し、`Slide_Start` と `Slide_Exit` をつなぐ。横移動、後退、発進、停止、旋回は 100STYLE の Neutral を加工し、収録されていない指の姿勢を補う。
 
@@ -65,9 +65,7 @@ CPU ポーズ評価は単精度で、整数 tick・ルートの並進とヨー�
 2. ジョグとダッシュの `timing` は一周期に二度、支持中に再生を遅くし、振り出しで速くする。腕と胴も同じ時刻を参照する。ループ境界をまたぐ補間を含め、時刻は常に前進する。
 3. `support` は片脚のかかと接地を 0 とした一周期の比率で、補正開始、足裏が水平になる時点、解放開始、補正終了を指定する。足首と足指の付け根を一緒に水平に近づける。歩行では `heel` の割合だけ接地時のつま先の上がりを残す。最後に加工済みの動作からかかとと前足部の接地区間を抽出する。
 
-比較用の[ローカル FBX 変換](../../tools/sashiko-asset-cook/python/motion/mixamo.py)ではスキンのバインド姿勢、UV 境界ごとの頂点、埋め込みの色と法線を取り出す。付属アニメーションは取り込まない。部品名順にメッシュを結合し、色は線形空間で透明度を考慮して縮小する。法線は UV の上下反転を反映し、縮小後に正規化する。衣装の暗部だけを変換時に持ち上げる。素材の差し替えは再変換と再起動で反映する。
-
-Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収録した回転の差分を移すだけでは後傾が重なる。[ローカル変換](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)で待機用の `idle` に限り、[RetargetMap](../../tools/sashiko-asset-cook/python/motion/retarget.py) の `match_torso` を有効にする。前後・左右の傾きは各サンプルの骨盤から首への方向に合わせ、収録時の小さな揺れも残す。スライドでは変換した全身の頂点からフレームごとに必要な床との間隔を求め、沈み込む分だけ腰を上げる。前後のサンプルも使い、接地前後の高さを滑らかにする。[以前の待機姿勢の比較](../verification/animation.md#valley-idle)・[現在の標準モデル](../verification/animation.md#valley-ual2)。
+収録した胴の傾きを保つ場合、[RetargetMap](../../tools/sashiko-asset-cook/python/motion/retarget.py) の `match_torso` で骨盤から首への方向を各サンプルで合わせる。
 
 この指定は `body` が骨盤から脊椎、首、頭へ続く骨格で使う。骨盤の向きと最初の脊椎関節の位置は固定する。その関節を中心とし、変換後の首までの距離を半径とする球に、骨盤から収録方向に伸ばした半直線を交差させる。遠い側の交点へ首を運ぶ最小回転を、脊椎の各関節のモデル空間回転に共通に掛ける。脊椎内の相対回転と、対応付けた首・頭・四肢のモデル空間回転を保ち、未対応の子は補正後の親に従わせる。方向が定まらない場合や届かない場合は変換を中止する。接地の処理に入る前に完了するため、再生時の処理は増えない。
 
@@ -128,20 +126,23 @@ Erika の骨格は基準姿勢で首が骨盤より後ろにあるため、収�
 
 ### 骨格の共有と制作時の変換
 
+静的な小物も骨付きの人物も [glTF の取り込み](../development/asset-tools.md#equipment-cook)でカタログに登録する。モデルに収録した動作は `AnimationLibrary::prepare_stored` にモデル、クリップ名の列と `ObjectStore` を渡して使う。骨格だけのモデルは `PoseWorkspace::from_bind` で基準姿勢から始められる。
+
+別の収録素材を使うときは、対象 GLB のメタデータにある ID からカタログの骨格を引く。親の移動・回転・拡縮を順に合成して基準位置を求め、モデル空間の回転差を対象の基準軸に掛ける。保存する回転は親の姿勢を基準にしたローカル回転。移動量もその時点の親の逆変換でローカル座標に戻し、拡縮には対象の基準値を使う。補助関節も階層に残す。
+
 [制作ツール](../../tools/sashiko-asset-cook/python/motion/cook.py) は [設定](../../tools/sashiko-asset-cook/python/motion/recipes.json) で選んだ組だけ変換する。同じ系統の骨格間で、胴、手足などの役割ごとに始点と終点を対応させる。名前の明示指定を優先し、別名から一意に解決できない場合や階層が成立しない場合は失敗する。関節数が同じなら各関節、異なるなら基準姿勢の経路長の比を使ってモデル空間の回転を移す。基準軸と手首の方向、腰の高さの比、接地する末端を補正する。対応のない関節は親に追従し、指などは素材ごとのローカル回転も指定できる。技術上必要なのは対象に対応する役割の組で、人型と四足型の相互変換は対象外とする。
 
 | [保存形式](../../crates/sashiko-asset/src/motion.rs) | 内容 | 共有単位 |
 |---|---|---|
 | `.srig` | 関節名、親、基準姿勢 | 同じ関節順と内容の骨格 |
 | `.sclip` | 骨格の SHA-256、ローカル TRS、イベント、同期点、接地区間、ルート移動 | 互換骨格の全モデルで同じ動作 |
-| `.smesh` | 対象の骨格、頂点、索引、ウェイト、関節対応、逆バインド | 外見ごと |
-| JSON | 版、各ファイルの SHA-256、クリップ名、役割別の関節列 | モデルと用途ごとの選択 |
+| JSON 版 2 | `rig` は骨格の SHA-256、`clips` は名前から SHA-256 への対応、`chains` は役割別の関節列 | 用途ごとの選択 |
 
-[AnimationLibrary](../../crates/sashiko/src/animation/library.rs) の `open` はファイルから、`prepare` は `MotionManifest::parse` の結果と呼び出し元の読み込み関数から準備する。同じ一覧から複数の選択を作る場合は解析結果を再利用する。選択が空なら全クリップを読む。ダイジェスト、骨格、階層、値域と最大サンプル数を確認し、成功した組だけを公開する。上限はライブラリ内の重複を除いたフレーム数と関節数の積の合計である。モデル名や装備が違っても同じ骨格とクリップの `Arc` を共有する。骨格が異なるときはその骨格で選んだ動作の分だけ保存・常駐量が増える。
+[AnimationLibrary](../../crates/sashiko/src/animation/library.rs) の `open` はファイルから、`prepare` は `MotionManifest::parse` の結果と`Digest` でオブジェクトを引く読み込み関数から準備する。同じ一覧から複数の選択を作る場合は解析結果を再利用する。選択が空なら全クリップを読む。ダイジェスト、骨格、階層、値域と最大サンプル数を確認し、成功した組だけを公開する。上限はライブラリ内の重複を除いたフレーム数と関節数の積の合計である。モデル名や装備が違っても同じ骨格とクリップの `Arc` を共有する。骨格が異なるときはその骨格で選んだ動作の分だけ保存・常駐量が増える。
 
-基準値、定数、連続区間、全フレームの各トラックは読み込み時に一関節分の作業領域から通常の `PoseClip` に展開する。実行時のリターゲットは行わない。動作だけならメッシュを読まず、描画時は別途 `MotionSet::load_mesh` で関連付けを検証し、`MeshBinding::write_palette` に同じ骨格のポーズを渡す。`chain` で脚などの関節列、`endpoint` で手先や装備位置などを取得する。設定変更は新しいセットの準備時に反映する。[実行と再生成](../../verification/scenes/animation/README.md#animation-lab)
+基準値、定数、連続区間、全フレームの各トラックは読み込み時に一関節分の作業領域から通常の `PoseClip` に展開する。実行時のリターゲットは行わない。動作だけならメッシュを読まない。描画時は [DrawableModel::load](../../crates/sashiko/src/animation/model.rs) に `ModelLoad`、カタログのモデルと `Some(set.rig())` を渡す。骨格のハッシュが違う場合は読み込めない。静的なモデルは `None` を渡す。`instantiate` で個体ごとに姿勢を用意し、`SceneAssets::add_model` で登録する。評価後に `ModelPose::update` でスキンを更新し、各部の材質で描く。`chain` で脚などの関節列、`endpoint` で手先や装備位置などを取得する。設定変更は新しいセットの準備時に反映する。[実行と再生成](../../verification/scenes/animation/README.md#animation-lab)
 
-### スキンの生成と読み込み
+### 固定スキン試験用のデータ
 
 スキンは `SURSKIN2` で保存する。頂点、三角形インデックス、フレーム順の関節行列、メッシュ空間のバインド姿勢、各関節の親番号が必要になる。[スキンの書き手](../../tools/sashiko-asset-cook/python/sashiko_skin.py)
 

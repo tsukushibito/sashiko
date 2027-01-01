@@ -1,7 +1,7 @@
 //! Worktree-local selection over a repository's immutable cooked data.
 use crate::{
     Error, PROFILE,
-    cache::{Cache, Report},
+    cache::{Cache, Note, Report},
     cook_into,
     image_update::Manifest,
     inputs::Snapshot,
@@ -49,15 +49,28 @@ struct Preview<'a> {
     diagnostic: Option<String>,
 }
 
+pub(super) fn snapshot_record(bytes: &[u8]) -> Option<(Digest, Vec<Note>)> {
+    let mut lines = bytes.splitn(2, |&b| b == b'\n');
+    let id = std::str::from_utf8(lines.next()?).ok()?.parse().ok()?;
+    let notes = match lines.next() {
+        None => Vec::new(),
+        Some(data) => serde_json::from_slice(data).ok()?,
+    };
+    Some((id, notes))
+}
+
+struct Cached {
+    id: Digest,
+    catalog: Catalog,
+    notes: Vec<Note>,
+}
+
 // GC may have swept data after the weak snapshot record was written.
-fn cached_generation(root: &Path, snapshot: &Path) -> Result<Option<(Digest, Catalog)>, Error> {
+fn cached_generation(root: &Path, snapshot: &Path) -> Result<Option<Cached>, Error> {
     let Some(record) = store::read_if_present(snapshot)? else {
         return Ok(None);
     };
-    let Some(id) = std::str::from_utf8(&record)
-        .ok()
-        .and_then(|s| s.parse::<Digest>().ok())
-    else {
+    let Some((id, notes)) = snapshot_record(&record) else {
         return Ok(None);
     };
     let Some(bytes) = store::read_if_present(&root.join("catalogs").join(id.to_string()))? else {
@@ -77,7 +90,7 @@ fn cached_generation(root: &Path, snapshot: &Path) -> Result<Option<(Digest, Cat
             }
         }
     }
-    Ok(Some((id, catalog)))
+    Ok(Some(Cached { id, catalog, notes }))
 }
 
 fn record_key(converter: Digest, inputs: Digest) -> Result<Digest, Error> {
@@ -92,13 +105,18 @@ fn build_snapshot(root: &Path, snapshot: &Snapshot, converter: Digest) -> Result
     if let Some(changes) = &snapshot.changed_images
         && let Some(bytes) = store::read_if_present(&index)?
         && let Ok((checksum, manifest)) = serde_json::from_slice::<(Digest, Manifest)>(&bytes)
-        && let Some((generation, mut base)) =
-            cached_generation(root, &root.join("snapshots").join(base_key.to_string()))?
+        && let Some(Cached {
+            id: generation,
+            catalog: mut base,
+            notes,
+        }) = cached_generation(root, &root.join("snapshots").join(base_key.to_string()))?
         && checksum == Digest::of(&serde_json::to_vec(&(base_key, generation, &manifest))?)
     {
         let mut cache = Cache::with_converter(root, root, converter);
         if manifest.patch_images(changes, snapshot, &mut base, &mut cache)? {
-            return crate::publish_catalog(root, cache, base);
+            let mut report = crate::publish_catalog(root, cache, base)?;
+            report.notes = notes;
+            return Ok(report);
         }
         let scratch = Scratch::new(root)?;
         let affected = manifest
@@ -108,7 +126,17 @@ fn build_snapshot(root: &Path, snapshot: &Snapshot, converter: Digest) -> Result
             .map(|(path, _)| path.clone())
             .collect();
         snapshot.materialize_subset(&scratch.0, &affected)?;
-        return cook_into(&scratch.0, root, root, base.assets, None);
+        let mut report = cook_into(&scratch.0, root, root, base.assets, None)?;
+        let changed: BTreeSet<_> = affected
+            .iter()
+            .map(|p| {
+                crate::read_sidecar(&crate::sidecar(&scratch.0.join(p))).map(|meta| meta.asset_id)
+            })
+            .collect::<Result<_, _>>()?;
+        report
+            .notes
+            .extend(notes.into_iter().filter(|n| !changed.contains(&n.asset_id)));
+        return Ok(report);
     }
     let scratch = Scratch::new(root)?;
     let manifest = snapshot.materialize(&scratch.0)?;
@@ -139,12 +167,22 @@ fn prepare<'a>(
     let key = record_key(converter, snapshot.key)?;
     let _same_snapshot = store::lock(&root.join("snapshot-locks").join(&key.to_string()[..2]))?;
     let record = root.join("snapshots").join(key.to_string());
-    let cached = cached_generation(root, &record)?.map(|(id, _)| id);
+    let cached = cached_generation(root, &record)?;
+    let snapshot_hit = cached.is_some();
     let (generation, conversions, written) = match cached {
-        Some(id) => (id, 0, 0),
+        Some(hit) => {
+            Note::print_all(&hit.notes);
+            (hit.id, 0, 0)
+        }
         None => {
             let report = build_snapshot(root, &snapshot, converter)?;
-            store::publish(&record, report.generation.to_string().as_bytes())?;
+            Note::print_all(&report.notes);
+            let mut bytes = report.generation.to_string().into_bytes();
+            if !report.notes.is_empty() {
+                bytes.push(b'\n');
+                serde_json::to_writer(&mut bytes, &report.notes)?;
+            }
+            store::publish(&record, &bytes)?;
             let conversions = report.events.iter().filter(|e| e.action == "built").count();
             (report.generation, conversions, report.published_bytes)
         }
@@ -161,7 +199,7 @@ fn prepare<'a>(
         Preview {
             root,
             generation,
-            snapshot_hit: cached.is_some(),
+            snapshot_hit,
             conversions,
             object_bytes_written: written,
             diagnostic: None,
@@ -279,11 +317,11 @@ mod tests {
         let snapshot = root
             .join("snapshots")
             .join(Digest::of(b"request").to_string());
-        let future = br#"{"version":3,"assets":{}}"#.as_slice();
+        let future = br#"{"version":4,"assets":{}}"#.as_slice();
         let empty =
-            br#"{"version":2,"assets":{"00000000000000000000000000000001":{"primitives":[]}}}"#
+            br#"{"version":3,"assets":{"00000000000000000000000000000001":{"primitives":[]}}}"#
                 .as_slice();
-        let valid = br#"{"version":2,"assets":{}}"#.as_slice();
+        let valid = br#"{"version":3,"assets":{}}"#.as_slice();
         for (bytes, id) in [
             (future, Digest::of(future)),
             (empty, Digest::of(empty)),

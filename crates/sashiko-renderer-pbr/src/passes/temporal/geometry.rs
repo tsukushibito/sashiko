@@ -40,7 +40,7 @@ pub(super) struct GeometryProgram {
     program: ManagedRasterProgram,
     coverage: CoveragePrograms,
     limit: usize,
-    poses: Vec<u32>,
+    poses: Vec<BufferDesc>,
 }
 
 impl GeometryProgram {
@@ -49,7 +49,7 @@ impl GeometryProgram {
         vert: &[u8],
         frag: &[u8],
         limit: usize,
-        poses: &[u32],
+        poses: Vec<BufferDesc>,
     ) -> Result<Self, ShaderImportError> {
         let shaders = crate::shader_assets::raster(
             format,
@@ -115,7 +115,7 @@ impl GeometryProgram {
             program,
             coverage: Default::default(),
             limit,
-            poses: poses.to_vec(),
+            poses,
         })
     }
     pub(super) fn prepare_materials(&mut self, assets: &PbrShaderAssets) -> Result<(), GraphError> {
@@ -175,7 +175,10 @@ impl GeometryProgram {
         Ok(())
     }
     pub(super) fn reserve(&self, p: &mut Preparation) -> Result<(), GraphError> {
-        if self.limit == 0 || self.poses.contains(&0) || self.poses.len() > self.limit {
+        if self.limit == 0
+            || self.poses.iter().any(|p| p.size == 0)
+            || self.poses.len() > self.limit
+        {
             return Err(GraphError::invalid_input("invalid object motion capacity"));
         }
         let pages = self.limit.div_ceil(PAGE);
@@ -227,19 +230,13 @@ impl GeometryProgram {
                 pass.draws_sharing_bindings(&self.program, self.limit, pages)
             }
         })?;
-        for &count in &self.poses {
-            p.reserve_buffer(
-                BufferDesc {
-                    size: u64::from(count) * u64::from(PbrVertex::STRIDE),
-                },
-                2,
-            )?;
+        for &desc in &self.poses {
+            p.reserve_buffer(desc, 2)?;
             p.add_graph_requirements(GraphRequirements::imports(POSE, 2, 1)?)?;
             p.reserve_copy(POSE)?;
             p.add_graph_requirements(GraphRequirements {
-                upload_bytes: (count as usize)
-                    .checked_mul(PbrVertex::STRIDE as usize)
-                    .ok_or_else(|| GraphError::invalid_input("motion upload too large"))?,
+                upload_bytes: usize::try_from(desc.size)
+                    .map_err(|_| GraphError::invalid_input("motion upload too large"))?,
                 ..Default::default()
             })?;
         }
@@ -334,9 +331,9 @@ impl GeometryHistory {
             slots: p
                 .poses
                 .iter()
-                .map(|&n| PoseSlot {
-                    size: u64::from(n) * u64::from(PbrVertex::STRIDE),
-                    cpu: std::array::from_fn(|_| vec![0; n as usize * PbrVertex::STRIDE as usize]),
+                .map(|desc| PoseSlot {
+                    size: desc.size,
+                    cpu: std::array::from_fn(|_| vec![0; desc.size as usize]),
                     ..Default::default()
                 })
                 .collect(),
@@ -508,9 +505,7 @@ impl GeometryHistory {
                 ));
             }
             let mesh = o.import_mesh(g, scene.streams)?;
-            if mesh.vertex_stride != projected.map_or(PbrVertex::STRIDE, |m| m.vertex_stride())
-                || o.pose.is_some() && mesh.vertex_stride != PbrVertex::STRIDE
-            {
+            if mesh.vertex_stride != projected.map_or(PbrVertex::STRIDE, |m| m.vertex_stride()) {
                 return Err(GraphError::invalid_input(
                     "object motion requires PBR vertices",
                 ));

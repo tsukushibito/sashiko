@@ -17,10 +17,8 @@ fn selected_captures_follow_distinct_human_and_quadruped_rest_lengths()
         ("shepherd", 31, "prowl", "Front_Paw_L"),
     ] {
         let set = library.open(&folder.join(format!("{name}.json")), &[])?;
-        let mesh = set.load_mesh(|key| std::fs::read(folder.join(key)))?;
         let rig = set.rig();
         assert_eq!(rig.skeleton().joint_count(), count);
-        assert_eq!(mesh.palette_len(), count);
         let mut pose = PoseWorkspace::all(rig.skeleton());
         let pos = |m: [[f32; 4]; 4]| Mat4::from_cols_array_2d(&m).w_axis.truncate();
         let foot = rig.joint(joint).unwrap();
@@ -54,10 +52,10 @@ fn selected_captures_follow_distinct_human_and_quadruped_rest_lengths()
     Ok(())
 }
 
-type Files = HashMap<String, Vec<u8>>;
-fn asset(files: &mut Files, ext: &str, data: Vec<u8>) -> Digest {
+type Files = HashMap<Digest, Vec<u8>>;
+fn asset(files: &mut Files, data: Vec<u8>) -> Digest {
     let digest = Digest::of(&data);
-    files.insert(format!("{digest}.{ext}"), data);
+    files.insert(digest, data);
     digest
 }
 fn rig(files: &mut Files, height: f32) -> Digest {
@@ -70,7 +68,7 @@ fn rig(files: &mut Files, height: f32) -> Digest {
         )
         .unwrap(),
     );
-    asset(files, "srig", bytes)
+    asset(files, bytes)
 }
 
 fn clip(files: &mut Files, rig: Digest, step: f32) -> Digest {
@@ -85,7 +83,7 @@ fn clip(files: &mut Files, rig: Digest, step: f32) -> Digest {
         data.extend(component.to_le_bytes());
     }
     data.extend([0, 0]);
-    asset(files, "sclip", data)
+    asset(files, data)
 }
 
 #[test]
@@ -95,17 +93,17 @@ fn sharing_is_by_rest_skeleton_and_clip_not_mesh_or_name() {
     let other = rig(&mut files, 2.);
     let a = clip(&mut files, first, 0.5);
     let b = clip(&mut files, first, 1.);
-    let manifest = |rig: Digest, mesh: u8| {
+    let manifest = |rig: Digest, alias: u8| {
         let data = serde_json::to_vec(&serde_json::json!({
-            "version":1,"rig":rig,"mesh":Digest::of(&[mesh]),"clips":{"walk":a,"same":a,"run":b}
+            "version":2,"rig":rig,"chains":{(alias.to_string()):[0]},"clips":{"walk":a,"same":a,"run":b}
         }))
         .unwrap();
         MotionManifest::parse(&data).unwrap()
     };
     let mut bank = AnimationLibrary::new(2);
-    let mut fetch = |path: &str| {
+    let mut fetch = |path: Digest| {
         files
-            .get(path)
+            .get(&path)
             .cloned()
             .ok_or(io::ErrorKind::NotFound.into())
     };
@@ -148,7 +146,7 @@ fn reading_a_clock_checks_the_asset_and_rig_without_loading_poses() {
     let wrong = clip(&mut files, other, 0.25);
     let manifest = MotionManifest::parse(
         &serde_json::to_vec(&serde_json::json!({
-            "version":1, "rig":id, "clips":{"walk":good,"other":wrong}
+            "version":2, "rig":id, "clips":{"walk":good,"other":wrong}
         }))
         .unwrap(),
     )
@@ -156,16 +154,16 @@ fn reading_a_clock_checks_the_asset_and_rig_without_loading_poses() {
     let mut reads = Vec::new();
     let walk = manifest
         .timeline("walk", |key| {
-            reads.push(key.to_owned());
-            Ok(files[key].as_slice())
+            reads.push(key);
+            Ok(files[&key].as_slice())
         })
         .unwrap();
-    assert_eq!(reads, [format!("{good}.sclip")]);
+    assert_eq!(reads, [good]);
     assert_eq!(walk.frames(), 2);
     assert!(walk.is_looping());
     assert!(
         manifest
-            .timeline("other", |key| Ok(files[key].as_slice()))
+            .timeline("other", |key| Ok(files[&key].as_slice()))
             .is_err()
     );
     assert!(manifest.timeline("walk", |_| Ok(&[0u8; 4])).is_err());
@@ -178,15 +176,15 @@ fn selecting_from_one_manifest_is_incremental_and_atomic() {
     let a = clip(&mut files, id, 0.25);
     let b = clip(&mut files, id, 0.75);
     let data = serde_json::to_vec(&serde_json::json!({
-        "version":1, "rig":id, "clips":{"walk":a,"run":b}, "chains":{"prop":[0]}
+        "version":2, "rig":id, "clips":{"walk":a,"run":b}, "chains":{"prop":[0]}
     }))
     .unwrap();
     let manifest = MotionManifest::parse(&data).unwrap();
     let mut library = AnimationLibrary::new(4);
     let mut reads = vec![];
-    let mut read = |key: &str| {
-        reads.push(key.to_owned());
-        Ok(files[key].as_slice())
+    let mut read = |key: Digest| {
+        reads.push(key);
+        Ok(files[&key].as_slice())
     };
     let first = library.prepare(&manifest, &["walk"], &mut read).unwrap();
     assert!(
@@ -198,14 +196,7 @@ fn selecting_from_one_manifest_is_incremental_and_atomic() {
     let second = library
         .prepare(&manifest, &["run", "walk", "walk"], &mut read)
         .unwrap();
-    assert_eq!(
-        reads,
-        [
-            format!("{id}.srig"),
-            format!("{a}.sclip"),
-            format!("{b}.sclip")
-        ]
-    );
+    assert_eq!(reads, [id, a, b]);
     assert_eq!(library.remaining_samples(), 0);
     assert!(Arc::ptr_eq(
         first.clip("walk").unwrap(),
@@ -224,14 +215,14 @@ fn invalid_sockets_and_paths_are_rejected_even_when_the_clip_is_cached() {
     let a = clip(&mut files, id, 0.5);
     let manifest = |path: &[usize]| {
         let data = serde_json::to_vec(&serde_json::json!({
-            "version": 1, "rig": id, "clips": {"walk": a}, "chains": {"mount": path}
+            "version": 2, "rig": id, "clips": {"walk": a}, "chains": {"mount": path}
         }))
         .unwrap();
         MotionManifest::parse(&data).unwrap()
     };
     let mut library = AnimationLibrary::new(2);
     let first = library
-        .prepare(&manifest(&[0]), &[], |key| Ok(files[key].as_slice()))
+        .prepare(&manifest(&[0]), &[], |key| Ok(files[&key].as_slice()))
         .unwrap();
     for path in [&[][..], &[1], &[0, 0], &[0, 1]] {
         assert!(
@@ -250,19 +241,31 @@ fn wrong_rest_pose_and_corrupt_content_fail_before_publication() {
     let other = rig(&mut files, 2.);
     let a = clip(&mut files, first, 0.5);
     let manifest = |rig: Digest| {
-        let data = serde_json::to_vec(&serde_json::json!({"version":1,"rig":rig,"clips":{"a":a}}))
+        let data = serde_json::to_vec(&serde_json::json!({"version":2,"rig":rig,"clips":{"a":a}}))
             .unwrap();
         MotionManifest::parse(&data).unwrap()
     };
     let mut bank = AnimationLibrary::new(100);
     assert!(
-        bank.prepare(&manifest(other), &[], |path| Ok(files[path].clone()))
+        bank.prepare(&manifest(other), &[], |path| Ok(files[&path].clone()))
             .is_err()
     );
-    files.get_mut(&format!("{a}.sclip")).unwrap().pop();
+    files.get_mut(&a).unwrap().pop();
     assert!(
-        bank.prepare(&manifest(first), &[], |path| Ok(files[path].clone()))
+        bank.prepare(&manifest(first), &[], |path| Ok(files[&path].clone()))
             .is_err()
     );
     assert_eq!(bank.remaining_samples(), 100);
+}
+
+#[test]
+fn manifests_are_motion_only() {
+    let id = Digest::of(b"test");
+    let mut data = serde_json::json!({"version":1,"rig":id,"clips":{"a":id}});
+    let parse = |v: &serde_json::Value| MotionManifest::parse(&serde_json::to_vec(v).unwrap());
+    assert!(parse(&data).is_err());
+    data["version"] = 2.into();
+    assert!(parse(&data).is_ok());
+    data["mesh"] = serde_json::json!(id);
+    assert!(parse(&data).is_err());
 }

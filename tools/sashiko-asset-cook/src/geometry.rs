@@ -1,7 +1,7 @@
 //! Shared mesh cook for triangle inputs in model-local space.
 use crate::Error;
 use glam::{Mat3, Mat4, Vec2, Vec3};
-use sashiko_asset::{MeshBlob, MeshVertex};
+use sashiko_asset::{MeshBlob, MeshVertex, skin::Influence};
 use std::collections::HashMap;
 type Result<T> = std::result::Result<T, Error>;
 
@@ -74,16 +74,33 @@ pub(crate) enum Tangents {
     GeneratePbrt,
 }
 
-pub(crate) fn triangles(
-    positions: Vec<[f32; 3]>,
-    normals: Vec<Vec3>,
-    uvs: Vec<[f32; 2]>,
-    secondary: Option<Vec<[f32; 2]>>,
-    tangents: Tangents,
-    indices: Vec<u32>,
-    transform: Mat4,
-) -> Result<Vec<u8>> {
+pub(crate) struct Surface {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<Vec3>,
+    pub uvs: Vec<[f32; 2]>,
+    pub secondary: Option<Vec<[f32; 2]>>,
+    pub tangents: Tangents,
+    pub indices: Vec<u32>,
+    pub influences: Vec<Influence>,
+}
+
+pub(crate) struct Cooked {
+    pub mesh: MeshBlob,
+    pub influences: Vec<Influence>,
+}
+
+pub(crate) fn triangles(surface: Surface, transform: Mat4) -> Result<Cooked> {
+    let Surface {
+        positions,
+        normals,
+        uvs,
+        secondary,
+        tangents,
+        indices,
+        influences,
+    } = surface;
     if positions.len() != normals.len()
+        || (!influences.is_empty() && influences.len() != positions.len())
         || positions.len() != uvs.len()
         || secondary.as_ref().is_some_and(|coords| {
             coords.len() != positions.len() || coords.iter().any(|v| !Vec2::from(*v).is_finite())
@@ -122,11 +139,12 @@ pub(crate) fn triangles(
     };
     let linear = Mat3::from_mat4(transform);
     let det = linear.determinant();
-    if !det.is_finite() || det.abs() < 1e-12 {
+    if !det.is_finite() || det == 0. {
         return Err("singular node transform".into());
     }
     let normal_matrix = linear.inverse().transpose();
     let mut vertices = Vec::new();
+    let mut weights = Vec::new();
     let mut remap = HashMap::new();
     let mut result = Vec::with_capacity(indices.len());
     for (corner, &index) in indices.iter().enumerate() {
@@ -160,7 +178,9 @@ pub(crate) fn triangles(
             uv,
             uv1: secondary.as_ref().map(|coords| coords[i]),
         };
+        let influence = influences.get(i);
         let key = (
+            influence.map(|v| (v.joints, v.weights.map(f32::to_bits))),
             vertex.position.map(f32::to_bits),
             vertex.normal.map(f32::to_bits),
             vertex.tangent.map(f32::to_bits),
@@ -172,6 +192,9 @@ pub(crate) fn triangles(
             std::collections::hash_map::Entry::Vacant(e) => {
                 let id = u32::try_from(vertices.len())?;
                 vertices.push(vertex);
+                if let Some(v) = influence {
+                    weights.push(*v);
+                }
                 *e.insert(id)
             }
         };
@@ -182,11 +205,13 @@ pub(crate) fn triangles(
             tri.swap(1, 2);
         }
     }
-    Ok(MeshBlob {
-        vertices,
-        indices: result,
-    }
-    .encode()?)
+    Ok(Cooked {
+        mesh: MeshBlob {
+            vertices,
+            indices: result,
+        },
+        influences: weights,
+    })
 }
 
 #[cfg(test)]
@@ -207,15 +232,19 @@ mod tests {
                     Tangents::GenerateGltf,
                     Tangents::Authored(vec![[tx, 0., 0., tx]; 3]),
                 ] {
-                    let mesh = MeshBlob::decode(&triangles(
-                        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
-                        vec![Vec3::Z; 3],
-                        vec![[u0, 1.], [u1, 1.], [u0, 0.]],
-                        None,
-                        tangents,
-                        vec![0, 1, 2],
+                    let mesh = triangles(
+                        Surface {
+                            positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                            normals: vec![Vec3::Z; 3],
+                            uvs: vec![[u0, 1.], [u1, 1.], [u0, 0.]],
+                            secondary: None,
+                            tangents,
+                            indices: vec![0, 1, 2],
+                            influences: vec![],
+                        },
                         Mat4::from_scale(Vec3::new(scale_x, 1., 1.)),
-                    )?)?;
+                    )?
+                    .mesh;
                     for vertex in mesh.vertices {
                         let [x, y, z, w] = vertex.tangent;
                         let n = Vec3::from(vertex.normal);

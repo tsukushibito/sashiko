@@ -3,7 +3,7 @@ use super::*;
 use sashiko_renderer_pbr::{
     Renderer,
     material::PbrMaterial,
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{ComputeSkinProgram, JointWeights, MeshCapacity, MeshData, Meshes},
     passes::{output::SdrOutput, temporal},
     scene::MotionId,
     view::{CameraView, ViewId},
@@ -27,19 +27,6 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     };
     let directory =
         PathBuf::from(std::env::var_os("SASHIKO_MATERIAL_FIXTURE").ok_or("missing fixture")?);
-    let temporal = temporal::TemporalPrograms::import(
-        format,
-        &read(temporal::MOTION_MODULE)?,
-        &read(temporal::CLOUD_MODULE)?,
-        &read(temporal::MODULE)?,
-    )?
-    .with_object_motion(
-        format,
-        &read("object_motion.vert")?,
-        &read("object_motion.frag")?,
-        2,
-        &[],
-    )?;
     let view = CameraView {
         id: ViewId(0),
         extent: [64, 64],
@@ -73,7 +60,32 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let uv1 = xy.map(|[x, y]| [(1. - x) * 0.5, (1. + y) * 0.5]);
     // This projection inverts Y relative to the orthographic fixture.
     let indices = [0, 2, 1, 0, 3, 2];
-    let mesh = meshes.create(MeshData::surface_uv1(&vertices, &uv1, &indices)?)?;
+    let weights = [JointWeights {
+        joints: [0; 4],
+        weights: [1., 0., 0., 0.],
+    }; 4];
+    let mut skin = MeshData::skinned_surface_uv1(&vertices, &uv1, &indices, 1, &weights)?;
+    if technique == Technique::VisibilityBuffer {
+        let kernel =
+            ComputeSkinProgram::import_uv1(format, &read(ComputeSkinProgram::UV1_MODULE)?)?;
+        skin = skin.with_compute_skin(&kernel)?;
+    }
+    let mesh = meshes.create(skin)?;
+    let pose = meshes.create_pose(mesh)?;
+    let temporal = temporal::TemporalPrograms::import(
+        format,
+        &read(temporal::MOTION_MODULE)?,
+        &read(temporal::CLOUD_MODULE)?,
+        &read(temporal::MODULE)?,
+    )?
+    .with_motion_streams(
+        format,
+        &read("object_motion.vert")?,
+        &read("object_motion.frag")?,
+        2,
+        [meshes.pose_buffer(pose)?],
+    )?;
+
     let rear = meshes.create(MeshData::surface(&vertices, &indices)?)?;
     let t = graph().compile()?;
     let mut materials = Materials::default();
@@ -89,6 +101,7 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             generation: 0,
         }),
     ];
+    objects[1].pose = Some(pose);
     objects[0].transform =
         Transform::new([[1.25, 0., 0., 0.], [0., 1.25, 0., 0.], [0., 0., 1., 0.2]])?;
     let assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
@@ -131,8 +144,7 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     renderer.prepare_scene(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     let sun = pbr::Sun::from_lux([0., 0., -1.], [1.; 3], 3.)?;
     for x in [0., 0.125, 0.25, 0., -0.125, 0.] {
-        objects[1].transform =
-            Transform::new([[1., 0., 0., x], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
+        meshes.set_joint_transforms(pose, &[Transform::IDENTITY.with_translation([x, 0., 0.])?])?;
         let mut frame = renderer.begin_frame()?;
         frame.draw_scene(
             SceneInput::new(&meshes, &materials, &objects).with_sun(sun),

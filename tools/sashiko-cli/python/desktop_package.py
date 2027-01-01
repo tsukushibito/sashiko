@@ -45,7 +45,7 @@ def _shared_stages():
             yield relative, ROOT / owner / relative, review[name][ext]
 
 
-def shaders(assets, project="renderer"):
+def shared_shaders(assets):
     for relative, source, expected in _shared_stages():
         if not source.is_file():
             raise FileNotFoundError(f"Missing {source}. Run cargo xtask shaders cook first.")
@@ -55,6 +55,10 @@ def shaders(assets, project="renderer"):
         dest = assets / "shaders" / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
+
+
+def shaders(assets, project="renderer"):
+    shared_shaders(assets)
     for api in materials.NATIVE:
         try:
             materials.verify(materials.PROJECTS[project][1], api, materials.pin(project, api),

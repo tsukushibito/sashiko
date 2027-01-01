@@ -81,6 +81,44 @@ class Rig:
 
 
 @dataclass
+class ImportedRig(Rig):
+    rest_translation: np.ndarray
+    rest_rotation: np.ndarray
+    rest_scale: np.ndarray
+    axes: np.ndarray
+
+    @classmethod
+    def from_rest(cls, data):
+        """Keep the imported joint frames alongside the axis-independent rig."""
+        joints = data["joints"]
+        parents = [j["parent"] for j in joints]
+        local = [j["local"] for j in joints]
+        t, q, s = (np.array([v[k] for v in local], float)
+                   for k in ("translation", "rotation", "scale"))
+        rotations = Rotation.from_quat(q).as_matrix()
+        linear = rotations * s[:, None, :]
+        bind = t.copy()
+        for i, p in enumerate(parents):
+            if p is not None:
+                bind[i] = bind[p] + linear[p] @ t[i]
+                rotations[i] = rotations[p] @ rotations[i]
+                linear[i] = linear[p] @ linear[i]
+        return cls([j["name"] for j in joints], parents, bind, t, q, s, rotations)
+
+    def local_pose(self, world, offsets):
+        """Undo each posed parent's basis, including inherited scale."""
+        rotation = relative(world @ self.axes, self.parents)
+        linear = rotation * self.rest_scale[:, None, :]
+        translation = offsets.copy()
+        for i, p in enumerate(self.parents):
+            if p is not None:
+                displacement = apply(world[:, p], offsets[:, i])
+                translation[:, i] = apply(np.linalg.inv(linear[:, p]), displacement)
+                linear[:, i] = linear[:, p] @ linear[:, i]
+        return translation, rotation
+
+
+@dataclass
 class Motion:
     rig: Rig
     positions: np.ndarray
@@ -105,28 +143,3 @@ class Motion:
         return Motion(
             self.rig, self.positions[start:end].copy(), self.rotations[start:end].copy(), self.hz
         )
-
-
-@dataclass
-class Part:
-    points: np.ndarray
-    triangles: np.ndarray
-    uv: np.ndarray
-    joints: np.ndarray
-    weights: np.ndarray
-    color: object
-    normals: np.ndarray | None = None
-
-
-def influences(weights):
-    """Keep the four strongest normalized influences with stable ties."""
-    if not np.isfinite(weights).all() or weights.min() < -1e-6:
-        raise ValueError("invalid skin weights")
-    slots = np.argsort(-weights, axis=1, kind="stable")[:, :4]
-    slots = np.pad(slots, ((0, 0), (0, 4 - slots.shape[1])))
-    values = np.maximum(np.take_along_axis(weights, slots, axis=1), 0)
-    values[:, weights.shape[1] :] = 0
-    totals = values.sum(axis=1, keepdims=True)
-    if totals.min() <= 0:
-        raise ValueError("unweighted skin vertex")
-    return slots, values / totals

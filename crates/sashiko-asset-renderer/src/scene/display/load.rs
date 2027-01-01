@@ -8,35 +8,26 @@ use crate::{
     },
 };
 use crate::{
-    RenderImage, RenderMesh,
+    RenderMesh,
     scene::{RenderCamera, RenderSettings, spatial::RenderPlacement},
 };
 use glam::{Mat4, Vec3};
-use sashiko_material::{MaterialLods, MaterialTemplate};
+use sashiko_material::MaterialTemplate;
 use sashiko_renderer_pbr::scene::ObjectLighting;
 use sashiko_renderer_pbr::{
     PipelineResult,
-    core::{graph::ImageDesc, runtime::ManagedImage},
-    material::{MaterialHandle, Materials, PbrMaterial, graph_sampler},
+    core::graph::ImageDesc,
+    material::Materials,
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, ReflectionProbes, SurfaceLightmaps},
     pipeline::{AssetPreparation, EnvironmentMaps, ResidentBakedLighting, SceneAssets},
     scene::RenderObject,
     view::CameraView,
 };
-use std::{
-    collections::HashMap,
-    num::NonZeroUsize,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, num::NonZeroUsize, path::Path};
 
-struct Paint {
-    full: MaterialHandle,
-    distant: Option<MaterialHandle>,
-    levels: MaterialLods,
-    images: Vec<BlobRef>,
-}
+pub(super) use crate::model::upload;
+use crate::model::{Paints, upload_images};
 
 /// The CPU-side selection and one-shot upload inputs for a cooked package.
 /// Build the renderer using [Self::assets] before consuming this value in [Self::upload].
@@ -45,7 +36,7 @@ pub struct SceneLoad {
     settings: SceneSettings,
     camera: CameraView,
     bake: Option<(SurfaceLightmaps, Option<ReflectionProbes>)>,
-    paints: Vec<Paint>,
+    paints: Paints,
     environment: Option<Environment<BlobRef>>,
     film: Option<(FilmProjection, InfiniteSky, glam::Mat3)>,
 }
@@ -70,7 +61,7 @@ impl SceneLoad {
 
     /// All selected shader templates, including distant material LODs.
     pub fn material_templates(&self) -> impl Iterator<Item = &MaterialTemplate> {
-        self.paints.iter().flat_map(|p| p.levels.templates())
+        self.paints.templates()
     }
 
     pub fn camera(&self) -> CameraView {
@@ -211,8 +202,7 @@ impl SceneLoad {
                 }
             })
         };
-        let mut mat_handles = HashMap::new();
-        let mut paints = Vec::new();
+        let mut paints = Paints::default();
         let mut parts = Vec::new();
         let mut coarse_meshes = HashMap::new();
         for lod in &scene.mesh_lods {
@@ -231,31 +221,8 @@ impl SceneLoad {
             if let Some(group) = groups.get(&primitive) {
                 mesh.1 = group.bounds_for(mesh.1)?;
             }
-            let (material, distant) = match mat_handles.entry((part.material, part.images.clone()))
-            {
-                std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    let owner = store.load(&part.material)?;
-                    let levels = owner.material_lods()?;
-                    let template = levels.full();
-                    if template.maps().len() != part.images.len() {
-                        return Err("primitive image count differs from material template".into());
-                    }
-                    let id = materials.insert_pbr(PbrMaterial::pending(template)?);
-                    let far = levels
-                        .distant()
-                        .map(PbrMaterial::pending)
-                        .transpose()?
-                        .map(|p| materials.insert_pbr(p));
-                    paints.push(Paint {
-                        full: id,
-                        distant: far,
-                        levels: levels.clone(),
-                        images: part.images,
-                    });
-                    *e.insert((id, far))
-                }
-            };
+            let (material, distant) =
+                paints.register(&store, &mut materials, part.material, part.images)?;
             let coarse = coarse_meshes.get(&part.mesh).copied();
             if let Some((low, _)) = coarse {
                 lod_pairs.push((mesh.0, material));
@@ -411,14 +378,7 @@ impl SceneLoad {
         ) -> PipelineResult<ResidentBakedLighting>,
     ) -> PipelineResult<DisplayScene> {
         let mut scene = self.scene;
-        let mut descriptors = HashMap::new();
-        for paint in &self.paints {
-            for (binding, &reference) in paint.levels.full().maps().iter().zip(&paint.images) {
-                let object = scene.store.load(&reference)?;
-                let desc = object.image()?.map_desc(binding)?;
-                descriptors.insert(reference, (desc, object));
-            }
-        }
+        let descriptors = self.paints.descriptors(&scene.store)?;
         let env_desc = |image: &EnvironmentImage<BlobRef>| {
             let mut desc = ImageDesc::rgba16_float(image.width, image.height);
             desc.mip_levels = image.mip_levels;
@@ -431,18 +391,7 @@ impl SceneLoad {
         if let Some((_, sky, _)) = &self.film {
             descs.push(env_desc(&sky.equal_area_radiance));
         }
-        let samplers: Vec<_> = self
-            .paints
-            .iter()
-            .flat_map(|p| {
-                p.levels
-                    .full()
-                    .maps()
-                    .iter()
-                    .map(|m| graph_sampler(m.texture.sampler))
-            })
-            .chain([Default::default()])
-            .collect();
+        let samplers = self.paints.samplers();
         if let Some(stream) = &scene.reflection_stream {
             descs.extend(std::iter::repeat_n(stream.desc(), stream.image_versions()));
         }
@@ -461,11 +410,7 @@ impl SceneLoad {
         if let Some(stream) = &mut scene.reflection_stream {
             stream.initialize(self.camera.camera, &scene.store, renderer)?;
         }
-        for (reference, (desc, object)) in descriptors {
-            let image = object.image()?;
-            let owner = upload(renderer, desc, &image.pixels)?;
-            scene.images.insert(reference, owner);
-        }
+        scene.images = upload_images(renderer, descriptors)?;
         if let Some(env) = &self.environment {
             for map in &env.maps {
                 let bytes = scene.store.load(&map.data)?;
@@ -483,19 +428,12 @@ impl SceneLoad {
                 max_prefilter_lod: env.maps[1].mip_levels - 1,
             });
         }
-        for paint in self.paints {
-            let images: Vec<_> = paint
-                .images
-                .into_iter()
-                .map(|r| scene.images[&r].snapshot().clone().into())
-                .collect();
-            scene
-                .materials
-                .update_lods(paint.full, paint.distant, &paint.levels, &images)?;
-            if let Some(stream) = &mut scene.stream {
-                stream.register_material(paint.full, images);
-            }
-        }
+        self.paints
+            .publish(&mut scene.materials, &scene.images, |handle, images| {
+                if let Some(stream) = &mut scene.stream {
+                    stream.register_material(handle, images);
+                }
+            })?;
         if let Some((projection, sky, matrix)) = self.film {
             let map = &sky.equal_area_radiance;
             let image = upload(renderer, env_desc(map), &scene.store.load(&map.data)?[..])?;
@@ -567,22 +505,4 @@ fn lighting(
             SceneReflections::Catalog(_) => None,
         },
     ))
-}
-
-pub(super) fn upload(
-    renderer: &mut impl AssetPreparation,
-    desc: ImageDesc,
-    bytes: &[u8],
-) -> PipelineResult<ManagedImage> {
-    renderer.check_texture_support(desc, true)?;
-    let (id, owner) =
-        renderer.upload_texture_mips("scene texture", desc, 0..desc.mip_levels, bytes)?;
-    let start = Instant::now();
-    while !renderer.poll_texture_upload(id)? {
-        if start.elapsed() > Duration::from_secs(120) {
-            return Err("scene texture upload timed out".into());
-        }
-        std::thread::yield_now();
-    }
-    Ok(owner)
 }

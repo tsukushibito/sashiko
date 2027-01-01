@@ -199,7 +199,7 @@ cargo run --locked --release -p animation-lab -- --check
 
 ```sh
 cargo sashiko --project verification/scenes/physics run
-cargo sashiko --project verification/scenes/animation run -- --human --bones
+python verification/scenes/animation/cook.py "$taskRun/lab" --run --human --bones
 ```
 
 [Physics Lab](../../verification/scenes/physics/README.md) で箱をクリックすると衝突や回転を観察できます。[Animation Lab](../../verification/scenes/animation/README.md) では人型と四足型のクリップ、骨格、目標位置への補正を切り替えます。

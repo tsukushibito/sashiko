@@ -2,7 +2,9 @@
 //! reader lifetimes. A crashed process releases its locks without a timeout.
 use crate::store::FileLock;
 use crate::{image_update::Manifest, store};
-use sashiko_asset::{BlobRef, Catalog, Digest};
+#[cfg(test)]
+use sashiko_asset::BlobRef;
+use sashiko_asset::{Catalog, Digest};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
@@ -377,9 +379,7 @@ impl StoreGuard {
         let snapshots = self.root.join("snapshots");
         for (_, path) in weak_entries(&snapshots)? {
             let bytes = fs::read(&path)?;
-            if let Some(id) = std::str::from_utf8(&bytes)
-                .ok()
-                .and_then(|s| s.parse().ok())
+            if let Some((id, _)) = crate::development::snapshot_record(&bytes)
                 && !catalogs.contains(&id)
             {
                 fs::remove_file(path)?;
@@ -400,9 +400,9 @@ impl StoreGuard {
         }
         for (_, path) in weak_entries(&self.root.join("recipes"))? {
             let bytes = fs::read(&path)?;
-            if let Ok(reference) = serde_json::from_slice::<BlobRef>(&bytes)
-                && !objects.contains(&reference.hash)
-                // v1 stores the canonical BlobRef bytes. Keep any unknown fields.
+            if let Ok(reference) = serde_json::from_slice::<crate::cache::Recipe>(&bytes)
+                && !objects.contains(&reference.object.hash)
+                // Keep any unknown fields.
                 && bytes == serde_json::to_vec(&reference)?
             {
                 fs::remove_file(path)?;
@@ -590,16 +590,15 @@ mod tests {
             mesh: shared,
             material: shared,
             images: vec![image],
+            skin: None,
         };
-        let catalog = Catalog {
-            version: 2,
-            assets: BTreeMap::from([(
-                AssetId::from_u128(1),
-                Equipment {
-                    primitives: vec![primitive],
-                },
-            )]),
-        };
+        let catalog = Catalog::new(BTreeMap::from([(
+            AssetId::from_u128(1),
+            Equipment {
+                primitives: vec![primitive],
+                ..Default::default()
+            },
+        )]));
         let bytes = serde_json::to_vec(&catalog)?;
         let id = Digest::of(&bytes);
         store::publish(&root.join("catalogs").join(id.to_string()), &bytes)?;

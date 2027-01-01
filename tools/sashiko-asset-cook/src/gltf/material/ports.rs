@@ -12,7 +12,7 @@ use std::path::Path;
 pub(super) struct Info {
     index: usize,
     #[serde(default)]
-    tex_coord: u8,
+    tex_coord: u32,
     extensions: Option<TextureExtensions>,
     scale: Option<f32>,
 }
@@ -29,7 +29,7 @@ struct Transform {
     offset: Option<[f32; 2]>,
     scale: Option<[f32; 2]>,
     rotation: Option<f32>,
-    tex_coord: Option<u8>,
+    tex_coord: Option<u32>,
 }
 
 fn sampler(s: gltf::texture::Sampler<'_>) -> Result<ir::Sampler> {
@@ -66,6 +66,8 @@ pub(super) struct Ports<'a> {
     pub policy: &'a TexturePolicy,
     pub model: &'a Path,
     pub images: Vec<(usize, ImageRecipe)>,
+    pub sets: [Option<u32>; 2],
+    pub omitted: std::collections::BTreeSet<u32>,
 }
 impl Ports<'_> {
     fn bind(&mut self, info: &Info, slot: MaterialSlot) -> Result<(ir::Texture, ImageRecipe)> {
@@ -74,15 +76,29 @@ impl Ports<'_> {
             .textures()
             .nth(info.index)
             .ok_or_else(|| format!("missing material texture {}", info.index))?;
-        let mut uv = ir::Uv {
-            set: info.tex_coord,
-            ..Default::default()
-        };
+        let mut source = info.tex_coord;
+        let mut uv = ir::Uv::default();
         if let Some(t) = info.extensions.as_ref().and_then(|e| e.transform.as_ref()) {
             uv.offset = t.offset.unwrap_or(uv.offset);
             uv.scale = t.scale.unwrap_or(uv.scale);
             uv.rotation = t.rotation.unwrap_or(0.);
-            uv.set = t.tex_coord.unwrap_or(uv.set);
+            source = t.tex_coord.unwrap_or(source);
+        }
+        // Keep the original 0/1 layout where possible. Other glTF set numbers
+        // can occupy either unused channel in the cooked vertex format.
+        let preferred = source as usize;
+        if let Some(index) = self
+            .sets
+            .iter()
+            .position(|&s| s == Some(source))
+            .or_else(|| (preferred < 2 && self.sets[preferred].is_none()).then_some(preferred))
+            .or_else(|| self.sets.iter().position(Option::is_none))
+        {
+            self.sets[index] = Some(source);
+            uv.set = index as u8;
+        } else {
+            self.omitted.insert(source);
+            uv.scale = [0.; 2];
         }
         let role = match slot {
             MaterialSlot::BaseColor | MaterialSlot::Emissive => ImageRole::Color,

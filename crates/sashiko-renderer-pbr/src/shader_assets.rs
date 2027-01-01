@@ -158,6 +158,7 @@ fn shared_shader_reviews_match_the_cook_inventory() {
         "output/sdr_linear.frag",
         "output/tone_neutral.frag",
         "skin.comp",
+        "skin_uv1.comp",
         "ui.frag",
     ] {
         for format in [ShaderFormat::SpirV, ShaderFormat::Dxil, ShaderFormat::Wgsl] {

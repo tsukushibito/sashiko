@@ -2,6 +2,7 @@
 #[cfg(feature = "capture")]
 mod capture;
 mod hud;
+mod models;
 mod scene;
 mod stage;
 
@@ -62,6 +63,7 @@ impl WindowControls for Input {
 const SPEED: [f64; 4] = [0.25, 0.5, 1., 2.];
 
 struct Player<'a> {
+    preview: Option<models::Preview>,
     lab: Lab<'a>,
     speed: usize,
     pending: f64,
@@ -72,6 +74,20 @@ struct Player<'a> {
 }
 
 impl Player<'_> {
+    fn step(&mut self) -> Result<()> {
+        if let Some(preview) = &mut self.preview {
+            preview.tick += 1;
+            return Ok(());
+        }
+        self.lab.step()
+    }
+
+    fn duration(&self) -> u64 {
+        self.preview
+            .as_ref()
+            .map_or_else(|| self.lab.duration(), |p| p.duration)
+    }
+
     fn choose(&mut self, mode: Mode, index: usize, wall: bool) -> Result<()> {
         self.pending = 0.;
         if mode != self.lab.mode {
@@ -83,6 +99,24 @@ impl Player<'_> {
 
     fn command(&mut self, key: KeyCode) -> Result<()> {
         use KeyCode::*;
+        if let Some(p) = &mut self.preview {
+            match key {
+                KeyR => p.tick = 0,
+                ArrowLeft | ArrowRight => {
+                    self.paused = true;
+                    p.tick = if key == ArrowLeft {
+                        p.tick.saturating_sub(1)
+                    } else {
+                        p.tick + 1
+                    };
+                }
+                KeyA | KeyD | Space | Home | KeyS => (),
+                _ => return Ok(()),
+            }
+            if matches!(key, KeyR | ArrowLeft | ArrowRight) {
+                return Ok(());
+            }
+        }
         let (mode, index, wall) = (self.lab.mode, self.lab.index, self.lab.wall);
         match key {
             KeyH => self.choose(Mode::Human, 1, false)?,
@@ -180,13 +214,13 @@ impl WindowGame<Input> for Session<'_> {
                 p.choose(mode, scene % 3, scene >= 9)?;
             }
             for _ in 0..3 {
-                p.lab.step()?;
+                p.step()?;
             }
         } else if fixed {
             // One sample per successfully presented frame, independent of
             // wall time, live input, readback latency and retries.
             if self.frames > 0 {
-                p.lab.step()?;
+                p.step()?;
             }
         } else {
             for key in std::mem::take(&mut input.commands).into_iter().flatten() {
@@ -198,7 +232,7 @@ impl WindowGame<Input> for Session<'_> {
             if !p.paused {
                 p.pending += elapsed.as_secs_f64().min(0.2) * SPEED[p.speed] * 60.;
                 while p.pending >= 1. {
-                    p.lab.step()?;
+                    p.step()?;
                     p.pending -= 1.;
                 }
             }
@@ -267,6 +301,7 @@ pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
     };
     let mut player = Player {
         lab: Lab::new(bank)?,
+        preview: None,
         speed: 2,
         pending: 0.,
         paused: has("--frame") && !has("--sequence"),
@@ -275,17 +310,44 @@ pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
         pitch: 0.,
     };
     player.lab.plant = !has("--raw");
-    let index = number("--clip")?.unwrap_or(if mode == Mode::Target { 1 } else { 2 });
-    player.choose(
-        mode,
-        index.checked_sub(1).ok_or("clip must be 1, 2 or 3")?,
-        has("--wall"),
-    )?;
-    if let Some(t) = number("--frame")? {
-        player.seek(t as u64)?;
+    let model = args.iter().position(|s| s == "--model");
+    let folder = model
+        .and_then(|i| args.get(i + 1))
+        .or_else(|| value("--cooked"));
+    let id = model
+        .map(|i| {
+            args.get(i + 2)
+                .and_then(|s| s.to_str())
+                .ok_or("expected --model FOLDER ASSET_ID")?
+                .parse()
+                .map_err(|_| "expected hexadecimal asset ID")
+        })
+        .transpose()?;
+    let folder = folder
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| assets.path("models", "target/animation-lab"));
+    let mut models = models::Models::load(bank, assets, &folder, id, number("--clip")?)
+        .map_err(|e| format!("{}: {e}. {}", folder.display(), models::COOK))?;
+    if model.is_some() {
+        if has("--exercise") {
+            return Err("exercise requires the Lab characters".into());
+        }
+        let mut preview = models.preview.take().unwrap();
+        preview.tick = number("--frame")?.unwrap_or(0) as u64;
+        player.preview = Some(preview);
+    } else {
+        let index = number("--clip")?.unwrap_or(if mode == Mode::Target { 1 } else { 2 });
+        player.choose(
+            mode,
+            index.checked_sub(1).ok_or("clip must be 1, 2 or 3")?,
+            has("--wall"),
+        )?;
+        if let Some(t) = number("--frame")? {
+            player.seek(t as u64)?;
+        }
     }
     let limit = number("--frames")?
-        .or_else(|| has("--sequence").then(|| player.lab.duration() as usize))
+        .or_else(|| has("--sequence").then(|| player.duration() as usize))
         .or_else(|| has("--shot").then_some(1))
         .or_else(|| has("--exercise").then_some(660));
     if limit == Some(0) {
@@ -305,6 +367,15 @@ pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
             return Err("missing capture path".into());
         }
     }
+    if has("--check-models") {
+        return scene::check(
+            bank,
+            stage::view(&player, [1440, 810])?,
+            models,
+            player.preview.as_ref(),
+        )
+        .map_err(|e| format!("{e}. {}", models::COOK).into());
+    }
     let host = WindowHost::open(
         "Sashiko     /     Motion Lab",
         [1440, 810],
@@ -318,8 +389,16 @@ pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
-    let (scene, renderer) =
-        scene::Scene::new(bank, assets, window, backend, stage::view(&player, size)?)?;
+    let (scene, renderer) = scene::Scene::new(
+        bank,
+        assets,
+        window,
+        backend,
+        stage::view(&player, size)?,
+        models,
+        player.preview.as_ref(),
+    )
+    .map_err(|e| format!("{e}. {}", models::COOK))?;
     let mut session = Session {
         scene,
         renderer,

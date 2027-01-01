@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "coverage": {
+    "mode": "mask",
+    "double_sided": true,
+    "opacity": { "texture": { "image": "color" }, "channel": "a", "factor": 1 }
+  },
+  "nodes": [{
+    "op": "surface",
+    "material": {
+      "base_color": { "texture": { "image": "color" }, "factor": [1, 1, 1] },
+      "normal": { "texture": { "image": "normal", "sampler": { "u": "clamp" } } },
+      "metallic": { "texture": { "image": "mr", "uv": { "set": 1 } }, "channel": "b", "factor": 1 },
+      "roughness": { "texture": { "image": "mr", "uv": { "set": 1 } }, "channel": "g", "factor": 1 }
+    }
+  }],
+  "output": 0
+}

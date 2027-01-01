@@ -751,7 +751,7 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/equipment/source");
         fs::write(
             repo.0.join(".gitattributes"),
-            "*.png filter=lfs diff=lfs merge=lfs -text\n",
+            "paint.png filter=lfs diff=lfs merge=lfs -text\n*.GLB filter=lfs diff=lfs merge=lfs -text\n",
         )?;
         for name in [
             "narrow.gltf",
@@ -763,7 +763,15 @@ mod tests {
         ] {
             fs::copy(fixture.join(name), source.join(name))?;
         }
+        let glb = crate::gltf::tests::external_glb()?;
+        let model = source.join("actor.GLB");
+        fs::write(&model, &glb)?;
+        let id = crate::import(&model)?;
+        fs::copy(source.join("paint.png"), source.join("silk.png"))?;
         repo.commit()?;
+        let actor = success(git(&source).args(["show", "HEAD:./actor.GLB"]).output()?)?;
+        assert!(lfs_pointer(&actor)?.is_some());
+        fs::write(&model, &actor)?;
         let pointer = success(git(&source).args(["show", "HEAD:./paint.png"]).output()?)?;
         assert!(lfs_pointer(&pointer)?.is_some());
         fs::write(source.join("paint.png"), &pointer)?;
@@ -776,8 +784,46 @@ mod tests {
             ),
         )?;
         repo.commit()?;
+
         let dest = repo.0.join("snapshot");
-        Snapshot::capture(&source)?.materialize(&dest)?;
+        let manifest = Snapshot::capture(&source)?.materialize(&dest)?;
+        assert_eq!(fs::read(dest.join("actor.GLB"))?, glb);
+        assert_eq!(fs::read(&model)?, actor);
+        let store = repo.0.join("store");
+        let mut cache = crate::Cache::with_converter(&store, &store, Digest::of(b"test"));
+        let cook = |cache: &mut crate::Cache<'_>| {
+            crate::gltf::equipment::cook(
+                id,
+                &dest.join("actor.GLB"),
+                &dest.canonicalize()?,
+                &Default::default(),
+                &store,
+                cache,
+            )
+        };
+        let base = cook(&mut cache)?;
+        let mut catalog = sashiko_asset::Catalog::new(BTreeMap::from([(id, base.clone())]));
+        fs::copy(source.join("normal.png"), source.join("silk.png"))?;
+        let edited = Snapshot::capture(&source)?;
+        let changes = edited
+            .changed_images
+            .as_ref()
+            .ok_or("expected an image-only edit")?;
+        let mut split = catalog.clone();
+        split
+            .assets
+            .get_mut(&id)
+            .unwrap()
+            .primitives
+            .push(base.primitives[1].clone());
+        assert!(!manifest.patch_images(changes, &edited, &mut split, &mut cache)?);
+        assert!(manifest.patch_images(changes, &edited, &mut catalog, &mut cache)?);
+        fs::copy(source.join("silk.png"), dest.join("silk.png"))?;
+        let full = cook(&mut cache)?;
+        assert_ne!(full, base);
+        assert_eq!(full, catalog.assets[&id]);
+        assert_eq!(full.primitives[1].skin, base.primitives[1].skin);
+        assert!(full.primitives[1].skin.is_some());
         assert_eq!(
             fs::read(dest.join("paint.png"))?,
             fs::read(fixture.join("paint.png"))?

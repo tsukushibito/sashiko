@@ -25,6 +25,8 @@ enum Usage {
 struct Binding {
     asset: AssetId,
     primitive: usize,
+    parts: usize,
+    sampled: bool,
     slot: usize,
 }
 
@@ -42,6 +44,8 @@ impl Manifest {
             }
             ExternalUse::Image {
                 primitive,
+                parts,
+                sampled,
                 slot,
                 role,
             } => {
@@ -60,6 +64,8 @@ impl Manifest {
                     roles[index].1.push(Binding {
                         asset,
                         primitive,
+                        parts,
+                        sampled,
                         slot,
                     });
                 }
@@ -86,6 +92,7 @@ impl Manifest {
                         if catalog
                             .assets
                             .get(&binding.asset)
+                            .filter(|asset| asset.primitives.len() == binding.parts)
                             .and_then(|asset| asset.primitives.get(binding.primitive))
                             .and_then(|part| part.images.get(binding.slot))
                             .is_none()
@@ -96,6 +103,7 @@ impl Manifest {
                 }
             }
         }
+        let mut sampled = BTreeSet::new();
         for path in changes {
             let Some(Usage::Images(roles)) = self.images.get(path) else {
                 continue;
@@ -110,8 +118,15 @@ impl Manifest {
                     // All destinations were checked above before applying any edits.
                     let asset = catalog.assets.get_mut(&binding.asset).unwrap();
                     asset.primitives[binding.primitive].images[binding.slot] = reference;
+                    if binding.sampled {
+                        sampled.insert((binding.asset, binding.primitive));
+                    }
                 }
             }
+        }
+        for (id, i) in sampled {
+            let part = &mut catalog.assets.get_mut(&id).unwrap().primitives[i];
+            crate::gltf::material::refresh(id, part, cache)?;
         }
         Ok(true)
     }

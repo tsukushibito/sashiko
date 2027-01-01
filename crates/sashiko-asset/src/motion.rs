@@ -1,10 +1,10 @@
 //! Local joint tracks stored separately from geometry and skinning palettes.
 //! Each channel is either rest, constant, dense, or a sequence of exact runs.
 use crate::{Digest, invalid};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io;
 
-#[derive(Clone, Copy, Deserialize, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trs {
     pub translation: [f32; 3],
@@ -12,7 +12,7 @@ pub struct Trs {
     pub scale: [f32; 3],
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestJoint {
     pub name: String,
@@ -20,28 +20,113 @@ pub struct RestJoint {
     pub local: Trs,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestSkeleton {
     pub joints: Vec<RestJoint>,
 }
 
+const RIG: &[u8] = b"SKRIG001";
+const CLIP: &[u8; 8] = b"SKCLIP01";
+
 impl RestSkeleton {
-    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
-        let bytes = bytes
-            .strip_prefix(b"SKRIG001")
-            .ok_or_else(|| invalid("unsupported rest skeleton"))?;
-        let rig: Self = serde_json::from_slice(bytes).map_err(invalid)?;
+    fn check(&self) -> io::Result<()> {
         let mut names = std::collections::HashSet::new();
-        if rig.joints.is_empty()
-            || rig.joints.iter().enumerate().any(|(i, j)| {
+        if self.joints.is_empty()
+            || self.joints.iter().enumerate().any(|(i, j)| {
                 j.name.is_empty() || !names.insert(&j.name) || j.parent.is_some_and(|p| p >= i)
             })
         {
             return Err(invalid("expected unique joints ordered parent first"));
         }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        self.check()?;
+        let mut out = RIG.to_vec();
+        serde_json::to_writer(&mut out, self).map_err(invalid)?;
+        Ok(out)
+    }
+
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let bytes = bytes
+            .strip_prefix(RIG)
+            .ok_or_else(|| invalid("unsupported rest skeleton"))?;
+        let rig: Self = serde_json::from_slice(bytes).map_err(invalid)?;
+        rig.check()?;
         Ok(rig)
     }
+}
+
+/// Store frame-major local transforms against a cooked rest skeleton.
+/// `timeline` is the clip's JSON clock and gameplay tracks. Channels that stay
+/// at rest take one byte, and repeated samples are stored as exact runs.
+pub fn encode_clip(
+    skeleton: Digest,
+    rest: &RestSkeleton,
+    timeline: &[u8],
+    poses: &[Trs],
+) -> io::Result<Vec<u8>> {
+    let joints = rest.joints.len();
+    if joints == 0 || poses.is_empty() || !poses.len().is_multiple_of(joints) {
+        return Err(invalid("motion and skeleton dimensions disagree"));
+    }
+    let mut out = CLIP.to_vec();
+    out.extend(skeleton.to_bytes());
+    for n in [joints, timeline.len()] {
+        out.extend(u32::try_from(n).map_err(invalid)?.to_le_bytes());
+    }
+    out.extend(timeline);
+    for (j, bind) in rest.joints.iter().enumerate() {
+        let track = || poses[j..].iter().step_by(joints);
+        write_channel(
+            &mut out,
+            bind.local.translation,
+            track().map(|p| p.translation),
+        )?;
+        write_channel(&mut out, bind.local.rotation, track().map(|p| p.rotation))?;
+        write_channel(&mut out, bind.local.scale, track().map(|p| p.scale))?;
+    }
+    Ok(out)
+}
+
+fn write_channel<const N: usize>(
+    out: &mut Vec<u8>,
+    rest: [f32; N],
+    samples: impl Iterator<Item = [f32; N]>,
+) -> io::Result<()> {
+    let mut runs: Vec<(u32, [f32; N])> = Vec::new();
+    let mut frames = 0usize;
+    for value in samples {
+        if !value.iter().all(|v| v.is_finite()) {
+            return Err(invalid("nonfinite motion sample"));
+        }
+        frames += 1;
+        match runs.last_mut() {
+            Some((count, last)) if *last == value => *count += 1,
+            _ => runs.push((1, value)),
+        }
+    }
+    let put = |out: &mut Vec<u8>, v: [f32; N]| out.extend(v.iter().flat_map(|v| v.to_le_bytes()));
+    if let [(_, value)] = runs[..] {
+        out.push(u8::from(value != rest));
+        if value != rest {
+            put(out, value);
+        }
+    } else if runs.len() * (4 + 4 * N) >= frames * 4 * N {
+        out.push(2);
+        for (count, value) in runs {
+            (0..count).for_each(|_| put(out, value));
+        }
+    } else {
+        out.push(3);
+        for (count, value) in runs {
+            out.extend(count.to_le_bytes());
+            put(out, value);
+        }
+    }
+    Ok(())
 }
 
 fn take<'a, const N: usize>(input: &mut &'a [u8]) -> io::Result<&'a [u8; N]> {
@@ -64,7 +149,7 @@ pub struct LocalTracks<'a> {
 
 impl<'a> LocalTracks<'a> {
     pub fn decode(mut input: &'a [u8]) -> io::Result<Self> {
-        if take(&mut input)? != b"SKCLIP01" {
+        if take(&mut input)? != CLIP {
             return Err(invalid("unsupported motion clip"));
         }
         let skeleton = Digest::from_sha256(*take(&mut input)?);
@@ -171,5 +256,50 @@ mod tests {
             track[1..5].copy_from_slice(&n.to_le_bytes());
             assert!(read_channel(&mut track.as_slice(), 5, [0.], |_, _| {}).is_err());
         }
+    }
+
+    #[test]
+    fn encoded_clips_expand_to_the_same_samples() -> io::Result<()> {
+        let local = Trs {
+            translation: [0., 1., 0.],
+            rotation: [0., 0., 0., 1.],
+            scale: [1.; 3],
+        };
+        let rig = RestSkeleton {
+            joints: [("root", None), ("tip", Some(0))]
+                .map(|(name, parent)| RestJoint {
+                    name: name.into(),
+                    parent,
+                    local,
+                })
+                .into(),
+        };
+        let bytes = rig.encode()?;
+        assert_eq!(RestSkeleton::decode(&bytes)?, rig);
+        // The root moves every frame, the tip holds two scales and never turns.
+        let poses: Vec<_> = (0..40)
+            .flat_map(|i| {
+                let root = Trs {
+                    translation: [0.1 * i as f32, 1., 0.],
+                    ..local
+                };
+                let tip = Trs {
+                    scale: [if i < 25 { 1. } else { 0.5 }; 3],
+                    ..local
+                };
+                [root, tip]
+            })
+            .collect();
+        let clip = encode_clip(Digest::of(&bytes), &rig, b"{}", &poses)?;
+        let tracks = LocalTracks::decode(&clip)?;
+        assert_eq!(
+            (tracks.skeleton, tracks.timeline),
+            (Digest::of(&bytes), &b"{}"[..])
+        );
+        let mut out = vec![local; poses.len()];
+        tracks.expand(&rig.joints, &mut out, |v| v)?;
+        assert_eq!(out, poses);
+        assert!(encode_clip(Digest::of(&bytes), &rig, b"{}", &poses[..3]).is_err());
+        Ok(())
     }
 }

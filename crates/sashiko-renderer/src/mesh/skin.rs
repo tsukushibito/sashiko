@@ -24,6 +24,7 @@ pub(super) struct Skin {
     compute: Option<(PreparedComputeSkin, JointBounds)>,
     joints: usize,
     vertices: Vec<(SurfaceVertex, JointWeights)>,
+    uv1: Box<[[f32; 2]]>,
 }
 
 impl MeshData {
@@ -53,12 +54,37 @@ impl MeshData {
         joint_count: usize,
         influences: &[JointWeights],
     ) -> Result<Self, GraphError> {
+        Self::surface(vertices, indices)?.attach_skin(vertices, &[], joint_count, influences)
+    }
+
+    /// Carry TEXCOORD_1 unchanged after the ordinary posed surface attributes.
+    pub fn skinned_surface_uv1(
+        vertices: &[SurfaceVertex],
+        uv1: &[[f32; 2]],
+        indices: &[u32],
+        joint_count: usize,
+        influences: &[JointWeights],
+    ) -> Result<Self, GraphError> {
+        Self::surface_uv1(vertices, uv1, indices)?.attach_skin(
+            vertices,
+            uv1,
+            joint_count,
+            influences,
+        )
+    }
+
+    fn attach_skin(
+        mut self,
+        vertices: &[SurfaceVertex],
+        uv1: &[[f32; 2]],
+        joint_count: usize,
+        influences: &[JointWeights],
+    ) -> Result<Self, GraphError> {
         if influences.len() != vertices.len() || !(1..=65536).contains(&joint_count) {
             return Err(GraphError::invalid_input(
                 "incompatible skin joint or vertex count",
             ));
         }
-        let mut data = Self::surface(vertices, indices)?;
         let mut weighted = Vec::with_capacity(vertices.len());
         for (&vertex, &influence) in vertices.iter().zip(influences) {
             let total = influence.weights.into_iter().map(f64::from).sum::<f64>();
@@ -83,12 +109,13 @@ impl MeshData {
                 },
             ));
         }
-        data.skin = Some(Arc::new(Skin {
+        self.skin = Some(Arc::new(Skin {
+            uv1: uv1.into(),
             compute: None,
             joints: joint_count,
             vertices: weighted,
         }));
-        Ok(data)
+        Ok(self)
     }
 }
 
@@ -110,6 +137,30 @@ pub(super) struct Pose {
 enum PoseData {
     Cpu { bytes: Vec<u8>, scratch: Vec<u8> },
     Compute(Vec<Transform>),
+}
+
+fn deform<const STRIDE: usize>(
+    vertices: &[(SurfaceVertex, JointWeights)],
+    palette: &[Transform],
+    scratch: &mut [u8],
+) -> Result<Bounds, GraphError> {
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for ((vertex, influence), dst) in vertices.iter().zip(scratch.as_chunks_mut::<STRIDE>().0) {
+        let joints = influence
+            .joints
+            .into_iter()
+            .zip(influence.weights)
+            .filter(|(_, w)| *w > 0.)
+            .map(|(i, w)| (palette[usize::from(i)], w));
+        let result = vertex.skinned(joints)?;
+        for ((min, max), v) in low.iter_mut().zip(&mut high).zip(result.position()) {
+            *min = min.min(v);
+            *max = max.max(v);
+        }
+        dst[..SurfaceVertex::STRIDE as usize].copy_from_slice(&result.encode());
+    }
+    Bounds::new(low, high)
 }
 
 impl Meshes {
@@ -138,14 +189,18 @@ impl Meshes {
             let bounds = ranges.transform(&palette)?;
             (PoseData::Compute(palette), bounds)
         } else {
-            let bytes: Vec<_> = skin
-                .vertices
-                .iter()
-                .flat_map(|(vertex, _)| vertex.encode())
-                .collect();
+            // Seed both sides of the ring once. Deformation only overwrites
+            // the surface prefix, leaving the second chart untouched.
+            let mut bytes = Vec::with_capacity(skin.vertices.len() * layout.vertex_stride as usize);
+            for (i, (vertex, _)) in skin.vertices.iter().enumerate() {
+                bytes.extend(vertex.encode());
+                if let Some(uv) = skin.uv1.get(i) {
+                    bytes.extend_from_slice(uv.map(f32::to_le_bytes).as_flattened());
+                }
+            }
             (
                 PoseData::Cpu {
-                    scratch: vec![0; bytes.len()],
+                    scratch: bytes.clone(),
                     bytes,
                 },
                 layout.bounds,
@@ -172,6 +227,26 @@ impl Meshes {
             },
         );
         Ok(id)
+    }
+
+    /// Exact history allocation, including compute dispatch padding.
+    pub fn pose_buffer(&self, id: SkinPoseId) -> Result<BufferDesc, GraphError> {
+        let pose = self
+            .poses
+            .get(&id)
+            .ok_or_else(|| GraphError::invalid_input("unknown skin pose"))?;
+        Ok(match &pose.data {
+            PoseData::Cpu { bytes, .. } => BufferDesc {
+                size: bytes.len() as u64,
+            },
+            PoseData::Compute(_) => pose
+                .skin
+                .compute
+                .as_ref()
+                .expect("compute pose")
+                .0
+                .output_desc(),
+        })
     }
 
     pub fn remove_pose(&mut self, id: SkinPoseId) -> bool {
@@ -209,27 +284,19 @@ impl Meshes {
                 stored.copy_from_slice(palette);
             }
             PoseData::Cpu { bytes, scratch } => {
-                let mut low = [f32::INFINITY; 3];
-                let mut high = [f32::NEG_INFINITY; 3];
-                for ((vertex, influence), dst) in pose.skin.vertices.iter().zip(
-                    scratch
-                        .as_chunks_mut::<{ SurfaceVertex::STRIDE as usize }>()
-                        .0,
-                ) {
-                    let joints = influence
-                        .joints
-                        .into_iter()
-                        .zip(influence.weights)
-                        .filter(|(_, w)| *w > 0.)
-                        .map(|(i, w)| (palette[usize::from(i)], w));
-                    let result = vertex.skinned(joints)?;
-                    for ((min, max), v) in low.iter_mut().zip(&mut high).zip(result.position()) {
-                        *min = min.min(v);
-                        *max = max.max(v);
-                    }
-                    *dst = result.encode();
-                }
-                pose.bounds = Bounds::new(low, high)?;
+                pose.bounds = if pose.skin.uv1.is_empty() {
+                    deform::<{ SurfaceVertex::STRIDE as usize }>(
+                        &pose.skin.vertices,
+                        palette,
+                        scratch,
+                    )?
+                } else {
+                    deform::<{ SurfaceVertex::UV1_STRIDE as usize }>(
+                        &pose.skin.vertices,
+                        palette,
+                        scratch,
+                    )?
+                };
                 std::mem::swap(scratch, bytes);
             }
         }

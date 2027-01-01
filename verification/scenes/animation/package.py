@@ -4,19 +4,15 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 import os
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/sashiko-cli/python"))
-import desktop_package
-from desktop_package import ROOT
+import sys
+from cook import LAB, MODELS, ROOT, cook, desktop_package
 import package_game
 
 TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 
-LAB = ROOT / "verification/scenes/animation"
-MODELS = ROOT / "verification/fixtures/characters"
 HUMAN = ("idle", "walk", "run")
 QUAD = ("survey", "prowl", "bound")
 SELECTION = {
@@ -28,8 +24,7 @@ SELECTION = {
 
 
 def content(model):
-    for key, ext in [("rig", ".srig"), ("mesh", ".smesh")]:
-        yield model[key] + ext
+    yield model["rig"] + ".srig"
     for clip in model["clips"].values():
         yield clip + ".sclip"
 
@@ -42,19 +37,21 @@ def prepare(assets):
         model = json.loads((MODELS / filename).read_bytes())
         model["clips"] = {key: model["clips"][key] for key in clips}
         (folder / filename).write_text(json.dumps(model) + "\n", encoding="utf-8")
-        shutil.copyfile(MODELS / (name + ".png"), folder / (name + ".png"))
+        sidecar = name + ".glb.meta.json"
+        shutil.copyfile(MODELS / sidecar, folder / sidecar)
         for key in content(model):
             path = package_game.safe_member(key)
             shutil.copyfile(MODELS / path, folder / path)
     shutil.copyfile(MODELS / "CREDITS.txt", folder / "CREDITS.txt")
     for filename in ("NotoSansJP-Regular.otf", "LICENSE_OFL.txt"):
         shutil.copyfile(ROOT / "crates/sashiko-ui/fonts" / filename, assets / filename)
-    desktop_package.shaders(assets, "renderer")
+    cook(assets / "models")
     recipe = assets / "package.json"
     recipe.write_text(json.dumps({
         "version": 1, "mount": "motion-lab",
         "files": ["characters/*", "NotoSansJP-Regular.otf", "LICENSE_OFL.txt",
-                  *desktop_package.shader_files(assets, "renderer")],
+                  "models/current", "models/catalogs/*", "models/objects/*",
+                  "models/shaders/*.review", "models/shaders/**/*.spv", "models/shaders/**/*.dxil"],
     }), encoding="utf-8")
     return recipe
 
@@ -92,6 +89,7 @@ def build(folder, offline):
         exe = TARGET / "release/animation-lab.exe"
         package_game.package(recipe, exe, stage)
         subprocess.run([stage / exe.name, "--check"], check=True, cwd=stage)
+        subprocess.run([stage / exe.name, "--check-models"], check=True, cwd=stage)
         desktop_package.bundle(stage, archive, LAB, "capture", check)
         stage.rename(app)
 

@@ -1,0 +1,54 @@
+{
+  "materials": {
+    "stage": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    }
+  },
+  "targets": [
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus"
+            ],
+            "max_transforms": 1024,
+            "local_lights": true,
+            "shadows": true
+          }
+        ]
+      },
+      "materials": [
+        "stage"
+      ]
+    }
+  ]
+}

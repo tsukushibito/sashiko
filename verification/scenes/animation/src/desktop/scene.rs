@@ -1,11 +1,13 @@
-#[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
-mod procedural;
-use super::{Player, Result, hud::Hud, stage};
+use super::{Player, Result, hud::Hud, models::Preview, stage};
 use crate::{
     Resources,
-    lab::{Bank, MODELS, Mode},
+    lab::{Bank, Mode},
 };
-use sashiko::{animation::MeshBinding, window::NativeWindow};
+use sashiko::{
+    animation::{ModelPose, PoseWorkspace},
+    window::NativeWindow,
+};
+use sashiko_asset_renderer::model::ModelAssets;
 use sashiko_renderer_pbr::pipeline::AssetPreparation;
 use sashiko_renderer_pbr::{
     Frame, WindowRenderer, WindowRendererConfig,
@@ -14,37 +16,26 @@ use sashiko_renderer_pbr::{
         graph::ImageDesc,
         runtime::{ManagedImage, Runtime, RuntimeConfig},
     },
-    material::{AlphaMode, Materials, graph as ir},
-    mesh::{MeshCapacity, Meshes, SkinPoseId},
     passes::output::{
         CameraDisplay, DisplayPrograms, ExposureMode, OutputFragment, OutputPrograms, SdrOutput,
         ToneCurve,
     },
-    pbr::{Bounds, LocalLight, PointLight, ShadowSettings, Sun, Transform},
+    pbr::{Bounds, LocalLight, PointLight, ShadowSettings, Sun},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
     view::CameraView,
 };
 use std::{
     fs,
-    io::BufReader,
-    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-struct Skin {
-    binding: MeshBinding,
-    object: RenderObject,
-    pose: SkinPoseId,
-    palette: Vec<Transform>,
-}
-
 pub struct Scene {
-    meshes: Meshes,
-    materials: Materials,
-    images: Vec<ManagedImage>,
-    skins: Vec<Skin>,
+    assets: ModelAssets,
+    glyphs: ManagedImage,
+    models: Vec<ModelPose>,
+    workspace: Option<PoseWorkspace>,
     lights: [LocalLight; 2],
     sun: Sun,
     bounds: Bounds,
@@ -54,58 +45,99 @@ pub struct Scene {
     hud: Hud,
 }
 
-fn albedo(folder: &Path, name: &str) -> Result<(ImageDesc, Vec<u8>)> {
-    let path = folder.join(format!("{name}.png"));
-    let mut reader = png::Decoder::new(BufReader::new(fs::File::open(path)?)).read_info()?;
-    let info = reader.info();
-    if info.color_type != png::ColorType::Rgba
-        || info.bit_depth != png::BitDepth::Eight
-        || info.width > 4096
-        || info.height > 4096
-    {
-        return Err("expected a bounded RGBA8 albedo".into());
+fn upload_glyphs(
+    renderer: &mut WindowRenderer,
+    (desc, bytes): (ImageDesc, Vec<u8>),
+) -> Result<ManagedImage> {
+    renderer.prepare_texture("motion lab", desc, 1)?;
+    renderer.check_texture_support(desc, true)?;
+    let (ticket, image) = renderer.upload_texture_mips("motion lab", desc, 0..1, &bytes)?;
+    let start = Instant::now();
+    while !renderer.poll_texture_upload(ticket)? {
+        if start.elapsed() > Duration::from_secs(30) {
+            return Err("glyph upload timed out".into());
+        }
+        std::thread::yield_now();
     }
-    let mut bytes = vec![
-        0;
-        reader
-            .output_buffer_size()
-            .ok_or("PNG exceeds size limit")?
-    ];
-    let info = reader.next_frame(&mut bytes)?;
-    Ok((ImageDesc::rgba8_srgb(info.width, info.height), bytes))
+    Ok(image)
 }
 
-fn upload(
-    renderer: &mut WindowRenderer,
-    folder: &Path,
-    glyphs: (ImageDesc, Vec<u8>),
-) -> Result<Vec<ManagedImage>> {
-    let mut raw = MODELS
-        .into_iter()
-        .map(|name| albedo(folder, name))
-        .collect::<Result<Vec<_>>>()?;
-    raw.push(glyphs);
-    let desc = raw.iter().map(|(d, _)| *d).collect::<Vec<_>>();
-    if renderer
-        .replace_asset_reservations("motion lab", &[], &desc, &[Default::default()])?
-        .is_pending()
-    {
-        return Err("expected idle window at setup".into());
+fn configuration(
+    camera: CameraView,
+    batch: &sashiko::animation::ModelLoad,
+    format: sashiko_renderer_pbr::shader_assets::ShaderFormat,
+    dir: &std::path::Path,
+    preview: Option<&Preview>,
+) -> Result<StandardConfig> {
+    let mut config = StandardConfig::new(camera.extent);
+    // SAFETY: The application pins the reviewed native material inventory
+    // independently of the catalog, including for local preview builds.
+    config.shader_assets = unsafe {
+        sashiko_renderer_pbr::passes::pbr::PbrShaderAssets::from_reviewed_directory(
+            format,
+            dir,
+            preview
+                .and(option_env!("SASHIKO_LAB_PREVIEW_PINS"))
+                .unwrap_or(include_str!("../../materials.sha256")),
+        )?
+    };
+    config.clear_color = [0.027, 0.043, 0.071, 1.];
+    config.fxaa = true;
+    config.display = Some(CameraDisplay {
+        mode: ExposureMode::Fixed(0.),
+        ..Default::default()
+    });
+    config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
+        resolution: 1536,
+        distance: 14.,
+        ..Default::default()
+    });
+    config
+        .shader_assets
+        .register_templates(&batch.material_templates().cloned().collect::<Vec<_>>())?;
+    Ok(config)
+}
+
+/// Verify the packaged catalog and approved native shader variants without a window.
+pub(super) fn check(
+    bank: &Bank,
+    camera: CameraView,
+    mut models: super::models::Models,
+    preview: Option<&Preview>,
+) -> Result<()> {
+    use sashiko_renderer_pbr::{
+        pipeline::{CameraGroup, RendererSetup},
+        shader_assets::ShaderFormat,
+        techniques::GeometryPrograms,
+    };
+    let dir = models.shaders;
+    let batch = &mut models.batch;
+    if let Some(p) = preview {
+        p.update(
+            &mut models.poses[0],
+            &mut batch.meshes,
+            models.workspace.as_mut(),
+        )?;
     }
-    let mut images = Vec::new();
-    for (d, bytes) in raw {
-        renderer.check_texture_support(d, true)?;
-        let (ticket, image) = renderer.upload_texture_mips("motion lab", d, 0..1, &bytes)?;
-        let start = Instant::now();
-        while !renderer.poll_texture_upload(ticket)? {
-            if start.elapsed() > Duration::from_secs(30) {
-                return Err("texture upload timed out".into());
-            }
-            std::thread::yield_now();
+    let mut objects = Vec::new();
+    let _stage = stage::Stage::new(bank, &mut batch.meshes, &mut batch.materials, &mut objects)?;
+    for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+        let config = configuration(camera, batch, format, &dir, preview)?;
+        let mut setup = RendererSetup::new(CameraGroup::standard(
+            camera,
+            GeometryPrograms::Standard,
+            config,
+        ));
+        setup.additional_lights = 2;
+        let mut scene = SceneAssets::new(&mut batch.meshes, &mut batch.materials, &objects);
+        scene.reserve_pbr_instances(stage::capacity(bank));
+        for pose in &models.poses {
+            scene.add_model(&pose.instance);
         }
-        images.push(image);
+        setup.prepare(scene)?;
+        println!("{} model plan OK", format.asset_directory());
     }
-    Ok(images)
+    Ok(())
 }
 
 impl Scene {
@@ -115,42 +147,50 @@ impl Scene {
         window: Arc<NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
+        models: super::models::Models,
+        preview: Option<&Preview>,
     ) -> Result<(Self, WindowRenderer)> {
-        let dir = assets.path("shaders", "crates/sashiko-renderer-pbr/standard-shaders");
-        let canvas = assets.path("shaders", "crates/sashiko-renderer-pbr/canvas-shaders");
+        let super::models::Models {
+            mut batch,
+            poses,
+            workspace,
+            ..
+        } = models;
+        let dir = models.shaders;
         let format = backend.shader_format();
         let read = |name: &str| {
-            let folder = if name.starts_with("canvas") {
-                &canvas
-            } else {
-                &dir
-            };
+            let folder = &dir;
             fs::read(
                 folder
                     .join(format.asset_directory())
                     .join(format!("{name}.{}", format.extension())),
             )
         };
-        let mut config = StandardConfig::new(camera.extent);
-        config.shader_assets = procedural::load(format, dir.clone())?;
-        config.clear_color = [0.027, 0.043, 0.071, 1.];
-        config.fxaa = true;
-        config.display = Some(CameraDisplay {
-            mode: ExposureMode::Fixed(0.),
-            ..Default::default()
-        });
-        config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
-            resolution: 1536,
-            distance: 14.,
-            ..Default::default()
-        });
-        let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 12,
-            retired_mesh_versions: 0,
-        })?;
-        let mut materials = Materials::default();
+        let config = configuration(camera, &batch, format, &dir, preview)?;
         let output = SdrOutput::display(true);
-        let setup = SceneAssets::new(&mut meshes, &mut materials, &[])
+        let mut prepared = Vec::new();
+        let stage =
+            stage::Stage::new(bank, &mut batch.meshes, &mut batch.materials, &mut prepared)?;
+        let count = poses
+            .iter()
+            .map(|p| p.instance.draws(&camera).len())
+            .sum::<usize>();
+        let lights = [
+            LocalLight::Point(PointLight::from_candela(
+                [2.4, 2.8, -1.8],
+                8.,
+                [0.55, 0.82, 1.],
+                32.,
+            )?),
+            LocalLight::Point(PointLight::from_candela(
+                [1.8, 1.4, 3.2],
+                8.,
+                [0.97, 0.92, 0.86],
+                10.,
+            )?),
+        ];
+        let mut setup = SceneAssets::new(&mut batch.meshes, &mut batch.materials, &prepared)
+            .with_lights(&lights)
             .with_output_programs(OutputPrograms::import(
                 format,
                 output,
@@ -167,6 +207,10 @@ impl Scene {
                 Some(&read(CanvasFragment::Image.module())?),
                 Some(&read(CanvasFragment::Fill.module())?),
             )?);
+        setup.reserve_pbr_instances(stage::capacity(bank) + count);
+        for pose in &poses {
+            setup.add_model(&pose.instance);
+        }
         let mut window_config = WindowRendererConfig::new(2_usize.try_into()?);
         window_config.presentation.max_frames = 1;
         let mut renderer = WindowRenderer::new_configured(
@@ -183,76 +227,43 @@ impl Scene {
             "crates/sashiko-ui/fonts/NotoSansJP-Regular.otf",
         );
         let (hud, atlas) = Hud::load(&font)?;
-        let folder = assets.characters();
-        let images = upload(&mut renderer, &folder, atlas)?;
-        let mut prepared = Vec::new();
-        let mut skins = Vec::new();
-        for (i, set) in bank.sets.iter().enumerate() {
-            let binding = set.load_mesh(|name| fs::read(folder.join(name)))?;
-            let base = ir::texture("base");
-            let mut coverage = ir::Coverage {
-                double_sided: true,
-                ..Default::default()
-            };
-            if i == 1 {
-                coverage.mode = AlphaMode::Mask;
-                coverage.opacity = base.clone().channel(ir::Channel::A);
-                coverage.cutoff = 0.33;
-            }
-            let params = ir::Material::dielectric()
-                .base_color(base.clone())
-                .roughness(0.81)
-                .emission_nits(base.color([0.25, 0.27, 0.31]))
-                .with_coverage(coverage);
-            let map = images[i].snapshot().clone().into();
-            let mesh = meshes.create(binding.mesh_data()?)?;
-            let pose = meshes.create_pose(mesh)?;
-            let mut object =
-                RenderObject::new(mesh, materials.create_pbr(params, &[("base", map)])?);
-            object.pose = Some(pose);
-            prepared.push(object);
-            let palette = vec![Transform::IDENTITY; binding.palette_len()];
-            skins.push(Skin {
-                binding,
-                object,
-                pose,
-                palette,
-            });
-        }
-        let stage = stage::Stage::new(bank, &mut meshes, &mut materials, &mut prepared)?;
+        let glyphs = upload_glyphs(&mut renderer, atlas)?;
+        let assets = batch.upload(&mut renderer)?;
         let mut scene = Self {
-            meshes,
-            materials,
-            images,
-            skins,
+            assets,
+            glyphs,
+            models: poses,
+            workspace,
             prepared,
             hud,
             stage,
-            visible: Vec::with_capacity(stage::capacity(bank)),
-            lights: [
-                LocalLight::Point(PointLight::from_candela(
-                    [2.4, 2.8, -1.8],
-                    8.,
-                    [0.55, 0.82, 1.],
-                    32.,
-                )?),
-                LocalLight::Point(PointLight::from_candela(
-                    [1.8, 1.4, 3.2],
-                    8.,
-                    [0.97, 0.92, 0.86],
-                    10.,
-                )?),
-            ],
+            visible: Vec::with_capacity(stage::capacity(bank) + count),
+            lights,
             sun: Sun::from_lux([-0.48, 0.78, 0.52], [1., 0.94, 0.87], 4.)?,
-            bounds: Bounds::new([-12., -1., -12.], [12., 5., 12.])?,
+            bounds: if let Some(p) = preview {
+                let extent = sashiko::math::Vec3::new(1., 1., 1.) * (2. * p.radius);
+                Bounds::new(
+                    (p.center - extent).to_array(),
+                    (p.center + extent).to_array(),
+                )?
+            } else {
+                Bounds::new([-12., -1., -12.], [12., 5., 12.])?
+            },
         };
         renderer.prepare_scene(scene.assets())?;
         Ok((scene, renderer))
     }
 
     pub fn assets(&mut self) -> SceneAssets<'_> {
-        let mut a = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.prepared)
-            .with_lights(&self.lights);
+        let mut a = SceneAssets::new(
+            &mut self.assets.meshes,
+            &mut self.assets.materials,
+            &self.prepared,
+        )
+        .with_lights(&self.lights);
+        for model in &self.models {
+            a.add_model(&model.instance);
+        }
         a.reserve_pbr_instances(self.visible.capacity());
         a
     }
@@ -260,6 +271,12 @@ impl Scene {
     pub fn update(&mut self, player: &Player<'_>, view: CameraView) -> Result<()> {
         let objects = &mut self.visible;
         objects.clear();
+        if let Some(p) = &player.preview {
+            let model = &mut self.models[0];
+            p.update(model, &mut self.assets.meshes, self.workspace.as_mut())?;
+            objects.extend(model.instance.draws(&view));
+            return Ok(());
+        }
         self.stage.floor(objects);
         let range = match player.lab.mode {
             Mode::Human => 0..2,
@@ -268,27 +285,29 @@ impl Scene {
         };
         for i in range {
             let actor = &player.lab.actors[i];
-            let skin = &mut self.skins[i];
-            skin.binding.write_palette(&actor.pose, &mut skin.palette)?;
-            self.meshes.set_joint_transforms(skin.pose, &skin.palette)?;
-            let pose = self.stage.actor(player, view, i, objects)?;
-            objects.push(skin.object.with_transform(pose));
+            let model = &mut self.models[i];
+            model.update(&mut self.assets.meshes, &actor.pose)?;
+            model.instance.transform = self.stage.actor(player, view, i, objects)?;
+            objects.extend(model.instance.draws(&view));
         }
         Ok(())
     }
 
     pub fn draw(&mut self, frame: &mut Frame<'_>, player: &Player<'_>) -> Result<()> {
-        let input = SceneInput::new(&self.meshes, &self.materials, &self.visible)
+        let input = SceneInput::new(&self.assets.meshes, &self.assets.materials, &self.visible)
             .with_sun(self.sun)
             .with_bounds(self.bounds)
             .with_lights(&self.lights);
         frame.draw_scene(input, 1.)?;
-        self.hud.draw(frame, self.images[4].snapshot(), player)
+        if player.preview.is_some() {
+            return Ok(());
+        }
+        self.hud.draw(frame, self.glyphs.snapshot(), player)
     }
 
     pub fn close(mut self, runtime: &mut Runtime) -> Result<()> {
-        self.meshes.release_gpu(runtime)?;
-        self.materials.clear(runtime)?;
+        self.assets.meshes.release_gpu(runtime)?;
+        self.assets.materials.clear(runtime)?;
         drop(self);
         runtime.collect_released_images()?;
         Ok(())

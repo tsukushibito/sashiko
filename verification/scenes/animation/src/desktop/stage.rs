@@ -35,12 +35,16 @@ struct Joint {
 type Draws = Vec<RenderObject>;
 
 pub(super) fn view(player: &Player<'_>, extent: [u32; 2]) -> Result<CameraView> {
-    let (target, distance, yaw, pitch) = match player.lab.mode {
-        Mode::Human => (Vec3::Y * 0.87, 6.43, 0., 0.12),
-        Mode::Quadruped => (Vec3::Y * 0.48, 5.94, 0., 0.16),
-        Mode::Target => {
-            let z = if player.lab.index == 2 { 0. } else { 1.04 };
-            (Vec3::new(0., 0.77, z), 6.66, 2.08 + player.yaw, 0.26)
+    let (target, distance, yaw, pitch) = if let Some(p) = &player.preview {
+        (p.center, p.radius * 4.8, player.yaw, 0.12)
+    } else {
+        match player.lab.mode {
+            Mode::Human => (Vec3::Y * 0.87, 6.43, 0., 0.12),
+            Mode::Quadruped => (Vec3::Y * 0.48, 5.94, 0., 0.16),
+            Mode::Target => {
+                let z = if player.lab.index == 2 { 0. } else { 1.04 };
+                (Vec3::new(0., 0.77, z), 6.66, 2.08 + player.yaw, 0.26)
+            }
         }
     };
     let (sy, cy) = yaw.sin_cos();
@@ -51,7 +55,12 @@ pub(super) fn view(player: &Player<'_>, extent: [u32; 2]) -> Result<CameraView> 
         eye: target - forward * d,
         forward,
     };
-    orbit.view(ViewId(0), extent, 28., [0.06, 50.])
+    let range = if player.preview.is_some() {
+        [d * 0.01, d * 4.]
+    } else {
+        [0.06, 50.]
+    };
+    orbit.view(ViewId(0), extent, 28., range)
 }
 
 fn basis(p: Vec3, x: Vec3, y: Vec3, z: Vec3) -> Transform {

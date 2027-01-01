@@ -108,7 +108,7 @@
     "shadow/virtual/retain.comp.hlsl": "75ecd5aa44f794925a72ef52ce25d19a2b418b6963b9436d538ca27eb37fc130",
     "shadow/virtual_shadow_lookup.hlsli": "56ca11a5bc394c1250907dc2e21cc25aa64cfe74d5a6b5e585d89d065d153cb2",
     "shadow/virtual_shadow_math.hlsli": "9242c9a2e4d38740b88c1bedc50d62255ef8c1f76d5bcf44820dc9fe199534d7",
-    "skinning/skin.comp.hlsl": "b4ac111d3537837afeb5ff3237210d18eb9653b4b3e07aee52b3a8fe2a30d38b",
+    "skinning/skin.comp.hlsl": "44b5937ca5a865629ff84d6819d5ee2ccfc9d19b47999b1328be6bc4e8778e15",
     "skinning/skin.hlsli": "59b7b1b8093140dfd3203369998b84efb287a20228ac7d9ac75561bb70ba040b",
     "skinning/skin_compare.vert.hlsl": "1322540b133984fb1c5305cc6b6de765988532b5513b8686d13520e51b31077a",
     "vfx/rain.hlsli": "e68c71b6b6027d7c6aef8233bda1df02ca7cfe3ce1ba4e9a7fc65fbd0b9da54c",
@@ -965,6 +965,12 @@
       "spv": "83973db1496ef0de3255fe831abf51ea2955f656e6627d68179b63bef7aa6465",
       "dxil": "4e33c7b6416fb5bc5fc1a54ef318b5ca6db39e393ebd1d99d1067cbd7041bfae",
       "reflection.txt": "7134ee6ff4250062cdbc9a40662c87606b8ecf054b0b79156c7f7d771708140b",
+      "spirv-reflection.json": "95d87e7036b6de220046f5f133bcbcc66cced7742b0f225df86c2e055f856205"
+    },
+    "skin_uv1.comp": {
+      "spv": "a531e6c99ca4760668a82ecca8e5187f24fd8c11a70dfa0f2a4b971d58d0017b",
+      "dxil": "3d158097d4af0404e63c0d1c93a207c3d2bea18d33d53ec4656b8f026e2a6e94",
+      "reflection.txt": "473319cc59ff8ebb8f659e84880cfc4b69fefe2eb581340e674770a9a088f7ff",
       "spirv-reflection.json": "95d87e7036b6de220046f5f133bcbcc66cced7742b0f225df86c2e055f856205"
     },
     "skin_compare.vert": {
@@ -1832,5 +1838,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "375208703a96966045c37471666fa702d9a4f2c18313dc9c2fa900d4e2a46e1a"
+  "programs_sha256": "6beb32a77dd6044081b62a9498d6ce2f16292afbdf28f1dcf7bbe9720776b9c8"
 }

@@ -5,36 +5,9 @@ import json
 import struct
 
 import numpy as np
-from PIL import Image
 from scipy.spatial.transform import Rotation, Slerp
 
-from scene import Motion, Part, Rig, apply, transpose, yaw
-
-
-def palette(uv, color, tint, vertex):
-    """Bake repeating albedo and vertex colors into a 2D color lookup.
-
-    The render mesh has one UV and no vertex color. Fit an affine plane in
-    linear color space so that interpolation stays continuous across triangles.
-    Reject appearances that need a third independent color dimension.
-    """
-    xy = ((uv % 1) * color.size).astype(int) % color.size
-    linear = (np.asarray(color)[xy[:, 1], xy[:, 0], :3] / 255.0) ** 2.2 * tint
-    if vertex is not None:
-        linear *= vertex[:, :3]
-    center = linear.mean(axis=0)
-    _, _, axes = np.linalg.svd(linear - center, full_matrices=False)
-    axes = axes[:2]
-    coords = (linear - center) @ axes.T
-    if np.max(np.abs(coords @ axes + center - linear)) > 0.04:
-        raise ValueError("vertex colors require an unwrapped texture")
-    low = coords.min(axis=0)
-    extent = np.maximum(coords.max(axis=0) - low, 1e-6)
-    grid = np.linspace(0.0, 1.0, 256)
-    texels = np.stack(np.meshgrid(grid, grid), -1)
-    rgb = np.clip((texels * extent + low) @ axes + center, 0.0, 1.0)
-    lookup = Image.fromarray(np.rint(255 * rgb ** (1 / 2.2)).astype(np.uint8)).convert("RGBA")
-    return (coords - low) / extent, lookup
+from scene import Motion, Rig, apply, transpose, yaw
 
 
 def bvh(text, scale=0.01, section=None):
@@ -138,20 +111,20 @@ class Glb:
             raise ValueError("cyclic hierarchy")
         self.order = order
         self.parents = [order.index(parents[i]) if i in parents else None for i in order]
-        self.slots = {n: i for i, n in enumerate(order)}
+        slots = {n: i for i, n in enumerate(order)}
         self.rest = self.world(None, None)
         if len(self.doc.get("skins", [])) > 1:
             raise ValueError("split GLB files with multiple skins before cooking")
-        self.source = self.doc.get("skins", [{}])[0].get("joints", order)
-        self.bones = sorted(self.slots[n] for n in self.source)
+        joints = self.doc.get("skins", [{}])[0].get("joints", order)
+        self.bones = sorted(slots[n] for n in joints)
         bones = set(self.bones)
-        self.indices = {order[i]: j for j, i in enumerate(self.bones)}
+        indices = {order[i]: j for j, i in enumerate(self.bones)}
         chain = []
         for i in self.bones:
             p = self.parents[i]
             while p is not None and p not in bones:
                 p = self.parents[p]
-            chain.append(None if p is None else self.indices[order[p]])
+            chain.append(None if p is None else indices[order[p]])
         self.rig = Rig(
             [nodes[order[i]].get("name", str(i)) for i in self.bones],
             chain,
@@ -240,59 +213,3 @@ class Glb:
             r[:, self.bones] @ transpose(self.rest[1][:, self.bones]),
             hz,
         )
-
-    def parts(self):
-        remap = np.array([self.indices[n] for n in self.source])
-        # A canonical mesh can discard bone axes only if its bind transform
-        # is the same for all joints. Never silently discard a bind correction.
-        skin = self.doc["skins"][0]
-        inverse = np.tile(np.eye(4), (len(remap), 1, 1))
-        if "inverseBindMatrices" in skin:
-            inverse = transpose(self.accessor(skin["inverseBindMatrices"]).reshape(-1, 4, 4))
-        pos, rot, scale = self.rest
-        order = [self.slots[j] for j in self.source]
-        if len(inverse) != len(order) or len(set(order)) != len(order):
-            raise ValueError("invalid GLB joint palette")
-        bind = np.tile(np.eye(4), (len(order), 1, 1))
-        bind[:, :3, :3] = rot[0, order] * scale[0, order, None, :]
-        bind[:, :3, 3] = pos[0, order]
-        placement = bind @ inverse
-        if (
-            not np.allclose(placement, placement[0], atol=1.0e-5)
-            or np.linalg.det(placement[0]) <= 0
-        ):
-            raise ValueError("expected a common positive bind placement in GLB")
-        transform = placement[0, :3, :3]
-        normal_matrix = np.linalg.inv(transform).T
-        for node in self.nodes:
-            if node.get("skin") != 0:
-                continue
-            for prim in self.doc["meshes"][node["mesh"]]["primitives"]:
-                if prim.get("mode", 4) != 4:
-                    raise ValueError("expected triangles")
-                attrs = {k: self.accessor(v) for k, v in prim["attributes"].items()}
-                if "JOINTS_1" in attrs:
-                    raise ValueError("reduce GLB weights to four influences before cooking")
-                points = apply(transform, attrs["POSITION"]) + placement[0, :3, 3]
-                indices = (
-                    self.accessor(prim["indices"]) if "indices" in prim else np.arange(len(points))
-                )
-                tris = indices.reshape(-1, 3)
-                pbr = self.doc["materials"][prim["material"]].get("pbrMetallicRoughness", {})
-                tint = np.array(pbr.get("baseColorFactor", [1] * 4)[:3])
-                if "baseColorTexture" in pbr:
-                    tex = self.doc["textures"][pbr["baseColorTexture"]["index"]]
-                    view = self.doc["images"][tex["source"]]["bufferView"]
-                    color = Image.open(io.BytesIO(self.view(view))).convert("RGBA")
-                else:
-                    color = Image.new("RGBA", (8, 8), "white")
-                normals = apply(normal_matrix, attrs["NORMAL"]) if "NORMAL" in attrs else None
-                uv = attrs.get("TEXCOORD_0", np.zeros((len(points), 2)))
-                if "COLOR_0" in attrs or np.any((uv < 0) | (uv > 1)):
-                    uv, color = palette(uv, color, tint, attrs.get("COLOR_0"))
-                elif np.any(tint != 1):
-                    factor = np.r_[tint ** (1 / 2.2), 1]
-                    color = Image.fromarray(np.rint(np.asarray(color) * factor).astype(np.uint8))
-                yield Part(
-                    points, tris, uv, remap[attrs["JOINTS_0"]], attrs["WEIGHTS_0"], color, normals
-                )
