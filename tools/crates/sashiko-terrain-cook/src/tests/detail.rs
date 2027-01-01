@@ -61,6 +61,67 @@ fn compare(a: &TerrainDetail, b: &TerrainDetail) {
 }
 
 #[test]
+fn soft_wide_treads_share_road_triangles_but_sharp_edges_stay_fine() {
+    let mut doc = document();
+    let mut lane = road(0.);
+    doc.layers[0].strokes.push(lane.clone());
+    let triangles = |doc: &TerrainDocument| {
+        let surface = detail(&TerrainCook::new(doc.clone()).unwrap());
+        surface
+            .base()
+            .grid()
+            .tiles()
+            .map(|id| surface.tile(id).unwrap().triangles().len())
+            .sum::<usize>()
+    };
+    let graded = triangles(&doc);
+    lane.id = 2;
+    lane.area.radius = 0.65;
+    lane.effect = TerrainEffect::Footpath { depth_m: 0.029 };
+    doc.layers[0].strokes.push(lane);
+    assert_eq!(triangles(&doc), graded);
+    doc.layers[0].strokes[1].area.core = 0.9;
+    assert!(triangles(&doc) > graded);
+    doc.layers[0].strokes[1].area.core = 0.25;
+    doc.layers[0].strokes[1].area.radius = 0.21;
+    assert!(triangles(&doc) > graded);
+}
+
+#[test]
+fn a_graded_footpath_replaces_both_wheel_grooves_including_their_outer_rims() {
+    let mut doc = document();
+    let mut lane = road(0.);
+    let mut tread = lane.clone();
+    tread.id = 2;
+    tread.area.radius = 0.49;
+    tread.effect = TerrainEffect::Footpath { depth_m: 0.035 };
+    doc.layers[0].strokes.push(lane.clone());
+    let original = TerrainCook::new(doc.clone()).unwrap();
+    let old = detail(&original);
+    lane.effect = TerrainEffect::Road {
+        elevations: vec![2., 2.],
+        grading: Some(RoadGrading {
+            wheel_ruts: false,
+            ..Default::default()
+        }),
+    };
+    doc.layers[0].strokes = vec![lane, tread];
+    let updated = original.update(doc.clone()).unwrap().cooked;
+    let walked = detail(&updated);
+    compare(&walked, &detail(&TerrainCook::new(doc).unwrap()));
+    for sign in [-1., 1.] {
+        assert!(old.sample_at([sign * 0.625, 0.]).unwrap().compaction > 0.8);
+        for i in 4..=12 {
+            let sample = walked.sample_at([sign * i as f32 * 0.125, 0.]).unwrap();
+            assert_eq!(sample.compaction, 0.);
+            assert_eq!(sample.elevation, 2.);
+        }
+    }
+    let middle = walked.sample_at([0., 0.]).unwrap();
+    assert!(middle.compaction > 0.65 && (1.95..1.98).contains(&middle.elevation));
+}
+
+#[test]
 fn moving_a_road_updates_old_and_new_tiles_and_respects_drainage() {
     let mut doc = document();
     doc.rivers = Some(RiverSettings {

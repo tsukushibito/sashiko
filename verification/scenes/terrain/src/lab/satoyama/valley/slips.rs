@@ -30,7 +30,7 @@ impl Slip {
 
 // Heads and toes surveyed in metres on the graded bed. The two steeper
 // joint sets either side of the tor shed much larger plates than the
-// weathered cut beside the cart track.
+// weathered cut beside the forest path.
 pub(super) fn scars() -> impl Iterator<Item = Slip> {
     [
         [140.3, -0.1, 134.6, -8.1, 1.64, 0.69],

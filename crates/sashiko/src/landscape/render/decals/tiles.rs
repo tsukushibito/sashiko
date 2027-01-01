@@ -5,7 +5,7 @@ use super::{
     EDGE,
     Finish::{self, *},
     TAU,
-    decal::Texel,
+    decal::{Projector, Texel},
     hash, unit,
 };
 
@@ -203,7 +203,25 @@ pub fn relief_tile(sample: impl Fn(f32, f32) -> Pigment) -> Vec<Texel> {
     encode(&field(sample))
 }
 
-pub(super) fn paint(finish: Finish, variant: u32) -> Vec<Texel> {
+// Resolve once at preparation, before the game appends its own tiles.
+// A scene of footpaths pays for no wheel decals. Keep the original
+// finish and variant as the paint seed, regardless of atlas position.
+pub(super) fn paint_used(marks: &mut [Projector]) -> Vec<Vec<Texel>> {
+    let mut tiles = Vec::new();
+    let mut slots = [None; Finish::ALL.len() * Finish::VARIANTS];
+    for mark in marks {
+        let key = usize::from(mark.tile);
+        mark.tile = *slots[key].get_or_insert_with(|| {
+            let index = tiles.len() as u8;
+            let finish = Finish::ALL[key / Finish::VARIANTS];
+            tiles.push(paint(finish, (key % Finish::VARIANTS) as u32));
+            index
+        });
+    }
+    tiles
+}
+
+fn paint(finish: Finish, variant: u32) -> Vec<Texel> {
     let seed = hash(variant + 97 * finish as u32);
     let mut field = field(|x, y| texel(finish, x, y, unit(seed) * 419.));
     if matches!(finish, Litter) {
@@ -235,6 +253,25 @@ fn encode(field: &[Pigment]) -> Vec<Texel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unused_finishes_cost_no_tiles_and_variants_survive_compaction() {
+        assert!(paint_used(&mut []).is_empty());
+        let mut marks = [Socket.tile(2), Litter.tile(1), Socket.tile(2)].map(|tile| Projector {
+            tile,
+            ..Default::default()
+        });
+        let tiles = paint_used(&mut marks);
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(marks.map(|m| m.tile), [0, 1, 0]);
+        for (tile, (finish, variant)) in tiles.iter().zip([(Socket, 2), (Litter, 1)]) {
+            let expected = paint(finish, variant);
+            assert_eq!(tile.len(), expected.len());
+            for (out, src) in tile.iter().zip(expected) {
+                assert_eq!((out.color, out.surface), (src.color, src.surface));
+            }
+        }
+    }
 
     #[test]
     fn positive_height_gradients_tilt_the_normal_downhill() {

@@ -57,7 +57,7 @@ fn trail_bridges_the_open_river_between_two_landings() {
         doc.scene.tracks["forest"].path,
         valley.lanes[FOREST_LANE].path
     );
-    assert!(doc.scene.tracks["forest"].cart);
+    assert!(!doc.scene.tracks["forest"].cart);
     let fork = path[0];
     assert!(valley.lanes[FOREST_LANE].path.contains(&fork));
     assert_eq!(path.last(), Some(&climb::LOOKOUT));
@@ -80,9 +80,15 @@ fn wear_follows_the_graded_lines_across_material_boundaries() {
     let tracks = &doc.scene.tracks;
     assert_eq!(tracks.len(), 6);
     for (index, name) in ["west", "east", "forest", "hamlet"].into_iter().enumerate() {
-        assert!(tracks[name].cart);
+        assert!(!tracks[name].cart);
         assert_eq!(tracks[name].path, valley.lanes[index].path);
-        assert_eq!(tracks[name].radius, TRACKS[index].1);
+        assert!(tracks[name].radius < TRACKS[index].1);
+        assert!(tracks[name].radius > valley.lanes[index].radius);
+        assert!(doc.layers.iter().flat_map(|l| &l.strokes).any(|s| {
+            matches!(s.effect, TerrainEffect::Footpath { depth_m } if depth_m > 0.)
+                && s.area.radius <= valley.lanes[index].radius
+                && s.area.polyline().eq(tracks[name].path.iter().copied())
+        }));
     }
     let path = &tracks["meadow"];
     assert!(!path.cart);
@@ -90,6 +96,47 @@ fn wear_follows_the_graded_lines_across_material_boundaries() {
     assert_eq!(path.path.last(), TRAIL.last());
     for knot in TRAIL {
         assert!(path.distance_squared(knot) < 1e-6);
+    }
+}
+
+#[test]
+fn a_walked_turn_guides_the_way_to_the_footbridge_without_posts_or_wheel_cuts() {
+    let (mut doc, _) = layout();
+    let mut grades = 0;
+    let mut bend = None;
+    for s in doc
+        .layers
+        .iter()
+        .filter(|l| l.enabled)
+        .flat_map(|l| &l.strokes)
+    {
+        match &s.effect {
+            TerrainEffect::Road { grading, .. } => {
+                assert!(grading.is_some_and(|g| !g.wheel_ruts));
+                grades += 1;
+            }
+            TerrainEffect::Footpath { .. } if s.area.points.last() == Some(&[174., -29.]) => {
+                bend = Some(&s.area);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(grades, TRACKS.len() + 2);
+    let bend = bend.expect("the cut for the wide path must not erase the turn");
+    for (name, point) in [
+        ("forest", bend.points[0]),
+        ("saddle", *bend.points.last().unwrap()),
+    ] {
+        assert!(doc.scene.tracks[name].distance_squared(point) < 0.01);
+    }
+    structures::build(&mut doc.scene);
+    for [x, z] in [[172.5, -28.1], [181., -73.4], [144.4, -175.]] {
+        assert!(
+            !doc.scene
+                .blocks
+                .iter()
+                .any(|b| { (b.base[0] - x).hypot(b.base[2] - z) < 1.5 })
+        );
     }
 }
 

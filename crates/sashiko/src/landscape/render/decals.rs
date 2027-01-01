@@ -41,8 +41,9 @@ use Finish::*;
 
 impl Finish {
     const ALL: [Self; 7] = [Rut, Litter, Moss, Seep, Silt, Carpet, Socket];
+    const VARIANTS: usize = 3;
     fn tile(self, seed: u32) -> u8 {
-        self as u8 * 3 + (seed % 3) as u8
+        (self as usize * Self::VARIANTS + seed as usize % Self::VARIANTS) as u8
     }
 }
 
@@ -52,11 +53,6 @@ impl Set {
         if land.scene.tracks.is_empty() {
             return Ok(set);
         }
-        for finish in Finish::ALL {
-            for variant in 0..3 {
-                set.tiles.push(tiles::paint(finish, variant));
-            }
-        }
         verge::stations(land, |lane, at, dir, key| {
             set.wear(land, lane, at, dir, key);
             Ok(())
@@ -64,6 +60,7 @@ impl Set {
         set.banks(land);
         set.contacts(land)?;
         set.rock_faces(land);
+        set.tiles = tiles::paint_used(&mut set.marks);
         Ok(set)
     }
 

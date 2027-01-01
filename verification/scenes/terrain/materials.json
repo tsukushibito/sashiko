@@ -71,6 +71,27 @@
       ],
       "output": 2
     },
+    "joinery": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{
+          "base_color":{"texture":{"image":"timber"},"factor":{"fixed":[0.65,0.69,0.78]}},
+          "normal":{"texture":{"image":"fibre"},"encoding":"xy","scale":{"fixed":0.83}},
+          "roughness":{"texture":{"image":"fibre"},"channel":"a","factor":{"fixed":1}},
+          "ao":{"texture":{"image":"fibre"},"channel":"b","factor":{"fixed":1}}
+        }},
+        {"op":"surface","material":{
+          "base_color":{"texture":{"image":"timber"},"factor":{"fixed":[0.29,0.33,0.4]}},
+          "normal":{"texture":{"image":"fibre"},"encoding":"xy","scale":{"fixed":0.63}},
+          "roughness":{"texture":{"image":"fibre"},"channel":"a","factor":{"fixed":0.49}},
+          "ao":{"texture":{"image":"fibre"},"channel":"b","factor":{"fixed":1}},
+          "ior":{"fixed":1.333}
+        }},
+        {"op":"blend","a":0,"b":1,"weight":{"texture":{"image":"timber"},"channel":"a","factor":{"parameter":"film","scope":"instance","default":0}}}
+      ],
+      "output": 2
+    },
     "trail_debris": {
       "version": 1,
       "coverage": {"mode":"mask","double_sided":true,"opacity":{"texture":{"image":"skin"},"factor":{"fixed":1},"channel":"a"}},
@@ -92,7 +113,7 @@
       "output": 2
     }
   },
-  "decal_receivers": ["ground", "outcrop", "boulder"],
+  "decal_receivers": ["ground", "outcrop", "joinery"],
   "virtual_shadow_clip_distance": true,
   "targets": [
     {"backends":["vulkan","d3d12"],"settings":{"virtual_shadows":true,"virtual_shadow_meshlets":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true,"local_lights":true},{"techniques":["forward_plus"],"max_transforms":1024,"shadows":true,"local_lights":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5,"ssr":1}}}},

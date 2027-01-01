@@ -1,14 +1,19 @@
-//! One swatch per sawn member or masonry block. Keep flat tints in short rows so the deck
-//! can use the bulk of the atlas. The most detailed layout fits 124 boards,
-//! the compact one all 512. Gutters survive the last stored mip.
+//! Swatches for the single static structures draw. Reproduce the layout
+//! for both mesh UVs and image preparation, without retaining a CPU atlas.
 use super::*;
 use crate::terrain::{BlockFinish, TerrainBlock};
 
-const WIDTH: u32 = 2048;
-const LEVELS: u32 = 4;
-const SOLID: u32 = 16;
-const STONE: u32 = 128;
+mod fibres;
+#[cfg(test)]
+mod tests;
 
+const LEVELS: u32 = 4;
+const GUTTER: u32 = 8;
+const DETAIL: u32 = 128;
+const CLASSES: usize = 8;
+type Quad = [[f32; 2]; 4];
+
+#[derive(Clone, Copy)]
 struct Rect {
     x: u32,
     y: u32,
@@ -16,84 +21,196 @@ struct Rect {
     height: u32,
 }
 
+impl Rect {
+    fn uv(self, layout: &Layout) -> Quad {
+        let inset =
+            |lo, span, total| [lo + GUTTER, lo + span - GUTTER].map(|a| a as f32 / total as f32);
+        let [s, u] = inset(self.x, self.width, layout.width);
+        let [t, v] = inset(self.y, self.height, layout.height);
+        [[s, t], [u, t], [u, v], [s, v]]
+    }
+
+    fn detail(i: u32) -> Self {
+        // Six different cuts, two dark peg heads, two lays of hemp.
+        let (x, width) = if i < 8 {
+            (i * DETAIL, DETAIL)
+        } else {
+            (1024 + (i - 8) * 512, 512)
+        };
+        Self {
+            x,
+            y: 0,
+            width,
+            height: DETAIL,
+        }
+    }
+}
+
+fn class(block: &TerrainBlock) -> usize {
+    match block.finish {
+        BlockFinish::Plain => 0,
+        BlockFinish::Timber => 1,
+        BlockFinish::Masonry | BlockFinish::Fieldstone => 2,
+        // A full-span girder needs a longer swatch than a short rail.
+        BlockFinish::Log(_) if block.size[0] > 10. => 7,
+        BlockFinish::Log(_) => 3,
+        BlockFinish::CrossPlank(_) => 4,
+        BlockFinish::SplitPlank(_) => 6,
+        BlockFinish::ForkedPost(_) => 5,
+    }
+}
+
 struct Layout {
     width: u32,
-    grain_end: u32,
-    stone_end: u32,
     height: u32,
+    shelves: [Rect; CLASSES],
+    details: bool,
 }
 
 impl Layout {
     fn new(blocks: &[TerrainBlock]) -> Self {
-        let n = blocks
-            .iter()
-            .filter(|b| b.finish == BlockFinish::Timber)
-            .count() as u32;
-        let rocks = blocks
-            .iter()
-            .filter(|b| b.finish == BlockFinish::Masonry)
-            .count() as u32;
-        let m = blocks.len() as u32 - n - rocks;
-        let width = if n <= 124 && rocks <= 64 { 512 } else { 256 };
-        let grain_end = n.div_ceil(WIDTH / width) * (width / 8);
-        let stone_end = grain_end + rocks.div_ceil(WIDTH / STONE) * (STONE / 2);
-        let height = stone_end + m.div_ceil(WIDTH / SOLID) * SOLID;
-        Self {
-            width,
-            grain_end,
-            stone_end,
-            height,
+        let mut counts = [0u32; CLASSES];
+        for block in blocks {
+            counts[class(block)] += 1;
+        }
+        let details = counts[3..].iter().any(|&n| n > 0);
+        let width = if details && blocks.len() > 32 {
+            4096
+        } else {
+            2048
+        };
+        // Spend fewer texels on stone and hidden sides. Preserve the
+        // grain density across a tread, including its chipped arrises.
+        let pack = |sizes: [[u32; 2]; CLASSES]| {
+            let mut height = if details { DETAIL } else { 0 };
+            let shelves = std::array::from_fn(|i| {
+                let [w, h] = sizes[i];
+                let y = height;
+                height += counts[i].div_ceil(width / w) * h;
+                Rect {
+                    x: 0,
+                    y,
+                    width: w,
+                    height: h,
+                }
+            });
+            Self {
+                width,
+                height,
+                shelves,
+                details,
+            }
+        };
+        if counts[0] as usize == blocks.len() {
+            let mut out = pack([[16, 16]; CLASSES]);
+            out.height = 0;
+            return out;
+        }
+        let layout = pack([
+            [16, 16],
+            [256, 48],
+            [104, 56],
+            [584, 72],
+            [680, 80],
+            [512, 176],
+            [1024, 64],
+            [1024, 80],
+        ]);
+        if layout.height <= 4096 {
+            layout
+        } else {
+            // At most 6 rows per member on average at width 4096,
+            // plus one partially filled row per shelf and the details.
+            pack([
+                [16, 16],
+                [256, 48],
+                [128, 64],
+                [256, 96],
+                [512, 48],
+                [256, 96],
+                [512, 48],
+                [512, 48],
+            ])
         }
     }
 
-    fn regions(self, blocks: &[TerrainBlock]) -> impl Iterator<Item = Rect> + '_ {
-        let mut counts = [0, 0, 0];
+    fn regions<'a>(&self, blocks: &'a [TerrainBlock]) -> impl Iterator<Item = Rect> + use<'a> {
+        let mut counts = [0; CLASSES];
+        let width = self.width;
+        let shelves = self.shelves;
         blocks.iter().map(move |b| {
-            let (y, width, height) = match b.finish {
-                BlockFinish::Timber => (0, self.width, self.width / 8),
-                BlockFinish::Masonry => (self.grain_end, STONE, STONE / 2),
-                BlockFinish::Plain => (self.stone_end, SOLID, SOLID),
-            };
-            let next = &mut counts[b.finish as usize];
-            let i = *next;
-            *next += 1;
+            let k = class(b);
+            let shelf = shelves[k];
+            let cols = width / shelf.width;
+            let n = counts[k];
+            counts[k] += 1;
             Rect {
-                x: i % (WIDTH / width) * width,
-                y: y + i / (WIDTH / width) * height,
-                width,
-                height,
+                x: n % cols * shelf.width,
+                y: shelf.y + n / cols * shelf.height,
+                ..shelf
             }
         })
     }
 }
 
+pub(in crate::landscape::render) struct Cut {
+    pub face: Quad,
+    pub end: Quad,
+    pub peg: Quad,
+    pub rope: Quad,
+    pub seed: u32,
+}
+
+fn seed(block: &TerrainBlock) -> u32 {
+    block.base.into_iter().fold(0, |s, x| hash(s ^ x.to_bits()))
+}
+
+/// Spend more of the grain image at the exposed ends and bindings.
+/// Keep a strictly increasing coordinate with fixed end points.
+pub(in crate::landscape::render) fn pole_u(u: f32) -> f32 {
+    let t = 2. * u - 1.;
+    u + 0.12 * (t.powi(7) - t)
+}
+
 pub(in crate::landscape::render) fn cuts(
     blocks: &[TerrainBlock],
-) -> impl Iterator<Item = [[f32; 2]; 4]> + '_ {
+) -> impl Iterator<Item = Cut> + '_ {
     let layout = Layout::new(blocks);
-    let height = layout.height;
-    let textured = layout.stone_end != 0;
     layout.regions(blocks).enumerate().map(move |(i, r)| {
-        if !textured {
-            return [[(i as f32 + 0.5) / blocks.len() as f32, 0.5]; 4];
+        let seed = seed(&blocks[i]);
+        let face = if layout.height == 0 {
+            [[(i as f32 + 0.5) / blocks.len() as f32, 0.5]; 4]
+        } else {
+            r.uv(&layout)
+        };
+        let detail = |i| {
+            if layout.details {
+                Rect::detail(i).uv(&layout)
+            } else {
+                face
+            }
+        };
+        Cut {
+            face,
+            end: detail(seed % 6),
+            peg: detail(6 + seed % 2),
+            rope: detail(8 + seed % 2),
+            seed,
         }
-        let x = [r.x + 6, r.x + r.width - 6].map(|u| u as f32 / WIDTH as f32);
-        let y = [r.y + 6, r.y + r.height - 6].map(|v| v as f32 / height as f32);
-        [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]]
     })
 }
 
 pub(super) fn descs(blocks: &[TerrainBlock]) -> [ImageDesc; 2] {
     let layout = Layout::new(blocks);
-    if layout.stone_end == 0 {
+    if layout.height == 0 {
         return [
-            ImageDesc::rgba8_srgb(blocks.len() as u32, 1),
+            ImageDesc::rgba8(blocks.len() as u32, 1),
             ImageDesc::rgba8(1, 1),
         ];
     }
     [
-        ImageDesc::rgba8_srgb(WIDTH, layout.height).with_mip_levels(LEVELS),
-        ImageDesc::rgba8(WIDTH / 2, layout.height / 2).with_mip_levels(LEVELS - 1),
+        ImageDesc::rgba8(layout.width, layout.height).with_mip_levels(LEVELS),
+        ImageDesc::rgba8(layout.width / 2, layout.height / 2).with_mip_levels(LEVELS - 1),
     ]
 }
 
@@ -152,138 +269,144 @@ fn masonry(i: u32, j: u32, r: &Rect, tint: [u8; 3]) -> ([u8; 3], f32) {
     (rgb, relief)
 }
 
-pub(super) fn texels(blocks: &[TerrainBlock]) -> [Vec<u8>; 2] {
+// A greyscale height for local details, plus the measured scan normal.
+// Ambient occlusion and roughness are independent of colour and weather.
+#[derive(Default, Clone, Copy)]
+struct Sample {
+    rgb: [u8; 3],
+    film: u8,
+    relief: f32,
+    slope: [f32; 2],
+    ao: u8,
+    rough: u8,
+}
+
+impl Sample {
+    fn dry((rgb, relief): ([u8; 3], f32)) -> Self {
+        Self {
+            rgb,
+            film: 0,
+            relief,
+            slope: [0.; 2],
+            ao: 255,
+            rough: 222,
+        }
+    }
+}
+
+struct Atlas {
+    linear: [u8; 256],
+    width: usize,
+    colour: Vec<u8>,
+    fibre: Vec<u8>,
+    scratch: Vec<Sample>,
+}
+
+impl Atlas {
+    fn paint(&mut self, r: Rect, sample: impl Fn(u32, u32) -> Sample) {
+        let stride = r.width as usize;
+        self.scratch
+            .resize(stride * r.height as usize, Sample::default());
+        for y in 0..r.height {
+            for x in 0..r.width {
+                let edge = |t: u32, span: u32| t.clamp(GUTTER - 1, span - GUTTER);
+                let q = sample(edge(x, r.width), edge(y, r.height));
+                self.scratch[(y * r.width + x) as usize] = q;
+                let p = 4 * ((r.y + y) as usize * self.width + (r.x + x) as usize);
+                self.colour[p..p + 3].copy_from_slice(&q.rgb.map(|v| self.linear[v as usize]));
+                self.colour[p + 3] = q.film;
+            }
+        }
+        for y in (0..r.height).step_by(2) {
+            for x in (0..r.width).step_by(2) {
+                let i = (y * r.width + x) as usize;
+                let quad = [i, i + 1, i + stride, i + stride + 1].map(|k| self.scratch[k]);
+                let [a, b, c, d] = quad.map(|q| q.relief);
+                let slope = |j: usize| quad.iter().map(|q| q.slope[j]).sum::<f32>() * 0.25;
+                let n = Vec3::new(
+                    (a - b + c - d) * 0.5 + slope(0),
+                    (a - c + b - d) * 0.5 + slope(1),
+                    1.,
+                )
+                .normalize_or_zero();
+                let p = (r.y + y) as usize * self.width + 2 * (r.x + x) as usize;
+                let avg = |f: fn(&Sample) -> u8| {
+                    ((quad.iter().map(|q| u32::from(f(q))).sum::<u32>() + 2) / 4) as u8
+                };
+                self.fibre[p..p + 4].copy_from_slice(&[
+                    (128. + n.x() * 127.) as u8,
+                    (128. + n.y() * 127.) as u8,
+                    avg(|q| q.ao),
+                    avg(|q| q.rough),
+                ]);
+            }
+        }
+    }
+}
+
+pub(in crate::landscape::render) fn diffuse(v: u8) -> f32 {
+    let x = f32::from(v) / 255.;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+pub(super) fn texels(
+    blocks: &[TerrainBlock],
+    scan: Option<&Texture>,
+    bark: Option<&Texture>,
+    stone: &Texture,
+) -> [Vec<u8>; 2] {
     let [rgb, n] = descs(blocks);
+    // Both the albedo and a scalar film input read the same view.
+    // Supply linear RGB, leaving the alpha channel linear as well.
+    let linear: [u8; 256] = std::array::from_fn(|v| (255. * diffuse(v as u8)).round() as u8);
     if rgb.mip_levels == 1 {
         let tints = blocks
             .iter()
             .flat_map(|b| {
-                let [r, g, b] = b.tint;
-                [r, g, b, 255]
+                let [r, g, b] = b.tint.map(|v| linear[v as usize]);
+                [r, g, b, 0]
             })
             .collect();
-        return [tints, vec![128, 128, 255, 255]];
+        return [tints, vec![128, 128, 255, 222]];
     }
-    let mut colour = vec![255; (4 * rgb.width * rgb.height) as usize];
-    let mut normal = [128, 128, 255, 255].repeat((n.width * n.height) as usize);
-    let mut relief = vec![0.; 512 * 64];
-    for (block, r) in blocks.iter().zip(Layout::new(blocks).regions(blocks)) {
-        for j in r.y..r.y + r.height {
-            for i in r.x..r.x + r.width {
-                let pixel = (4 * (j * WIDTH + i)) as usize;
-                let (tint, h) = match block.finish {
-                    BlockFinish::Timber => timber(i, j, &r, block.tint),
-                    BlockFinish::Masonry => masonry(i, j, &r, block.tint),
-                    BlockFinish::Plain => (block.tint, 0.),
-                };
-                relief[((j - r.y) * r.width + i - r.x) as usize] = h;
-                colour[pixel..pixel + 3].copy_from_slice(&tint);
-            }
+    let layout = Layout::new(blocks);
+    let mut atlas = Atlas {
+        linear,
+        width: rgb.width as usize,
+        colour: vec![0; (4 * rgb.width * rgb.height) as usize],
+        fibre: [128, 128, 255, 222].repeat((n.width * n.height) as usize),
+        scratch: Vec::new(),
+    };
+    if layout.details {
+        for i in 0..10 {
+            let r = Rect::detail(i);
+            atlas.paint(r, |x, y| fibres::detail(i, x, y));
         }
-        if block.finish != BlockFinish::Plain {
-            let stride = r.width as usize;
-            for j in (0..r.height).step_by(2) {
-                for i in (0..r.width).step_by(2) {
-                    let k = (j * r.width + i) as usize;
-                    let [a, b, c, d] = [k, k + 1, k + stride, k + stride + 1].map(|m| relief[m]);
-                    let slope = Vec3::new(a - b + c - d, a - c + b - d, 2.).normalize_or_zero();
-                    let offset = (4 * ((r.y + j) / 2 * n.width + (r.x + i) / 2)) as usize;
-                    normal[offset..offset + 3]
-                        .copy_from_slice(&slope.to_array().map(|v| (128. + v * 127.) as u8));
-                }
+    }
+    for (block, r) in blocks.iter().zip(layout.regions(blocks)) {
+        let tint = block.tint;
+        match block.finish {
+            BlockFinish::Plain => atlas.paint(r, |_, _| Sample::dry((tint, 0.))),
+            BlockFinish::Timber => {
+                atlas.paint(r, |x, y| Sample::dry(timber(r.x + x, r.y + y, &r, tint)))
+            }
+            BlockFinish::Masonry => {
+                atlas.paint(r, |x, y| Sample::dry(masonry(r.x + x, r.y + y, &r, tint)))
+            }
+            BlockFinish::Fieldstone => atlas.paint(r, |x, y| fibres::granite(x, y, r, tint, stone)),
+            _ => {
+                let wood =
+                    fibres::Board::new(block, r, scan.expect("shaped member scan"), bark, blocks);
+                atlas.paint(r, |x, y| wood.sample(x, y));
             }
         }
     }
     [
-        super::swatches::mip_chain(rgb, colour, true),
-        super::swatches::mip_chain(n, normal, false),
+        super::swatches::mip_chain(rgb, atlas.colour, false),
+        super::swatches::mip_chain(n, atlas.fibre, false),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const BLOCK: TerrainBlock = TerrainBlock {
-        base: [0.; 3],
-        size: [1.; 3],
-        top: [1.; 2],
-        yaw: 0.,
-        tint: [96, 88, 77],
-        finish: BlockFinish::Plain,
-    };
-
-    #[test]
-    fn both_atlas_layouts_fit_the_limit_and_keep_tints_off_the_grain() {
-        let mut blocks = vec![BLOCK; TerrainBlock::LIMIT];
-        for (count, stone) in [
-            (0, 512),
-            (1, 0),
-            (124, 56),
-            (125, 64),
-            (255, 0),
-            (511, 1),
-            (512, 0),
-        ] {
-            blocks.fill(BLOCK);
-            blocks[count..count + stone].fill(TerrainBlock {
-                finish: BlockFinish::Masonry,
-                ..BLOCK
-            });
-            blocks
-                .iter_mut()
-                .take(count)
-                .for_each(|b| b.finish = BlockFinish::Timber);
-            let layout = Layout::new(&blocks);
-            assert!(layout.height <= 2304);
-            let end = layout.height;
-            let start = layout.grain_end;
-            let finish = layout.stone_end;
-            for (block, rect) in blocks.iter().zip(layout.regions(&blocks)) {
-                assert!(rect.x + rect.width <= WIDTH);
-                if block.finish == BlockFinish::Timber {
-                    assert!(rect.y + rect.height <= start);
-                } else if block.finish == BlockFinish::Masonry {
-                    assert!(rect.y >= start && rect.y + rect.height <= finish);
-                } else {
-                    assert!(rect.y >= finish && rect.y + rect.height <= end);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn atlas_carries_a_real_grain_normal_and_a_flat_colour_only_fallback() {
-        let [colour, normal] = texels(&[BLOCK]);
-        assert_eq!(colour, [96, 88, 77, 255]);
-        assert_eq!(normal, [128, 128, 255, 255]);
-        let mixed = [
-            BLOCK,
-            TerrainBlock {
-                finish: BlockFinish::Timber,
-                ..BLOCK
-            },
-            BLOCK,
-        ];
-        let [c, n] = texels(&mixed);
-        let bytes = |d: ImageDesc| {
-            (0..d.mip_levels)
-                .map(|i| 4 * (d.width >> i) * (d.height >> i))
-                .sum::<u32>() as usize
-        };
-        let [rgb, map] = descs(&mixed);
-        assert_eq!([c.len(), n.len()], [bytes(rgb), bytes(map)]);
-        assert!(n.as_chunks::<4>().0.iter().any(|p| p[1].abs_diff(128) > 15));
-        for (slot, uv) in cuts(&mixed).enumerate() {
-            for [u, v] in uv {
-                assert!(u > 0. && v > 0. && u < 1. && v < 1.);
-                if slot == 1 {
-                    continue;
-                }
-                let at = ((v * rgb.height as f32) as u32 * rgb.width
-                    + (u * rgb.width as f32) as u32) as usize;
-                assert_eq!(c[4 * at..4 * at + 3], BLOCK.tint);
-            }
-        }
-    }
 }

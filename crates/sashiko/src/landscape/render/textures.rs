@@ -55,6 +55,16 @@ impl MaterialSource<'_> {
         }
         Ok(values)
     }
+    pub(super) fn timber(
+        &self,
+        blocks: &[crate::terrain::TerrainBlock],
+    ) -> Result<Option<crate::asset::terrain::timber::Kit>> {
+        use crate::asset::terrain::timber;
+        if blocks.iter().all(|b| b.finish.timber_profile().is_none()) {
+            return Ok(None);
+        }
+        Ok(Some(timber::Kit::read(&self.read(timber::FILE)?, blocks)?))
+    }
     pub fn stone_normals(&self) -> Result<Texture> {
         Texture::parse("stone_n", self.read("stone_n.rgba")?)
     }
@@ -1239,8 +1249,14 @@ impl Maps {
         let atlas = upload(renderer, stars, &sky.atlas().0)?;
         let drops = upload(renderer, drops, &crate::rain::Rain::atlas())?;
         let mut images = Vec::new();
-        for src in sources {
+        // Reuse the stand's CPU bark scan for unsawn timber. A package
+        // with no trees can have just the 1x1 fallback at this slot.
+        let mut bark = None;
+        for (name, src) in names.into_iter().zip(sources) {
             images.push(upload(renderer, src.desc, &src.data)?);
+            if name == "bark" && src.desc.width > 1 {
+                bark = Some(src);
+            }
         }
         let mut field = meadow::Field::default();
         field.update(
@@ -1354,13 +1370,19 @@ impl Maps {
             )?;
         }
         let boards = if let Some((handle, colour, normal)) = swatches {
-            let [texels, relief] = joinery::texels(&ground.scene.blocks);
+            let blocks = &ground.scene.blocks;
+            let scan = blocks
+                .iter()
+                .any(|b| b.finish.timber_profile().is_some())
+                .then(|| read("woodgrain"))
+                .transpose()?;
+            let [texels, relief] = joinery::texels(blocks, scan.as_ref(), bark.as_ref(), &stone);
             let rgb = upload(renderer, colour, &texels)?;
             let grain = upload(renderer, normal, &relief)?;
             bind(
                 handle,
                 decals::STRUCTURES,
-                &mut vec![("rock", fixed(&rgb)?), ("rock_n", fixed(&grain)?)],
+                &mut vec![("timber", fixed(&rgb)?), ("fibre", fixed(&grain)?)],
             )?;
             Some([rgb, grain])
         } else {

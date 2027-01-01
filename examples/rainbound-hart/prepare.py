@@ -60,6 +60,7 @@ def notices(player, lut):
     shutil.copyfile(lut, player / lut.name)
     (folder / "AgX.txt").write_text(agx_notice(), encoding="utf-8")
     shutil.copyfile(LAB / "sources.json", folder / "terrain-sources.json")
+    shutil.copyfile(LAB / "crossing/timber.json", folder / "timber.json")
     shutil.copyfile(ROOT / "tools/sashiko-vegetation-studio/materials/generation.json",
                     folder / "vegetation-sources.json")
     guide = (HERE / "README.md").read_text(encoding="utf-8").split("## ソースから起動する")[0]

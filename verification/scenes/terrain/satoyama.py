@@ -1,6 +1,7 @@
 """Rebuild the meadow or the connected valley from terrain inputs and Studio recipes."""
 import argparse
 import filecmp
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -78,6 +79,13 @@ def main():
     from desktop_package import shaders
 
     shaders(assets, "terrain")
+    if args.valley:
+        kit = HERE / "crossing"
+        manifest = json.loads((kit / "timber.json").read_bytes())
+        timber = (kit / "timber.mesh").read_bytes()
+        if hashlib.sha256(timber).hexdigest() != manifest["sha256"]:
+            raise ValueError("Satoyama timber.mesh differs from crossing/timber.json")
+        (assets / "timber.mesh").write_bytes(timber)
     plants(json.loads(doc.read_bytes())["scene"], studio, out / "Models", assets)
     run(lab, "--source", doc, "landscape-sectors", sectors)
     run(lab, "--source", doc, "satoyama-inspect", sectors)

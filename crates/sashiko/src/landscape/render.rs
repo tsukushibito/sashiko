@@ -257,6 +257,7 @@ pub struct TerrainRenderer {
     pub handles: [MaterialHandle; 5],
     pub outcrop: Option<MaterialHandle>,
     trail_debris: Option<MaterialHandle>,
+    structures: Option<MaterialHandle>,
     trail_pages: Vec<geometry::TrailPage>,
     decal_receivers: [Option<MaterialHandle>; 3],
     pub objects: Vec<RenderObject>,
@@ -311,10 +312,14 @@ pub struct TerrainContent {
 }
 
 impl TerrainRenderer {
-    /// Reveal an inclusive interval of numbered projections without touching
-    /// textures, depth, shadow coverage or the underlying terrain collision.
-    pub fn decal_sequence(&mut self, range: [f32; 2], opacity: f32) -> Result<()> {
-        for &handle in self.decal_receivers.iter().flatten() {
+    /// Reveal an inclusive interval on the selected decal receivers. Selection
+    /// uses the same mask as a projector. Each material retains its interval.
+    pub fn decal_sequence(&mut self, receivers: u8, range: [f32; 2], opacity: f32) -> Result<()> {
+        let masks = [decals::SOIL, decals::ROCK, decals::STRUCTURES];
+        for (mask, handle) in masks.into_iter().zip(self.decal_receivers) {
+            let Some(handle) = handle.filter(|_| mask & receivers != 0) else {
+                continue;
+            };
             self.materials.set_parameter(
                 handle,
                 ir::Scope::Instance,
@@ -639,11 +644,18 @@ impl TerrainRenderer {
         };
         if !terrain_only {
             let mut add = |slot: usize, mesh, casts_shadow| -> Result<_> {
-                let graph = graphs.get("boulder").ok_or("missing scenery material")?;
                 let graph = if slot == geometry::STRUCTURES {
-                    receiver(graph.clone())
+                    receiver(
+                        graphs
+                            .get("joinery")
+                            .ok_or("missing joinery material")?
+                            .clone(),
+                    )
                 } else {
-                    graph.clone()
+                    graphs
+                        .get("boulder")
+                        .ok_or("missing scenery material")?
+                        .clone()
                 };
                 let handle = materials.reserve_pbr(graph)?;
                 let mut object =
@@ -661,7 +673,7 @@ impl TerrainRenderer {
             if !ground.scene.blocks.is_empty() {
                 scenery.structures = add(
                     geometry::STRUCTURES,
-                    geometry::structures(&ground.scene.blocks)?,
+                    geometry::structures(&ground.scene.blocks, &source)?,
                     true,
                 )?;
             }
@@ -971,6 +983,7 @@ impl TerrainRenderer {
             [None; 3]
         };
         let trail_debris = scenery.litter;
+        let structures = scenery.structures;
         scenery.decals = atlas;
         let maps = Maps::load(
             &mut renderer,
@@ -1052,6 +1065,7 @@ impl TerrainRenderer {
             terrain_draws,
             outcrop,
             trail_debris,
+            structures,
             trail_pages,
             decal_receivers,
             cover: geo.cover,
@@ -1241,7 +1255,7 @@ impl TerrainRenderer {
             (
                 &mut self.materials,
                 self.handles,
-                [self.outcrop, self.trail_debris],
+                [self.outcrop, self.trail_debris, self.structures],
             ),
         )?;
         // Regional draws carry their own vegetation transforms. No legacy

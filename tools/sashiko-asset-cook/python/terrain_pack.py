@@ -43,13 +43,14 @@ RUNTIME = {
         'soil_n',
         'stone',
         'stone_n',
+        'woodgrain',
         'gravel',
         'gravel_n',
         'relief',
         'sward',
         'sward_relief',
     )
-} | set(SKY)
+} | set(SKY) | {'timber.mesh'}
 
 
 def atlas_tile(source, slot, dest):

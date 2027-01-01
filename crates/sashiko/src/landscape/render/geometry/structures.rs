@@ -1,25 +1,138 @@
 use super::*;
 use crate::terrain::{BlockFinish, TerrainBlock, TerrainRing, TerrainSurround};
+use textures::joinery::Cut;
 
-/// Static structures share one draw and the existing opaque rough surface.
-/// Plain blocks sample a palette. Timber boards run the grain along the
-/// long edge on each face with no change to their collision geometry.
-pub(in crate::landscape::render) fn structures(blocks: &[TerrainBlock]) -> Result<MeshData> {
-    let rounded = blocks
-        .iter()
-        .filter(|b| b.finish != BlockFinish::Plain)
-        .count();
+mod courses;
+#[cfg(test)]
+mod tests;
+mod timber;
+
+type Quad = [[f32; 2]; 4];
+
+struct Member {
+    base: Vec3,
+    x: Vec3,
+    z: Vec3,
+    size: [f32; 3],
+    cut: Cut,
+}
+
+impl Member {
+    fn new(b: &TerrainBlock, cut: Cut) -> Self {
+        let (s, c) = b.yaw.sin_cos();
+        Self {
+            base: b.base.into(),
+            x: Vec3::new(c, 0., s),
+            z: Vec3::new(-s, 0., c),
+            size: b.size,
+            cut,
+        }
+    }
+    fn variation(&self, i: u32) -> f32 {
+        2. * unit(self.cut.seed ^ i) - 1.
+    }
+}
+
+fn uv_at([[s, t], _, [s1, t1], _]: Quad, u: f32, v: f32) -> [f32; 2] {
+    [s + (s1 - s) * u, t + (t1 - t) * v]
+}
+
+fn vertex(mesh: &mut Buffer, p: Vec3, n: Vec3, grain: Vec3, uv: [f32; 2]) -> Result<()> {
+    let normal = n.normalize_or_zero();
+    let t = (grain - normal * normal.dot(grain)).normalize_or_zero();
+    mesh.vertices.push(PbrVertex::new(
+        p.to_array(),
+        normal.to_array(),
+        [t.x(), t.y(), t.z(), 1.],
+        uv,
+    )?);
+    Ok(())
+}
+
+fn cap(
+    mesh: &mut Buffer,
+    rim: &[Vec3],
+    centre: Vec3,
+    normal: Vec3,
+    axes: [Vec3; 2],
+    uv: Quad,
+) -> Result<()> {
+    let start = mesh.vertices.len() as u32;
+    let [x, y] = axes;
+    vertex(mesh, centre, normal, x, uv_at(uv, 0.5, 0.5))?;
+    let project = |d: Vec3, a: Vec3| (0.5 + 0.49 * d.dot(a) / a.dot(a)).clamp(0., 1.);
+    let flip = x.cross(y).dot(normal) < 0.;
+    for (i, p) in rim.iter().enumerate() {
+        let d = *p - centre;
+        let v = project(d, y);
+        vertex(
+            mesh,
+            *p,
+            normal,
+            x,
+            uv_at(uv, project(d, x), if flip { 1. - v } else { v }),
+        )?;
+        let j = (i + 1) % rim.len();
+        let a = start + 1 + i as u32;
+        let b = start + 1 + j as u32;
+        if d.cross(rim[j] - centre).dot(normal) > 0. {
+            mesh.indices.extend([start, a, b]);
+        } else {
+            mesh.indices.extend([start, b, a]);
+        }
+    }
+    Ok(())
+}
+
+/// One immutable surface and one draw, including the grain-aligned
+/// bevels and bindings. Only the nominal solid enters the motor.
+pub(in crate::landscape::render) fn structures(
+    blocks: &[TerrainBlock],
+    source: &textures::MaterialSource<'_>,
+) -> Result<MeshData> {
+    let kit = source.timber(blocks)?;
+    build(blocks, kit.as_ref())?.caster()
+}
+
+fn build(
+    blocks: &[TerrainBlock],
+    kit: Option<&crate::asset::terrain::timber::Kit>,
+) -> Result<Buffer> {
+    let [mut vertices, mut indices] = kit.map_or([0; 2], |k| k.assembly_size());
+    for b in blocks {
+        let (v, i) = match b.finish {
+            BlockFinish::Plain => (24, 36),
+            BlockFinish::Timber | BlockFinish::Masonry => (96, 324),
+            BlockFinish::Fieldstone => courses::CAPACITY,
+            _ => continue,
+        };
+        vertices += v;
+        indices += i;
+    }
     let mut mesh = Buffer {
-        vertices: Vec::with_capacity(blocks.len() * 24 + rounded * 72),
-        indices: Vec::with_capacity(blocks.len() * 36 + rounded * 288),
+        vertices: Vec::with_capacity(vertices),
+        indices: Vec::with_capacity(indices),
     };
-    for (block, uv) in blocks.iter().zip(textures::joinery::cuts(blocks)) {
+    for (block, cut) in blocks.iter().zip(textures::joinery::cuts(blocks)) {
+        let uv = cut.face;
         let corners = block.corners();
         let solid = block.top == [block.size[0], block.size[2]];
         let bevel = match block.finish {
             BlockFinish::Plain => 0.,
             BlockFinish::Timber => 0.006,
             BlockFinish::Masonry => 0.036,
+            BlockFinish::Fieldstone => {
+                courses::stone(&mut mesh, &Member::new(block, cut), block.top)?;
+                continue;
+            }
+            finish => {
+                let id = finish.timber_profile().ok_or("missing timber profile")?;
+                let profile = kit
+                    .and_then(|k| k.profile(id))
+                    .ok_or("missing timber kit entry")?;
+                timber::append(&mut mesh, &Member::new(block, cut), profile)?;
+                continue;
+            }
         };
         let radius = (block.size.iter().copied().fold(1., f32::min) * 0.085).min(bevel);
         for face in TerrainBlock::FACES {
@@ -40,7 +153,7 @@ pub(in crate::landscape::render) fn structures(blocks: &[TerrainBlock]) -> Resul
             mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|v| offset + v));
         }
     }
-    mesh.caster()
+    Ok(mesh)
 }
 
 /// Round the edges of the sawn boards and the stone courses. Project the
@@ -91,12 +204,7 @@ pub(super) fn occluders(rays: &mut Rays, blocks: &[TerrainBlock]) {
     for block in blocks {
         let corners = block.corners();
         let rgb = std::array::from_fn(|k| {
-            let v = f32::from(block.tint[k]) / 255.;
-            (if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }) * [0.65, 0.69, 0.78][k]
+            textures::joinery::diffuse(block.tint[k]) * [0.65, 0.69, 0.78][k]
         });
         for face in TerrainBlock::FACES {
             let [a, b, c, d] = face.map(|i| corners[i]);

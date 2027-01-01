@@ -169,7 +169,7 @@ impl Storm {
         (materials, handles, exposed): (
             &mut Materials,
             [MaterialHandle; 5],
-            [Option<MaterialHandle>; 2],
+            [Option<MaterialHandle>; 3],
         ),
     ) -> Result<()> {
         let (lens, moving) = camera;

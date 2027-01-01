@@ -110,14 +110,14 @@ impl TerrainBuild {
         })
     }
     pub fn attach(&mut self, root: &std::path::Path) -> io::Result<()> {
-        use sashiko_asset::terrain::GROUND_MAPS;
+        use sashiko_asset::terrain::ground_maps;
         let mut res = self.index.resources().clone();
         let mut images = std::collections::BTreeMap::new();
         let response = root.join("response.json");
         if response.try_exists()? {
             res.uptake = serde_json::from_slice(&std::fs::read(response)?)?;
         }
-        for key in GROUND_MAPS.into_iter().chain(["palette.json"]) {
+        for key in ground_maps(&res.scene).chain(["palette.json"]) {
             let path = root.join(key);
             if key == "palette.json" {
                 if !path.try_exists()? {

@@ -29,8 +29,8 @@ impl Seed {
     }
 }
 
-// Sink both ends into the graded approach. Even a 5 cm vertical lip
-// catches the walking capsule when climbing onto the span.
+// Keep the graded sill within one step of the tread. Even a 5 cm
+// vertical lip catches the walking capsule on the way up.
 pub const DECK: f32 = 0.142;
 pub const GULLY_LAYER: u64 = 7;
 
@@ -265,7 +265,7 @@ impl Valley {
         doc.layers[2].name = "草原の踏み跡".into();
         let trail = climb::grade(doc);
         // Follow the actual cut, including the spacing of the resolved
-        // spline. The worn margins extend beyond the shallow central rut.
+        // spline. The worn margins extend beyond the shallow central tread.
         let meadow = doc.layers[2]
             .strokes
             .iter()
@@ -289,30 +289,60 @@ impl Valley {
         for (id, &(knots, width)) in ["west", "east", "forest", "hamlet"].into_iter().zip(TRACKS) {
             let road = line(knots, width, 0.44);
             let path: Vec<_> = road.polyline().collect();
+            // Keep the cut wide enough to support the slope. Feet and
+            // hooves press a narrower strip, especially beyond the fork.
+            let shoulder = width * if id == "forest" { 0.64 } else { 0.76 };
             doc.scene.tracks.insert(
                 id.into(),
                 GroundTrack {
                     path: path.clone(),
-                    radius: width,
-                    cart: true,
+                    radius: shoulder,
+                    cart: false,
                 },
             );
             lanes.push(GrassStroke {
                 path,
-                radius: width * 0.72,
+                radius: shoulder * 0.76,
                 paint: GrassPaint::Exclude(true),
             });
             stroke(
                 &mut roads,
-                road,
+                road.clone(),
                 TerrainEffect::Road {
                     elevations: knots.iter().map(|p| p[2]).collect(),
                     grading: Some(sashiko_world_cook::terrain::RoadGrading {
                         cut_tangent: 0.46,
                         fill_tangent: 0.38,
                         reach_m: 21.,
+                        wheel_ruts: false,
                         ..Default::default()
                     }),
+                },
+            );
+            stroke(
+                &mut roads,
+                BrushPath {
+                    radius: shoulder * 0.72,
+                    ..road
+                },
+                TerrainEffect::Footpath { depth_m: 0.029 },
+            );
+        }
+        climb::turn_into_trail(&mut roads);
+        // Carry the tread almost flush across the full walking width.
+        // Stop the dirt at the first board. Do this before
+        // cutting the river so the landings cannot dam the channel.
+        for (a, b, height) in [
+            ([56.85, -1.9], [56.85, 1.9], DECK),
+            ([75.15, -1.9], [75.15, 1.9], DECK),
+            ([178., -49.2], [180., -49.2], climb::CROSSING[1]),
+            ([178., -68.8], [180., -68.8], climb::CROSSING[1]),
+        ] {
+            stroke(
+                &mut roads,
+                path(&[a, b], 2.85, 0.78),
+                TerrainEffect::Flatten {
+                    elevation: height - 0.012,
                 },
             );
         }
@@ -377,8 +407,22 @@ impl Valley {
         }
         relief::boulders(doc, land.surface(), &self.stream)?;
         stream::dress(doc, bed, &river)?;
+        // The bank tufts above deliberately reopen the shoreline. Clear
+        // the final swept width of each deck, including leaning blades.
+        if let Some(meadow) = &mut doc.scene.meadow {
+            for (path, radius) in [
+                ([[56.8, 0.], [75.2, 0.]], 2.12),
+                ([[179., -49.2], [179., -68.8]], 1.21),
+            ] {
+                meadow.strokes.push(GrassStroke {
+                    path: path.to_vec(),
+                    radius,
+                    paint: GrassPaint::Exclude(true),
+                });
+            }
+        }
         outcrops::dress(self, doc, bed)?;
-        structures::build(&mut doc.scene, bed)?;
+        structures::build(&mut doc.scene);
         doc.scene.cameras.extend(stations(land.surface())?);
         Ok(())
     }

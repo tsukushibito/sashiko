@@ -16,6 +16,9 @@ pub struct RoadGrading {
     /// Keep an existing ford's authored tread exactly inside the river
     /// stroke. Never extend the graded sides into the channel.
     pub authored_crossings: bool,
+    /// Cut paired wheel grooves into the detailed surface. Disable when
+    /// grading a walking bench and apply its narrower Footpath separately.
+    pub wheel_ruts: bool,
 }
 
 impl Default for RoadGrading {
@@ -26,6 +29,7 @@ impl Default for RoadGrading {
             end_scale: 1.85,
             reach_m: 48.,
             authored_crossings: false,
+            wheel_ruts: true,
         }
     }
 }

@@ -3,10 +3,11 @@
 use super::*;
 use crate::trail::{Mark, Trail, flat};
 use sashiko::landscape::render::decals::{self, Pigment, relief_tile, value_noise};
-use sashiko::terrain::{GrassPaint, GrassStroke, GroundTrack, Meadow};
+use sashiko::terrain::{BlockFinish, GrassPaint, GrassStroke, GroundTrack, Meadow};
 use sashiko_renderer_pbr::material::graph::decal::{Atlas, Projector};
 
 const EARTH: u8 = 4;
+mod crossing;
 
 fn fade(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
@@ -92,13 +93,7 @@ fn tread<'a>(mark: &Mark, lanes: impl Iterator<Item = &'a GroundTrack>) -> Tread
             let distance = delta.dot(delta) / lane.radius.powi(2);
             if distance < best {
                 best = distance;
-                let limit = if lane.cart {
-                    GroundTrack::wheel_offset(lane.radius)
-                } else {
-                    0.
-                };
-                let offset = delta.dot(side);
-                result.center = p + side * (offset - offset.clamp(-limit, limit));
+                result.center = p + side * delta.dot(side);
                 result.spread = (lane.radius / 0.7).min(1.);
             }
         }
@@ -151,6 +146,8 @@ pub(super) fn prepare(ground: &mut TerrainRuntime, trail: &Trail) -> Result<Atla
     for variant in 0..=EARTH {
         set.tiles.push(relief_tile(|x, y| pool(x, y, variant)));
     }
+    let crossing = crossing::Passage::from(trail);
+    crossing.soak(&mut set, &ground.scene.blocks)?;
     // Opposite directions have distinct IDs. At the bridge use the deck's
     // collision height, including the lateral offset of the footprint.
     let first_id = set.marks.len();
@@ -164,19 +161,28 @@ pub(super) fn prepare(ground: &mut TerrainRuntime, trail: &Trail) -> Result<Atla
             let p = [center.x(), center.z()];
             let feet = ground.feet(p)?;
             let bed = ground.detail.height(p).ok_or("hoof outside terrain")?;
-            let raised = feet.y() > bed + 0.07;
+            let deck = ground.scene.blocks.iter().any(|b| {
+                matches!(b.finish, BlockFinish::CrossPlank(_)) && crossing.supports(b, feet)
+            });
+            let raised = deck || feet.y() > bed + 0.07;
             let scale = 1. + 0.066 * (phase * 1.47).cos();
             set.marks.push(Projector {
                 center: feet.to_array(),
                 right: (right + ahead * (0.085 * side + 0.062 * phase.sin())).to_array(),
                 size: [0.47 * scale, 0.51 * scale],
                 half_depth: if raised { 0.068 } else { 0.19 },
-                receivers: if raised {
+                receivers: if deck {
+                    decals::STRUCTURES
+                } else if raised {
                     decals::STRUCTURES | decals::ROCK
                 } else {
                     decals::SOIL | decals::ROCK | decals::STRUCTURES
                 },
-                sequence: u16::try_from(set.marks.len() - first_id + 1)?,
+                sequence: if deck && direction < 0. {
+                    crossing.order(feet)
+                } else {
+                    u16::try_from(set.marks.len() - first_id + 1)?
+                },
                 tile: tile
                     + if raised {
                         EARTH
@@ -227,6 +233,7 @@ fn following(game: &Game) -> [f32; 2] {
 #[derive(Default)]
 pub(super) struct Reveal {
     interval: [f32; 2],
+    deck: [f32; 2],
 }
 
 impl Reveal {
@@ -241,7 +248,15 @@ impl Reveal {
 
     pub(super) fn update(&mut self, world: &mut TerrainRenderer, game: &Game) -> Result<()> {
         let (range, opacity) = self.sample(game);
-        world.decal_sequence(range, opacity)
+        world.decal_sequence(decals::SOIL | decals::ROCK, range, opacity)?;
+        if game.chapter != Chapter::Rain {
+            self.deck = if matches!(game.chapter, Chapter::Chase | Chapter::Hart) {
+                crossing::Passage::from(&game.trail).passed(game.foes[0].feet)
+            } else {
+                range
+            };
+        }
+        world.decal_sequence(decals::STRUCTURES, self.deck, opacity)
     }
 }
 
@@ -304,7 +319,6 @@ mod tests {
         assert!(print.spread < 1.);
         let road = GroundTrack {
             radius: 1.67,
-            cart: true,
             ..path
         };
         let deck = Mark {
@@ -313,7 +327,7 @@ mod tests {
         };
         let print = tread(&deck, std::iter::once(&road));
         assert_eq!(print.center.z(), deck.feet.z());
-        assert!((print.center.x() - GroundTrack::wheel_offset(road.radius)).abs() < 1e-5);
+        assert!(print.center.x().abs() < 1e-5);
         assert_eq!(print.spread, 1.);
         let off = Mark {
             feet: Vec3::new(2., 0., 1.),

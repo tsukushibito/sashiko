@@ -1,10 +1,11 @@
-//! Solid massing primitives for authored crossings and settlements.
-//! A single set of corners and faces is shared by drawing and collision.
+//! Structural envelopes for authored crossings and settlements. Shaping
+//! the exposed faces does not move the walking surface or open a rain seam.
 use super::*;
 use sashiko_math::Vec3;
 
-/// The finish determines the surface detail of a fixed structure. Both
-/// textured variants share the block palette and one opaque batch.
+/// The finish determines both the profile and the grain of a member.
+/// Shaped timber names a zero-based profile in the project's timber kit.
+/// Its nominal solid remains the proxy for contact and indirect lighting.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockFinish {
@@ -12,9 +13,33 @@ pub enum BlockFinish {
     Plain,
     Timber,
     Masonry,
+    /// Split with the grain along local Z. The upper face is walked on.
+    SplitPlank(u8),
+    /// A short floorboard laid across the deck, grain along local Z.
+    CrossPlank(u8),
+    /// A longitudinal beam or handrail along local X.
+    Log(u8),
+    /// Unequal limbs cradle a rail along local X.
+    ForkedPost(u8),
+    /// Individual rubble with a broken arris and a broad bearing face.
+    Fieldstone,
 }
 
 impl BlockFinish {
+    /// Rail centre above the end of the tenon, relative to the nominal height.
+    pub const FORK_SEAT: f32 = 0.71;
+    /// Diameter of the seated rail relative to the nominal trunk width.
+    pub const RAIL_RATIO: f32 = 0.50;
+
+    pub fn timber_profile(self) -> Option<u8> {
+        match self {
+            Self::SplitPlank(id) | Self::CrossPlank(id) | Self::Log(id) | Self::ForkedPost(id) => {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
     fn plain(&self) -> bool {
         *self == Self::Plain
     }
@@ -68,7 +93,21 @@ impl TerrainBlock {
             && self.size.iter().all(|s| (0.02..=64.).contains(s))
             && (0.02..=self.size[0]).contains(&self.top[0])
             && (0.02..=self.size[2]).contains(&self.top[1])
+            && self.valid_profile()
             && self.corners().iter().all(|p| grid.contains([p.x(), p.z()]))
+    }
+
+    fn valid_profile(&self) -> bool {
+        let [x, y, z] = self.size;
+        if self.finish.timber_profile().is_some() && self.top != [x, z] {
+            return false;
+        }
+        match self.finish {
+            BlockFinish::SplitPlank(_) | BlockFinish::CrossPlank(_) => z >= x && x >= y,
+            BlockFinish::Log(_) => x >= y.max(z),
+            BlockFinish::ForkedPost(_) => y >= 2. * x.max(z) && x.min(z) >= 0.5 * x.max(z),
+            _ => true,
+        }
     }
 }
 
@@ -85,6 +124,30 @@ mod tests {
             tint: [68, 73, 82],
             finish: BlockFinish::Plain,
         }
+    }
+    #[test]
+    fn profiles_reject_tapered_treads_and_horizontal_forks() {
+        use BlockFinish::*;
+        let mut member = TerrainBlock {
+            finish: CrossPlank(0),
+            size: [0.31, 0.106, 3.6],
+            ..roof()
+        };
+        assert!(!member.valid_profile());
+        member.top = [0.31, 3.6];
+        assert!(member.valid_profile());
+        member.finish = SplitPlank(1);
+        assert!(member.valid_profile());
+        let mut post = TerrainBlock {
+            finish: ForkedPost(2),
+            ..member
+        };
+        assert!(!post.valid_profile());
+        post.size = [0.16, 1.03, 0.16];
+        post.top = [0.16; 2];
+        assert!(post.valid_profile());
+        post.top[1] = 0.14;
+        assert!(!post.valid_profile());
     }
     #[test]
     fn tapered_faces_are_planar_and_outward() {

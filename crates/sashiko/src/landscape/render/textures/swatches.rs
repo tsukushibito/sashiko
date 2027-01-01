@@ -18,17 +18,16 @@ pub(super) fn mip_chain(desc: ImageDesc, mut bytes: Vec<u8>, srgb: bool) -> Vec<
         let first = bytes.len() - 4 * w * h;
         for y in (0..h).step_by(2) {
             for x in (0..w).step_by(2) {
-                for k in 0..3 {
+                for k in 0..4 {
                     let i = first + 4 * (x + y * w) + k;
                     let samples = [i, i + 4, i + 4 * w, i + 4 * w + 4].map(|j| f32::from(bytes[j]));
-                    let channel = if srgb {
+                    let channel = if srgb && k < 3 {
                         (samples.map(|v| v * v).iter().sum::<f32>() * 0.25).sqrt()
                     } else {
                         samples.iter().sum::<f32>() * 0.25
                     };
                     bytes.push(channel.round() as u8);
                 }
-                bytes.push(255);
             }
         }
         w /= 2;

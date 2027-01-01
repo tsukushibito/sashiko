@@ -1,4 +1,16 @@
 {
+  "rough_wood_diff_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_wood/rough_wood_diff_1k.jpg",
+    "abc46d8e3163d911220f4ec3a4043b68d2b0c6d750513f80871211acfefb2a98"
+  ],
+  "rough_wood_nor_gl_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_wood/rough_wood_nor_gl_1k.jpg",
+    "3d1c6f098b66d93e52071b41834dd14a424d8cd2f7c4130c62dc062acfa65011"
+  ],
+  "rough_wood_rough_1k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_wood/rough_wood_rough_1k.jpg",
+    "4e9ea9962a7e8b69057937e6723c4b0134b949c1ee5cdb5f3687a54113027b09"
+  ],
   "gravelly_sand.jpg": [
     "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_diff_1k.jpg",
     "bc1624594ce807f04eaa023f6f9df93ffefd20904570cd46ca302b954ef80eec"

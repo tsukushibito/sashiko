@@ -5,6 +5,8 @@ use sashiko::terrain::{GrassPaint, GrassStroke, RockMesh, RockPose};
 use sashiko_world_cook::terrain::TerrainEffect;
 use satoyama::valley::{DECK, FARMS, VIEWS, climb};
 
+mod decks;
+
 // On the long climbs the motor projects the requested step onto the
 // slope. Check actual forward progress and cross-track error independently.
 fn walk_lane(
@@ -447,6 +449,7 @@ pub(super) fn check(cook: &TerrainCook, ground: &mut Ground) -> Result<Value> {
         "grounded_rock_lods": grounded_rock_lods(ground)?,
         "connecting_lanes": lanes, "max_lane_deviation_m": drift,
         "hike": hike,
+        "decks":decks::inspect(ground)?,
         "crossing_lateral_error_m":crossing(ground)?,
     }))
 }

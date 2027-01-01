@@ -334,18 +334,18 @@ pub(super) fn dress(valley: &Valley, doc: &mut TerrainDocument, bed: &TerrainDet
             field.fragment(&mut rng, p, width, true)?;
         }
     }
-    // Small angular chips migrate from the bare bank onto the logging
-    // road. The two wheel lines carry less gravel than the centre.
+    // Chips fall from the bank. Most settle above the worn strip,
+    // with a few fans reaching across the path.
     for segment in forest.path.windows(2) {
         let [[x, z], [a, b]] = [segment[0], segment[1]];
         if !(122.0..=201.0).contains(&x) && !(264.0..=307.0).contains(&x) {
             continue;
         }
         let length = (a - x).hypot(b - z);
-        let offset = if rng.draw() < 0.3 {
-            0.
+        let offset = if rng.draw() < 0.19 {
+            rng.offset(0.92)
         } else {
-            rng.offset(0.45) + 1.68
+            rng.offset(0.56) + 1.59
         };
         for _ in 0..9 {
             let t = rng.draw();

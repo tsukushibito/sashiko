@@ -137,12 +137,12 @@ pub(super) fn grade(doc: &mut TerrainDocument) -> GrassStroke {
                     fill_tangent: 0.78,
                     reach_m: 7.,
                     end_scale: 1.12,
+                    wheel_ruts: false,
                     ..Default::default()
                 }),
             },
         );
-        // Reuse the cut and fill section, but replace both wheel lines
-        // with one continuous foot-worn strip edged by granitic sand.
+        // One continuous foot-worn strip edged by granitic sand.
         stroke(
             &mut trail,
             area.clone(),
@@ -167,6 +167,24 @@ pub(super) fn grade(doc: &mut TerrainDocument) -> GrassStroke {
     }
 }
 
+// Reconnect the path after the wider forest bench has been cut. People
+// round the inside of the turn instead of walking to the survey knot.
+pub(super) fn turn_into_trail(layer: &mut TerrainLayer) {
+    let bend = path(
+        &[[171.2, -20.5], [173.2, -22.5], [174.3, -24.9], [174., -29.]],
+        1.03,
+        0.54,
+    );
+    stroke(
+        layer,
+        bend.clone(),
+        TerrainEffect::Paint {
+            material: [6, 211, 0, 38],
+        },
+    );
+    stroke(layer, bend, TerrainEffect::Footpath { depth_m: 0.039 });
+}
+
 // Open swaths of talus below the eastern tor and on the sunny bank.
 // Leave islands of taller trees between them to frame the climb.
 pub(super) fn exposed([x, z]: [f32; 2]) -> bool {
@@ -189,7 +207,7 @@ pub(super) fn exposed([x, z]: [f32; 2]) -> bool {
 pub(super) fn verges(doc: &mut TerrainDocument) {
     let mut shoulders = TerrainLayer::new(10, "林道の側溝と崩積斜面");
     // The uphill ditch empties at the ends of the cuts. Keep a lip of
-    // gravel between it and the wheel ruts. Break at the switch in grade.
+    // gravel between it and the tread. Break at the switch in grade.
     for run in [
         &[
             [123., -3.],

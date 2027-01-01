@@ -1,0 +1,32 @@
+{
+  "name": "Satoyama Valley timber crossings",
+  "file": "timber.mesh",
+  "sha256": "5d28c6101b0b68194d3db27bf80e3c345c603cd276fcad07584ae71ec46679c1",
+  "sources": [
+    {
+      "role": "handrail and girder sections",
+      "reference": "Meshy, single view",
+      "meshy_task": "01a2d136-dd7d-7753-bfc8-20b0f77fa745",
+      "glb_sha256": "318442dded8c34ebe67f1410221040ae0be0cfc7425b67dfeadc9868f06674c8"
+    },
+    {
+      "role": "asymmetric fork",
+      "reference": "OpenAI ImageGen, four separate views",
+      "meshy_task": "01a2d143-1fc8-7505-b5b1-9c2e559f34e9",
+      "glb_sha256": "f64fbb83e3d52fb31f47d7727cbec5b369e9a9c99b1f4c5c80b8dc9abe4e2593"
+    },
+    {
+      "role": "cleft plank",
+      "reference": "OpenAI ImageGen, four separate views",
+      "meshy_task": "01a2d143-8489-75d9-a4f5-c425e95d0c15",
+      "glb_sha256": "0f10927df7b3060441445e5417893872dd431a79b5cf7af90f0bb415c2208796"
+    }
+  ],
+  "editing": "Blender 5.2.6 LTS. Metric fitting, reduction, open forks, hewn sills, tenons, blind mortises, variants, hemp ties, visible peg ends and grain coordinates.",
+  "surface": "Poly Haven rough_wood, existing Satoyama sugi and stone, procedural grain, end cuts and cordage. See terrain-sources.json and vegetation-sources.json.",
+  "authoring": {
+    "file": "Parts.blend",
+    "sha256": "816acf6a36740234b42ead0b3d6785e35c64cf932f5786402c70f91304133d98",
+    "exporter": "export.py"
+  }
+}

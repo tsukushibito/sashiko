@@ -55,6 +55,15 @@ def write_map(out, key, image):
             image = image.resize(tuple(max(1, n // 2) for n in image.size), Image.Resampling.BOX)
 
 
+def woodgrain(cache, out):
+    # Single raw board, no nails or plank seams. The grain in the scan runs
+    # down the image. Rotate the GL normal into along/across-grain axes.
+    grey = Image.open(cache / "rough_wood_diff_1k.jpg").convert("L")
+    x, y, _ = Image.open(cache / "rough_wood_nor_gl_1k.jpg").convert("RGB").split()
+    rough = Image.open(cache / "rough_wood_rough_1k.jpg").convert("L")
+    write_map(out, "woodgrain", Image.merge("RGBA", (grey, y.point(lambda v: 255 - v), x, rough)))
+
+
 def cedar(cache, out):
     # Use the production vegetation cooker. It verifies its own LFS inputs.
     tree = cache / "cedar"
@@ -148,6 +157,7 @@ def main():
     texture(cache, out, "trail", "gravelly_sand")
     texture(cache, out, "stone", "cliff_side")
     texture(cache, out, "stone_n", "cliff_side-normal")
+    woodgrain(cache, out)
     texture(cache, out, "wood_n", "forrest_ground_03-normal")
     texture(cache, out, "rock", "namaqualand_boulder_02_diff_1k")
     texture(cache, out, "leaves", "wild_rooibos_bush_diff_1k", "wild_rooibos_bush-alpha.jpg")

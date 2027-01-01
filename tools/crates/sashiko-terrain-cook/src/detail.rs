@@ -151,9 +151,14 @@ impl TerrainDocument {
                     if matches!(s.effect, Road { .. } | Lower { .. } | Footpath { .. })
                         && path.project(center, pad).is_some()
                     {
-                        // The visible edge of a shallow sheet is a geometric
-                        // contour. Reserve the finest spacing for shorelines.
-                        if matches!(s.effect, Lower { .. } | Footpath { .. }) {
+                        // A broad tread can share the graded road mesh if it
+                        // spans four intervals and each feathered edge spans
+                        // one. Keep narrow trails and waterlines fine.
+                        let step = g.spacing() * 0.25;
+                        let fine_tread = matches!(s.effect, Footpath { .. })
+                            && (s.area.radius < 2. * step
+                                || s.area.radius * (1. - s.area.core) < step);
+                        if matches!(s.effect, Lower { .. }) || fine_tread {
                             return DetailLevel::Eighth;
                         }
                         resolution = DetailLevel::Quarter;
@@ -209,6 +214,9 @@ impl TerrainDocument {
                             state.protection = mix(state.protection, value, hit.weight);
                             continue;
                         }
+                        Road {
+                            grading: Some(g), ..
+                        } if !g.wheel_ruts => Track::default(),
                         Road { .. } => wheels(hit, s.area.radius, [broad, grain]),
                         Footpath { depth_m } => {
                             let across = (hit.distance / s.area.radius).clamp(0., 1.);

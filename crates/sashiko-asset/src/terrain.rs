@@ -8,6 +8,9 @@ use std::{io, path::Path, sync::Arc};
 const VERSION: u32 = 5;
 pub mod atlas;
 pub mod formations;
+#[cfg(test)]
+mod tests;
+pub mod timber;
 use formations::Formations;
 use sashiko_terrain::{HydrologyMap, PoolNetwork, TerrainDetail};
 
@@ -58,6 +61,21 @@ pub const GROUND_MAPS: [&str; 12] = [
     "specular.hdr16",
     "brdf.hdr16",
 ];
+
+/// The scan and matching profiles are only needed for shaped timber.
+pub fn ground_maps(
+    scene: &sashiko_terrain::TerrainLayout,
+) -> impl Iterator<Item = &'static str> + use<> {
+    let timber = scene
+        .blocks
+        .iter()
+        .any(|b| b.finish.timber_profile().is_some());
+    GROUND_MAPS
+        .into_iter()
+        .chain(timber.then_some("woodgrain.rgba"))
+        .chain(timber.then_some(timber::FILE))
+}
+
 fn validate_map(name: &str, data: &[u8]) -> io::Result<()> {
     let bytes = match name {
         "brdf.hdr16" => 128 * 128 * 8,
@@ -66,7 +84,7 @@ fn validate_map(name: &str, data: &[u8]) -> io::Result<()> {
         _ => {
             let (w, h, m): (usize, usize, usize) = match name {
                 "sward.rgba" | "sward_relief.rgba" => (6144, 4096, 7),
-                "stone.rgba" | "stone_n.rgba" => (1024, 1024, 11),
+                "stone.rgba" | "stone_n.rgba" | "woodgrain.rgba" => (1024, 1024, 11),
                 _ => (2048, 2048, 12),
             };
             let header = [w, h, m].map(|v| (v as u32).to_le_bytes());
@@ -177,7 +195,12 @@ impl TerrainIndex {
             store.load(b)?;
         }
         for (name, b) in &self.resources.maps {
-            validate_map(name, &store.load(b)?)?;
+            let bytes = store.load(b)?;
+            if name == timber::FILE {
+                timber::Kit::read(&bytes, &self.resources.scene.blocks)?;
+            } else {
+                validate_map(name, &bytes)?;
+            }
         }
         Ok(())
     }
@@ -208,17 +231,18 @@ impl TerrainIndex {
         self.resources.scene.validate(self.grid).map_err(invalid)?;
         sashiko_terrain::GroundMaterial::validate(&self.resources.palette).map_err(invalid)?;
         let count = (self.grid.cells() + 1).pow(2) as u64;
-        if !self.resources.maps.is_empty()
-            && (GROUND_MAPS
-                .iter()
-                .any(|name| !self.resources.maps.contains_key(*name))
-                || self
-                    .resources
-                    .maps
-                    .keys()
-                    .any(|k| !GROUND_MAPS.contains(&k.as_str())))
-        {
-            return Err(invalid("incomplete ground material catalog"));
+        if !self.resources.maps.is_empty() {
+            let required = ground_maps(&self.resources.scene);
+            let mut count = 0;
+            for key in required {
+                if !self.resources.maps.contains_key(key) {
+                    return Err(invalid("incomplete ground material catalog"));
+                }
+                count += 1;
+            }
+            if count != self.resources.maps.len() {
+                return Err(invalid("unexpected ground material"));
+            }
         }
         if self.version != VERSION
             || self.resources.detail.len() != self.grid.tile_count()
