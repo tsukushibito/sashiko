@@ -41,7 +41,13 @@ Windows x64 で[ゲームの手順](../../examples/rainbound-hart/README.md#ソ�
 [林道、二つの橋、岩峰を含む谷](world.md#satoyama-valley)を生成した。
 配布用の地形の版は `17dcdf4779d2ec485a2d6b1d924213da25a49303d7d741c889572594febf597f`。
 `cargo sashiko --project examples/rainbound-hart package --assets $assets --output "$taskRun/Windows"`
-の一覧にある 1,410 ファイルの SHA-256 が一致した。以降はそのフォルダーで実行できる。
+の一覧にある 1,412 ファイルの SHA-256 が一致した。以降はそのフォルダーで実行できる。
+
+橋の撮影と速度・メモリの計測には、共通シェーダーに第 2 UV 用のスキニングが加わる前の
+配布データ（1,410 ファイル）を使用した。`c63e0e74b` の変更を取り込んだ後に
+`cargo xtask shaders cook` で各 API の 276 モジュールを準備し、同じ入力で谷を再生成した。
+このときの配布データの差は実行ファイルの更新と、各 API の `skin_uv1.comp` の追加。
+地形の版、既存の素材、`--check` と `--trek --check` の結果は一致した。
 
 | 操作 | 浄化 | 結末 | 集落に帰還 |
 | --- | ---: | ---: | ---: |
@@ -169,8 +175,9 @@ SHA-256（先頭 `5d28c6101b0b`）だった。
 RGBA8 の合計は 67,080,192 バイト（63.97 MiB）。転送領域や GPU のアラインメントは含まない。
 `cargo xtask shaders materials --project terrain --verify` で Vulkan 268、D3D12 264 ステージを照合した。
 
-D3D12 と Vulkan の両方を有効にした `sashiko` のライブラリ試験で 188 件、
-`sashiko-asset`、`sashiko-terrain`、`sashiko-terrain-cook`、`sashiko-world-cook` の合計で 148 件が成功した。
+D3D12 と Vulkan の両方を有効にした `sashiko` のライブラリ試験で 189 件、
+`sashiko-asset`、`sashiko-terrain`、`sashiko-terrain-cook`、`sashiko-world-cook` で
+ライブラリ試験 143 件と配布形式の試験 7 件が成功した。
 `terrain-lab` では 52 件が成功。樹冠の原本を必要とする 2 件は通常の試験から除外している。
 本編と Terrain Lab は `native` と `native,development-validation` の両方で release 版を確認した。
 Terrain Lab は `material-diagnostics` の試験にも通った。
@@ -201,14 +208,16 @@ D3D12 と Vulkan のそれぞれで `native,development-validation` を有効に
 Windows 版で `--shots <新しいフォルダー> --mute` を実行し、`--vulkan` の有無で比較した。
 1,280 × 720 の操作表示を含む 20 枚をそれぞれ保存した。この撮影モードは途中の描画を間引く。
 両方とも 8,153 更新、1,566 画面、雨の接触 3,380 回で完了した。
-20 組で 8 bit RGB 成分の平均絶対差は 0.113〜0.706。中央値は 0.329 だった。
+20 組で 8 bit RGB 成分の平均絶対差は 0.139〜0.743。中央値は 0.304 だった。
+同じ API どうしで上記の共通シェーダー追加前後の画像を比べた平均絶対差は、
+D3D12 が 0.010〜0.217、Vulkan が 0.008〜0.120。木橋の入口ではそれぞれ 0.124、0.019 だった。
 
-里の木橋の入口 `06-Crossing-03852.png` の RGB 成分の平均絶対差は 0.460 / 255。
+里の木橋の入口 `06-Crossing-03852.png` の RGB 成分の平均絶対差は 0.538 / 255。
 `cargo sashiko qa diff` に `--channel-tolerance 2` を指定した厳密な比較では不一致だった。
-少なくとも 1 成分の差が 2 を超えたのは画面全体で 44,059 / 921,600 画素（4.78%）。
+少なくとも 1 成分の差が 2 を超えたのは画面全体で 44,132 / 921,600 画素（4.79%）。
 差分画像では川と岸に差が集中し、最大差は画面左の (105, 290) で 184。
 中央の通路付近 (467, 430) から 207 × 180 px では 24 / 37,260 画素（0.064%）、最大差 7 だった。
-参考に、同じ D3D12 で橋の変更前（3,858 回目）と現在（3,852 回目）を比べると全画面の平均絶対差は 24.946 / 255。
+参考に、同じ D3D12 で橋の変更前（3,858 回目）と現在（3,852 回目）を比べると全画面の平均絶対差は 24.944 / 255。
 
 #### 三人称での提示間隔
 
