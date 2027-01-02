@@ -18,10 +18,17 @@ Windows と wasm32 で 240 tick の記録と途中保存した 140,114 バイト
 2027-01-02、Windows x86-64、Core i5-14600KF、Rust 1.99.0、release。
 [表示用の布](../design/physics.md#cloth)は 60 Hz で 130 点、体 12 個を 1 スレッドで 0.1 ms 未満にするのが目標。
 [定常時の試験](../../crates/sashiko-physics/tests/steady_state.rs)で、13 点 × 10 段の筒、両端の半径が違うカプセル 12 個のうち 2 個の下端を前後 7.5 cm、1 Hz で動かした。
-風速 5 m/s、4 分割、辺の途中の検査なし。30 tick の予備計算後、1,200 回の `step` は中央値 **69.2 µs**、p95 **78.7 µs**。位置と速度を別々に並べ、制約の順序を読み込み時に決めた。布全体の移動範囲で離れた体を除く前は同じ条件で 74.9 / 86.2 µs。変更前の 1 試行と変更後の最終試行を比べた。ほかの作業の影響を含む。
-補間まで含む Rust ヒープ操作は 4 種とも 0 回。時間に骨、描画、下記の 3 試料を同時に動かす費用は含まない。
+風速 5 m/s、4 分割、辺の途中の検査なし。30 tick なじませ、1,200 回の `step` の中央値と p95 を求めた。表は各 7 試行の中央値。時間に骨と描画は含まない。
 
-[Physics Lab](../../verification/scenes/physics/README.md#cloth) では 1 tick を 8 分割し、辺の検査間隔を 55 mm にした。粒子半径は骨を使う袖が 13 mm、細かい袖と裾が 9 mm。
+| 条件 | 中央値 | p95 |
+|---|---:|---:|
+| 130 点、背面制限と長さの追従を両方切る、変形の慣性 1 | 64.9 µs | 82.4 µs |
+| 8 列 × 4 段、両方有効、変形の慣性 0.65、体なし、幅と法線を動かす | 10.7 µs | 11.0 µs |
+
+両条件とも定常時の Rust ヒープ操作は 4 種とも 0 回。130 点では補間も含めて数えた。
+変形の慣性を独立させた前後で、布のモジュールと同じ試験の 130 点の部分を `rustc -O` でビルドし、論理 CPU 2 に固定して実行順を交互に変えた。60 組の中央値は変更前 68.9 / 78.1 µs、変更後 68.7 / 78.1 µs（中央値 / p95）。別に同じ入力で 1,200 tick の全点の位置がビット単位で一致した。
+
+[Physics Lab](../../verification/scenes/physics/README.md#cloth) の袖と筒状の裾では 1 tick を 8 分割し、辺の検査間隔を 55 mm にした。粒子半径は骨を使う袖が 13 mm、細かい袖と裾が 9 mm。
 6 動作に無風、5 / 15 m/s の定常風と同じ最大風速の突風を組み合わせた 30 条件で、初期姿勢から 240 tick 目まで毎回、次の値を調べた。
 
 | 測定対象 | 結果 |
@@ -36,12 +43,18 @@ D3D12 と Vulkan で 1440 × 810 の画像を確認した。水平な腕では�
 両 API で `capture,development-validation` を有効にし、急停止の 60〜67 tick を表示した。Vulkan のコア・同期検証と D3D12 のデバッグ層・GPU ベース検証が有効で、終了時まで警告・エラーなし。
 別途 `desktop,memory-profiling` で 36 tick 目から 85 枚表示し、最初の 20 枚を除いた。両 API とも Rust ヒープ 4 種、VMA ホスト 3 種、計測対象のネイティブ資源の作成・破棄とメモリ・記述子の確保・解放は各 0 回。再利用のリセットは D3D12 が 260 回、Vulkan が 325 回。撮影とドライバー内部は含まない。
 
-[単体試験](../../crates/sashiko-physics/tests/cloth.rs)ではつり下げた布の伸びを 2、4、8 分割で理論値の 3 % 以内、振り子の周期を 2 tick 以内で照合し、10,000 tick の粒子位置をビット単位で比較した。次は CPU の再現手順。実機の撮影には [Lab の手順](../../verification/scenes/physics/README.md#cloth)を使う。
+開脚では短い裾を 32 点、4 分割、体との接触なしで 240 tick 動かした。風速 5 m/s で目標の接平面より内側に入った最大深さは、中央の裾で 201.00839 mm、背面の深さ 0 と長さの追従を使う右の裾で 0.00002 mm。各粒子での値で、面全体の保証はない。
+
+後半は脚を前後に振る。無風で 130 tick 目までに裾が接平面から外へ離れた最大距離は、変形の慣性 0、0.65、1 の順に 17.6、70.7、106.3 mm。引いた脚から裾が遅れつつ、脚の形も残る 0.65 を選んだ。D3D12 と Vulkan で確認した。
+
+[単体試験](../../crates/sashiko-physics/tests/cloth.rs)ではつり下げた布の伸びを 2、4、8 分割で理論値の 3 % 以内、振り子の周期を 2 tick 以内で照合した。0.3 秒で幅を 1.4 倍にしたときの追従、動く面での静止と離脱、急停止、法線不正時の状態保持も調べた。両機能の有無それぞれで 10,000 tick の粒子位置をビット単位で比較した。次は CPU の再現手順。実機の撮影には [Lab の手順](../../verification/scenes/physics/README.md#cloth)を使う。
 
 ```powershell
 cargo test --locked --release -p sashiko-physics --test cloth --test steady_state
 cargo test --locked --release -p sashiko --features physics --lib garment
 cargo build --locked --release -p physics-lab
+target/release/physics-lab.exe --scene cloth --motion stance --wind 5 --ticks 240
+target/release/physics-lab.exe --scene cloth --motion stance --wind 0 --ticks 130
 foreach ($motion in 'lift','swing','bend','stop','turn','teleport') {
     foreach ($wind in 0,5,15) {
         $options = @('--scene','cloth','--motion',$motion,'--wind',$wind,'--ticks',240)

@@ -114,6 +114,7 @@ mod tests {
         let asset = ClothAsset::strip(
             &p.map(|rest| Particle {
                 rest,
+                backstop: None,
                 max_distance: 1.,
             }),
             2,

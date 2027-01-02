@@ -54,7 +54,12 @@ cargo sashiko --project verification/scenes/physics run -- --scene rain --frames
 | D | `--motion stop` | 3.6 m/s で走り、60 tick で止まった後の揺れ |
 | T | `--motion turn` | 30 tick で 180 度回った後のねじれ |
 | P | `--motion teleport` | 60 tick の転送時に前の位置から引きずらないこと |
+| A | `--motion stance` | 脚を広げて閉じるときの短い裾と目標面 |
 | W、G | `--wind 0`、`--wind 5`、`--wind 15` と `--gusts` | 風速（m/s）を切り替える。突風は指定値の 35〜100 % で変動する |
+
+開脚では 8 列 × 4 段の裾を 4 分割で計算します。左の橙色が目標面です。中央は背面制限と長さの追従を両方切った裾で、目標面を格子で重ねます。右は両方を有効にし、背面の深さを 0、変形の慣性を 0.65 にした裾です。どちらも脚のカプセルは表示と計測だけに使います。
+
+初めの 2 秒で脚を開いて閉じ、次の 2 秒で走るように脚を振ります。風速 5 m/s の 60 tick 目で裾の幅、無風の 130 tick 目で引いた脚に対する裾の遅れを比べられます。`peak_behind_mm` は各粒子が目標の接平面より内側に入った最大深さ、`peak_hem_gap_mm` は最下段の粒子が面から外側に離れた最大距離です。
 
 動作を選ぶと先頭から再生し、風の切り替えでは再生を続けます。Space、→、S、R と視点操作は剛体と共通です。
 ウィンドウなしでも同じ動作を指定できます。[粒子と面のめり込み、伸び、停止後の動き](../../../docs/verification/physics.md#cloth)を出力します。
@@ -63,6 +68,7 @@ cargo sashiko --project verification/scenes/physics run -- --scene rain --frames
 cargo run --locked --release -p physics-lab -- --scene cloth --motion stop --ticks 240
 cargo build --locked --release -p physics-lab --features capture
 & ./xtask/verify/exclusive_work.ps1 -Issue (Split-Path -Leaf $taskRun) -Work {
+    target/release/physics-lab.exe --scene cloth --motion stance --wind 5 --ticks 60 --shot "$taskRun/stance.png"
     target/release/physics-lab.exe --scene cloth --motion bend --ticks 120 --shot "$taskRun/bend.png"
     target/release/physics-lab.exe --scene cloth --motion lift --wind 15 --gusts --vulkan --frames 5 --stride 20 --shot "$taskRun/gust"
 }

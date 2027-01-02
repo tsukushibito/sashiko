@@ -23,6 +23,7 @@ fn cloth() {
         let (s, c) = (std::f32::consts::TAU * (i % 13) as f32 / 13.).sin_cos();
         Particle {
             rest: Vec3::new(0.18 * c, -0.055 * (i / 13) as f32, 0.18 * s),
+            backstop: None,
             max_distance: if i < 13 { 0. } else { 0.3 },
         }
     });
@@ -44,6 +45,7 @@ fn cloth() {
     let step = Step {
         targets: &targets,
         root: Pose3::IDENTITY,
+        normals: None,
         previous: &body,
         current: &body,
         ground: Some(-0.7),
@@ -79,6 +81,62 @@ fn cloth() {
     report("cloth 130 particles, 12 capsules, 4 substeps", &mut times);
 }
 
+fn cloth_strip() {
+    use sashiko_physics::cloth::{Cloth, ClothAsset, Fabric, Particle, Settings, Step};
+    let points = std::array::from_fn::<_, 32, _>(|i| Particle {
+        rest: Vec3::new((i % 8) as f32 * 0.06, -0.09 * (i / 8) as f32, 0.),
+        max_distance: if i < 8 { 0. } else { 0.2 },
+        backstop: Some(0.005),
+    });
+    let asset = ClothAsset::strip(&points, 8, Fabric::default()).unwrap();
+    let mut cloth = Cloth::new(
+        asset,
+        Settings {
+            follow_target_lengths: true,
+            deformation_inertia: 0.65,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    let rest = points.map(|p| p.rest);
+    let step = Step {
+        targets: &rest,
+        normals: Some(&[Vec3::Z; 32]),
+        root: Pose3::IDENTITY,
+        previous: &[],
+        current: &[],
+        ground: None,
+        gravity: -Vec3::Y * 9.81,
+        wind: -Vec3::Z * 5.,
+        seconds: 1. / 60.,
+    };
+    cloth.settle(step, 30).unwrap();
+    let mut times = [std::time::Duration::ZERO; 1200];
+    let before = HeapSnapshot::now();
+    for (frame, t) in times.iter_mut().enumerate() {
+        let angle = frame as f32 * std::f32::consts::TAU / 120.;
+        let targets = rest.map(|p| p + Vec3::X * ((p.x() - 0.21) * 0.2 * (1. - angle.cos())));
+        let (s, c) = (angle.sin() * 0.2).sin_cos();
+        let normals = [Vec3::new(s, 0., c); 32];
+        let start = std::time::Instant::now();
+        cloth
+            .step(Step {
+                targets: &targets,
+                normals: Some(&normals),
+                ..step
+            })
+            .unwrap();
+        *t = start.elapsed();
+        std::hint::black_box(cloth.positions());
+    }
+    let cost = HeapSnapshot::now().since(before);
+    assert!(cost.is_allocation_free(), "{cost:?}");
+    report(
+        "cloth 32 particles, backstop + target lengths, 4 substeps",
+        &mut times,
+    );
+}
+
 fn main() {
     if std::env::args_os().any(|arg| arg == "--list") {
         println!("steady_state: test");
@@ -88,6 +146,7 @@ fn main() {
         return;
     }
     cloth();
+    cloth_strip();
     fixed_walk();
     prepared_tiles_and_slot_reuse();
     #[cfg(not(target_arch = "wasm32"))]

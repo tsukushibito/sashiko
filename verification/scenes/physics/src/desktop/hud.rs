@@ -244,7 +244,11 @@ impl Hud {
                 28.,
                 y + 14.,
                 18.,
-                "袖   12 骨                袖   182 点                裾   160 点",
+                if action.motion == crate::cloth::Motion::Stance {
+                    "目標面              裾   制限なし              裾   背面制限と長さ追従"
+                } else {
+                    "袖   12 骨                袖   182 点                裾   160 点"
+                },
             );
             self.value(
                 v,
@@ -265,7 +269,7 @@ impl Hud {
                 ),
             );
             self.rect(28., y + 52., self.width - 56., 1., DIM);
-            self.text(v,28.,y+66.,15.,"L   上げ下げ       F   振る       B   肘を曲げる       D   急停止       T   反転       P   転送           SPACE   再生・停止       →   コマ送り       R   リセット");
+            self.text(v,28.,y+66.,15.,"L   上げ下げ       F   振る       B   肘を曲げる       D   急停止       T   反転       P   転送       A   開脚       SPACE   再生・停止       →   コマ送り       R   リセット");
             frame.draw_overlay(&self.layers)?;
             return Ok(());
         }

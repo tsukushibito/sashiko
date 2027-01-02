@@ -153,7 +153,7 @@ impl Stage {
             ..Default::default()
         });
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 7,
+            meshes: 10,
             retired_mesh_versions: 0,
         })?;
         let mut materials = Materials::default();

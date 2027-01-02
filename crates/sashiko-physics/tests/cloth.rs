@@ -7,6 +7,7 @@ fn tick(targets: &[Vec3]) -> Step<'_> {
     Step {
         targets,
         root: Pose3::IDENTITY,
+        normals: None,
         previous: &[],
         current: &[],
         ground: None,
@@ -19,10 +20,12 @@ fn line(pin: bool, settings: Settings) -> Cloth {
     let p = [
         Particle {
             rest: Vec3::ZERO,
+            backstop: None,
             max_distance: if pin { 0. } else { 10. },
         },
         Particle {
             rest: -Vec3::Y * 0.5,
+            backstop: None,
             max_distance: 10.,
         },
     ];
@@ -55,6 +58,7 @@ fn hanging_strip_and_substep_compliance() {
     let asset = ClothAsset::strip(
         &p.map(|rest| Particle {
             rest,
+            backstop: None,
             max_distance: -rest.y(),
         }),
         2,
@@ -119,6 +123,7 @@ fn pendulum_period_and_free_fall() {
 fn sudden_stop_and_interpolation() {
     let particles = std::array::from_fn::<_, 8, _>(|i| Particle {
         rest: -Vec3::Y * (i as f32 * 0.08),
+        backstop: None,
         max_distance: if i == 0 { 0. } else { 2. },
     });
     let mut c = Cloth::new(
@@ -173,6 +178,7 @@ fn fast_limb_and_smooth_initial_recovery() {
     let body = [Capsule::sphere(Vec3::ZERO, 0.08)];
     for t in 1..=12 {
         c.step(Step {
+            normals: None,
             previous: &body,
             current: &body,
             gravity: Vec3::ZERO,
@@ -197,6 +203,7 @@ fn friction_holds_a_strip_on_the_body() {
     let asset = ClothAsset::strip(
         &p.map(|rest| Particle {
             rest,
+            backstop: None,
             max_distance: 1.,
         }),
         2,
@@ -219,6 +226,7 @@ fn friction_holds_a_strip_on_the_body() {
     let mut c = Cloth::new(asset, Settings::default()).unwrap();
     for _ in 0..90 {
         c.step(Step {
+            normals: None,
             previous: &body,
             current: &body,
             gravity: Vec3::new(-9.81, -2., 0.),
@@ -269,6 +277,7 @@ fn finite_triangles_and_translation_relative_air() {
     let p = [Vec3::ZERO, Vec3::X, -Vec3::Y, Vec3::X - Vec3::Y];
     let points = p.map(|rest| Particle {
         rest,
+        backstop: None,
         max_distance: 1.,
     });
     assert!(ClothAsset::tube(&points, 2, Fabric::default()).is_err());
@@ -387,5 +396,306 @@ fn deterministic_rejection_reset_and_teleport() {
         })
         .unwrap();
         assert_eq!(c.positions(), q);
+    }
+}
+
+fn skirt(
+    backstop: Option<f32>,
+    follow_target_lengths: bool,
+    deformation_inertia: f32,
+) -> (Cloth, [Vec3; 12]) {
+    let rest =
+        std::array::from_fn(|i| Vec3::new((i % 4) as f32 * 0.1 - 0.15, -0.12 * (i / 4) as f32, 0.));
+    let particles = rest.map(|p| Particle {
+        rest: p,
+        max_distance: if p.y() == 0. { 0. } else { 0.3 },
+        backstop,
+    });
+    let asset = ClothAsset::strip(&particles, 4, Fabric::default()).unwrap();
+    (
+        Cloth::new(
+            asset,
+            Settings {
+                follow_target_lengths,
+                deformation_inertia,
+                ..Settings::default()
+            },
+        )
+        .unwrap(),
+        rest,
+    )
+}
+
+#[test]
+fn backstop_moves_turns_holds_and_releases() {
+    let (mut cloth, rest) = skirt(Some(0.008), false, 1.);
+    let mut resting = rest;
+    for frame in 0..360 {
+        let angle = (frame.min(90) as f32 / 90.) * 1.3;
+        let (s, c) = angle.sin_cos();
+        let n = Vec3::new(s, 0., c);
+        let targets =
+            rest.map(|p| Vec3::new(c, 0., -s) * p.x() + Vec3::Y * p.y() + Vec3::X * (0.1 * angle));
+        cloth
+            .step(Step {
+                normals: Some(&[n; 12]),
+                wind: n * if frame < 330 { -6. } else { 6. },
+                ..tick(&targets)
+            })
+            .unwrap();
+        for (i, &p) in cloth.positions().iter().enumerate() {
+            let gap = (p - targets[i]).dot(n);
+            assert!(gap >= -0.008001, "{frame}/{i}: {gap}");
+            if frame == 240 {
+                resting[i] = p;
+                if i >= 4 {
+                    assert!(gap < -0.00799, "{i}: {gap}");
+                }
+            }
+            if (241..330).contains(&frame) {
+                assert!(
+                    p.distance_squared(resting[i]) < 1e-10,
+                    "{frame}/{i}: {p:?} {:?}",
+                    resting[i]
+                );
+            }
+            if frame == 359 && i >= 8 {
+                assert!(gap > 0.06, "{gap}");
+            }
+        }
+    }
+}
+
+#[test]
+fn widening_without_forces_only_follows_when_enabled() {
+    for follow in [false, true] {
+        let (mut cloth, rest) = skirt(None, follow, 0.);
+        for frame in 1..=36 {
+            let width = 1. + 0.4 * frame.min(18) as f32 / 18.;
+            let targets = rest.map(|p| Vec3::new(p.x() * width, p.y(), 0.));
+            cloth
+                .step(Step {
+                    gravity: Vec3::ZERO,
+                    ..tick(&targets)
+                })
+                .unwrap();
+            let hem = cloth.positions()[11] - cloth.positions()[8];
+            if follow {
+                for (p, target) in cloth.positions().iter().zip(targets) {
+                    assert!(
+                        p.distance_squared(target) < 1e-10,
+                        "{frame}: {p:?} {target:?}"
+                    );
+                }
+            } else if frame == 36 {
+                assert!(hem.length() < 0.31);
+            }
+        }
+    }
+}
+
+#[test]
+fn deformation_inertia_allows_lag_without_retracting_the_widened_hem() {
+    let [carried, partial, free] = [0., 0.5, 1.].map(|share| {
+        let (mut cloth, rest) = skirt(Some(0.), true, share);
+        // Widen as the surface recedes. Match its air velocity so a fully
+        // carried panel sees no normal drag.
+        for frame in 1..=18 {
+            let t = frame as f32 / 18.;
+            let targets = rest.map(|p| p + Vec3::X * (0.4 * p.x() * t) - Vec3::Z * (0.09 * t));
+            cloth
+                .step(Step {
+                    gravity: Vec3::ZERO,
+                    normals: Some(&[Vec3::Z; 12]),
+                    wind: -Vec3::Z * 0.3,
+                    ..tick(&targets)
+                })
+                .unwrap();
+            let p = cloth.positions();
+            assert!(p.iter().zip(targets).all(|(x, q)| x.z() >= q.z() - 1e-6));
+            assert!((p[11] - p[8]).length() > 0.3 * (1. + 0.4 * t) * 0.99);
+        }
+        let p = cloth.positions();
+        0.09 + (p[8].z() + p[11].z()) * 0.5
+    });
+    assert!(carried.abs() < 1e-5);
+    assert!(
+        carried < partial && partial < free && free > 0.001,
+        "{carried}, {partial}, {free}"
+    );
+}
+
+#[test]
+fn deformation_inertia_is_independent_of_lengths_and_root_motion() {
+    assert_eq!(Settings::default().deformation_inertia, 1.);
+    let rest = [Vec3::ZERO, -Vec3::Y * 0.5];
+    let points = rest.map(|rest| Particle {
+        rest,
+        backstop: None,
+        max_distance: 1.,
+    });
+    let asset = ClothAsset::chain(&points, 0.05, Fabric::default()).unwrap();
+    for share in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+        assert!(matches!(
+            Cloth::new(
+                asset.clone(),
+                Settings {
+                    deformation_inertia: share,
+                    ..Default::default()
+                }
+            ),
+            Err(Error::Input)
+        ));
+    }
+    // A root translation plus an equal pose offset along the ribbon.
+    let root = Pose3::from_translation(Vec3::Y * 0.05);
+    let targets = rest.map(|p| p + Vec3::Y * 0.1);
+    for follow_target_lengths in [false, true] {
+        for deformation_inertia in [0., 0.5, 1.] {
+            let mut cloth = Cloth::new(
+                asset.clone(),
+                Settings {
+                    translation_inertia: 1.,
+                    deformation_inertia,
+                    follow_target_lengths,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            cloth
+                .step(Step {
+                    root,
+                    gravity: Vec3::ZERO,
+                    ..tick(&targets)
+                })
+                .unwrap();
+            assert!((cloth.positions()[0].y() - 0.05 * (1. - deformation_inertia)).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn backstop_and_target_lengths_at_a_running_stop() {
+    let (mut cloth, rest) = skirt(Some(0.), true, 1.);
+    let leg = |z| Capsule {
+        a: Vec3::new(0.04, -0.09, z - 0.065),
+        b: Vec3::new(0.08, -0.3, z - 0.065),
+        radii: [0.085, 0.09],
+    };
+    let mut previous = [leg(0.)];
+    for frame in 0..120 {
+        let z = frame.min(30) as f32 * 3.6 * DT;
+        let root = Pose3::from_translation(Vec3::Z * z);
+        let targets = rest.map(|p| root.transform_point(p + Vec3::X * (p.x() * z * 0.2)));
+        let current = [leg(z)];
+        cloth
+            .step(Step {
+                root,
+                normals: Some(&[Vec3::Z; 12]),
+                previous: &previous,
+                current: &current,
+                ..tick(&targets)
+            })
+            .unwrap();
+        for (i, &p) in cloth.positions().iter().enumerate() {
+            assert!(p.z() >= z - 1e-6);
+            if frame > 12 && i >= 4 {
+                assert!(current[0].distance(p) >= cloth.asset().radius() - 1e-5);
+                assert!(p.distance_squared(cloth.positions()[i - 4]) < (0.12 * 1.03_f32).powi(2));
+            }
+        }
+        previous = current;
+    }
+}
+
+#[test]
+fn backstop_validation_and_replay() {
+    let (mut a, rest) = skirt(Some(0.), true, 0.65);
+    let (mut b, _) = skirt(Some(0.), true, 0.65);
+    let mut points = a.asset().particles().to_vec();
+    for bad in [-0.1, f32::NAN, f32::INFINITY] {
+        points[5].backstop = Some(bad);
+        assert!(ClothAsset::strip(&points, 4, Fabric::default()).is_err());
+    }
+    for frame in 0..10_000 {
+        let (s, c) = (frame as f32 * 0.03).sin_cos();
+        let targets = rest.map(|p| p + Vec3::X * (0.2 * (1. - c) * p.x()));
+        let (x, z) = (0.3 * s).sin_cos();
+        let normals = [Vec3::new(x, 0., z); 12];
+        let step = Step {
+            normals: Some(&normals),
+            wind: Vec3::Z * (s * 4.),
+            ..tick(&targets)
+        };
+        if frame == 80 {
+            for ns in [
+                None,
+                Some(&normals[..11]),
+                Some(&[Vec3::ZERO; 12]),
+                Some(&[Vec3::Y * 1.01; 12]),
+                Some(&[Vec3::Z * f32::NAN; 12]),
+            ] {
+                let bad = Step {
+                    normals: ns,
+                    ..step
+                };
+                assert_eq!(a.step(bad), Err(Error::Input));
+                assert_eq!(a.settle(bad, 2), Err(Error::Input));
+                assert_eq!(a.positions(), b.positions());
+                assert_eq!(a.previous_positions(), b.previous_positions());
+            }
+        }
+        a.step(step).unwrap();
+        b.step(step).unwrap();
+        for (p, q) in a.positions().iter().zip(b.positions()) {
+            assert_eq!(
+                p.to_array().map(f32::to_bits),
+                q.to_array().map(f32::to_bits)
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_backstops_take_priority_over_the_floor_but_never_move_pins() {
+    let rest = [Vec3::ZERO, Vec3::X, Vec3::X * 2.];
+    let points = std::array::from_fn::<_, 3, _>(|i| Particle {
+        rest: rest[i],
+        max_distance: if i == 0 { 0. } else { 0.1 },
+        backstop: [Some(0.), Some(0.001), None][i],
+    });
+    let asset = ClothAsset::chain(&points, 0.1, Fabric::default()).unwrap();
+    let mut cloth = Cloth::new(asset, Settings::default()).unwrap();
+    let ns = [-Vec3::Y; 3];
+    let step = Step {
+        normals: Some(&ns),
+        ground: Some(0.),
+        ..tick(&rest)
+    };
+    cloth.settle(step, 3).unwrap();
+    let p = cloth.positions();
+    assert_eq!(p[0], rest[0]);
+    assert!((p[1].y() - 0.001).abs() < 1e-6);
+    // Initial floor recovery may carry the free particle above the floor.
+    assert!(p[2].y() >= cloth.asset().radius() - 1e-6);
+}
+
+#[test]
+fn following_allows_short_links_and_long_tethers() {
+    let (mut cloth, rest) = skirt(None, true, 1.);
+    for scale in [0.6, 1.4] {
+        let targets = rest.map(|p| p * scale);
+        cloth.reset(&targets, Pose3::IDENTITY).unwrap();
+        for _ in 0..60 {
+            cloth
+                .step(Step {
+                    gravity: Vec3::ZERO,
+                    ..tick(&targets)
+                })
+                .unwrap();
+        }
+        for (p, target) in cloth.positions().iter().zip(targets) {
+            assert!(p.distance_squared(target) < 1e-10);
+        }
     }
 }

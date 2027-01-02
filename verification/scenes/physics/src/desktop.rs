@@ -119,7 +119,7 @@ impl Player {
     fn command(&mut self, key: KeyCode) -> Result<()> {
         use KeyCode::*;
         match key {
-            KeyL | KeyF | KeyB | KeyD | KeyT | KeyP | KeyW | KeyG
+            KeyL | KeyF | KeyB | KeyD | KeyT | KeyP | KeyA | KeyW | KeyG
                 if self.lab.scene == Scene::Cloth =>
             {
                 use crate::cloth::Motion;
@@ -131,6 +131,7 @@ impl Player {
                     KeyD => action.motion = Motion::Stop,
                     KeyT => action.motion = Motion::Turn,
                     KeyP => action.motion = Motion::Teleport,
+                    KeyA => action.motion = Motion::Stance,
                     KeyW => {
                         action.wind = match action.wind {
                             0 => 5,

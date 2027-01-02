@@ -6,6 +6,8 @@ use std::sync::Arc;
 pub struct Particle {
     pub rest: Vec3,
     pub max_distance: f32,
+    /// Maximum depth (m) behind the animated tangent plane, measured at the centre.
+    pub backstop: Option<f32>,
 }
 
 /// Distance compliance (m/N) for edges, diagonals and second neighbours.
@@ -33,11 +35,15 @@ impl Default for Fabric {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Link {
     pub a: usize,
     pub b: usize,
     pub length: f32,
+    pub min_length: f32,
     pub compliance: f32,
+    pub wa: f32,
+    pub wb: f32,
 }
 
 pub(super) struct EdgeContact {
@@ -48,10 +54,18 @@ pub(super) struct EdgeContact {
     pub wb: f32,
 }
 
+#[derive(Clone)]
 pub(super) struct Tether {
     pub pin: usize,
     pub end: usize,
     pub limit: f32,
+}
+
+#[derive(Clone)]
+pub(super) struct Constraints {
+    pub links: Vec<Link>,
+    pub stretch_start: usize,
+    pub tethers: Vec<Tether>,
 }
 
 /// Immutable, row-major garment. Each column runs from the attachment to the hem.
@@ -61,9 +75,8 @@ pub struct ClothAsset {
     pub(super) radius: f32,
     pub(super) triangles: Vec<[usize; 3]>,
     pub(super) width: f32,
-    pub(super) links: Vec<Link>,
-    pub(super) stretch_start: usize,
-    pub(super) tethers: Vec<Tether>,
+    pub(super) constraints: Constraints,
+    pub(super) has_backstop: bool,
     pub(super) contacts: Vec<EdgeContact>,
 }
 
@@ -114,9 +127,12 @@ impl ClothAsset {
                 .all(|x| x.is_finite() && x >= 0.)
             || !f.kg_per_m2.is_finite()
             || f.kg_per_m2 <= 0.
-            || points
-                .iter()
-                .any(|p| !valid_point(p.rest) || !p.max_distance.is_finite() || p.max_distance < 0.)
+            || points.iter().any(|p| {
+                !valid_point(p.rest)
+                    || !p.max_distance.is_finite()
+                    || p.max_distance < 0.
+                    || p.backstop.is_some_and(|d| !d.is_finite() || d < 0.)
+            })
         {
             return Err(Error::Asset);
         }
@@ -134,7 +150,10 @@ impl ClothAsset {
                 a,
                 b,
                 length,
+                min_length: length,
                 compliance,
+                wa: 0.,
+                wb: 0.,
             })
         };
         for i in 0..count {
@@ -254,17 +273,27 @@ impl ClothAsset {
                 }
             }
         }
+        // Pins still contribute to topology and contacts, but never need a solve.
+        let movable = |e: &Link| mass[e.a] != 0. || mass[e.b] != 0.;
+        soft.retain(movable);
         let stretch_start = soft.len();
-        soft.extend(edges);
+        soft.extend(edges.into_iter().filter(movable));
+        for e in &mut soft {
+            e.wa = mass[e.a];
+            e.wb = mass[e.b];
+        }
         Ok(Arc::new(Self {
             particles: points.into(),
             inverse_mass: mass,
             radius: f.radius,
             triangles,
             width,
-            links: soft,
-            stretch_start,
-            tethers,
+            constraints: Constraints {
+                links: soft,
+                stretch_start,
+                tethers,
+            },
+            has_backstop: points.iter().any(|p| p.backstop.is_some()),
             contacts,
         }))
     }

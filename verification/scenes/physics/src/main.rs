@@ -41,7 +41,7 @@ fn main() -> Result<()> {
                 options.action.motion = cloth::MOTIONS
                     .into_iter()
                     .find(|m| format!("{m:?}").eq_ignore_ascii_case(&name))
-                    .ok_or("expected lift, swing, bend, stop, turn or teleport")?;
+                    .ok_or("expected lift, swing, bend, stop, turn, teleport or stance")?;
             }
             "--wind" => {
                 options.action.wind = value()?.parse()?;
@@ -57,7 +57,7 @@ fn main() -> Result<()> {
             "--shot" => options.shot = Some(value()?.into()),
             "--help" | "-h" => {
                 println!(
-                    "physics-lab [--scene stack|domino|rain|cloth] [--ticks N]\nCloth: [--motion lift|swing|bend|stop|turn|teleport] [--wind 0|5|15] [--gusts]\nWindows desktop: [--vulkan] [--frames N [--stride N]] [--shot new.png (directory with --frames, capture feature)]"
+                    "physics-lab [--scene stack|domino|rain|cloth] [--ticks N]\nCloth: [--motion lift|swing|bend|stop|turn|teleport|stance] [--wind 0|5|15] [--gusts]\nWindows desktop: [--vulkan] [--frames N [--stride N]] [--shot new.png (directory with --frames, capture feature)]"
                 );
                 return Ok(());
             }
@@ -92,11 +92,11 @@ fn main() -> Result<()> {
                     if t > 0 {
                         lab.step()?;
                     }
-                    for (s, m) in lab.cloth.samples.iter().zip(&mut stats) {
+                    for (s, m) in lab.cloth.samples[lab.cloth.active()].iter().zip(&mut stats) {
                         m.measure(s);
                     }
                 }
-                for (s, m) in lab.cloth.samples.iter().zip(stats) {
+                for (s, m) in lab.cloth.samples[lab.cloth.active()].iter().zip(stats) {
                     println!(
                         "{:?} {:?} tick={} peak_depth_mm={:.5} surface_mm={:.3} peak_stretch_pct={:.2} last_delta_mm={:.4}",
                         options.action.motion,
@@ -107,6 +107,14 @@ fn main() -> Result<()> {
                         m.strain * 100.,
                         m.residual * 1000.
                     );
+                    if s.cut.strip() {
+                        println!(
+                            "{:?} peak_behind_mm={:.5} peak_hem_gap_mm={:.3}",
+                            s.cut,
+                            m.behind * 1000.,
+                            m.gap * 1000.
+                        );
+                    }
                 }
                 continue;
             }
