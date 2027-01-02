@@ -74,10 +74,13 @@ enum Light {
     Evening,
 }
 
+const DEFAULT_FOV: f32 = 28.;
+
 struct PreviewOptions<'a> {
     view: Option<[f32; 2]>,
     focus: Option<&'a str>,
     distance: Option<f32>,
+    fov: f32,
     light: Option<Light>,
 }
 
@@ -115,6 +118,13 @@ impl<'a> PreviewOptions<'a> {
         if distance.is_some_and(|d| !d.is_finite() || d <= 0.) {
             return Err("expected a positive distance in metres".into());
         }
+        let fov = value("--fov")?
+            .map(str::parse::<f32>)
+            .transpose()?
+            .unwrap_or(DEFAULT_FOV);
+        if !(1.0..=120.).contains(&fov) {
+            return Err("expected a vertical field of view between 1 and 120 degrees".into());
+        }
         let light = match value("--light")? {
             None => None,
             Some("sun") => Some(Light::Sun),
@@ -126,6 +136,7 @@ impl<'a> PreviewOptions<'a> {
             view,
             focus: value("--focus")?,
             distance,
+            fov,
             light,
         })
     }

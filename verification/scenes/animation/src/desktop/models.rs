@@ -22,6 +22,7 @@ pub(super) struct Preview {
     pub workspace: Option<PoseWorkspace>,
     pub focus: Option<usize>,
     pub distance: Option<f32>,
+    pub fov: f32,
     pub light: Option<super::Light>,
 }
 
@@ -41,17 +42,24 @@ impl Preview {
             self.center
         }
     }
+    // Fit the bounding sphere even at wide angles. Its angular radius is asin(r/d).
+    fn lens_scale(&self) -> f32 {
+        (super::DEFAULT_FOV * 0.5).to_radians().sin() / (self.fov * 0.5).to_radians().sin()
+    }
     pub fn distance(&self, extent: [u32; 2]) -> f32 {
         self.distance.unwrap_or_else(|| {
-            self.radius * 4.8 * (16. / 9. * extent[1] as f32 / extent[0] as f32).max(1.)
+            self.radius
+                * 4.8
+                * self.lens_scale()
+                * (16. / 9. * extent[1] as f32 / extent[0] as f32).max(1.)
         })
     }
     pub fn zoom(&mut self, extent: [u32; 2], wheel: f32) {
         let d = self.distance(extent);
-        self.distance = Some(
-            (d * 0.88_f32.powf(wheel))
-                .clamp((0.05 * self.radius).min(0.05), (20. * self.radius).max(1.)),
-        );
+        self.distance = Some((d * 0.88_f32.powf(wheel)).clamp(
+            (0.05 * self.radius).min(0.05),
+            (20. * self.radius * self.lens_scale().max(1.)).max(1.),
+        ));
     }
 }
 
@@ -186,6 +194,7 @@ impl Models {
                     workspace: rig.map(|r| PoseWorkspace::from_bind(r.bind_pose())),
                     focus,
                     distance: options.distance,
+                    fov: options.fov,
                     light: options.light,
                     center: (lo + hi) * 0.5,
                     radius: ((hi - lo).length() * 0.5).max(0.001),
@@ -226,6 +235,8 @@ mod tests {
             "-90,30",
             "--distance",
             "0.7",
+            "--fov",
+            "6.5",
             "--light",
             "evening",
             "--focus",
@@ -239,14 +250,26 @@ mod tests {
         );
         assert_eq!(options.focus, Some("head"));
         assert_eq!(options.distance, Some(0.7));
+        assert_eq!(options.fov, 6.5);
+        assert_eq!(PreviewOptions::parse(&args[..3])?.fov, 28.);
+        for value in ["1", "120"] {
+            PreviewOptions::parse(
+                &["--model", "folder", "id", "--fov", value].map(OsString::from),
+            )?;
+        }
         assert!(matches!(options.light, Some(Light::Evening)));
         assert!(PreviewOptions::parse(&args[3..]).is_err());
+        assert!(PreviewOptions::parse(&["--fov", "28"].map(OsString::from)).is_err());
         for (key, value) in [
             ("--view", "0"),
             ("--view", "NaN,0"),
             ("--view", "0,90"),
             ("--distance", "0"),
             ("--distance", "inf"),
+            ("--fov", "0.99"),
+            ("--fov", "120.1"),
+            ("--fov", "NaN"),
+            ("--fov", ""),
             ("--light", "moon"),
             ("--focus", ""),
         ] {
@@ -272,6 +295,7 @@ mod tests {
                 workspace: Some(PoseWorkspace::from_bind(set.rig().bind_pose())),
                 focus: Some(set.endpoint("arm_l")?),
                 distance: Some(0.3),
+                fov: 28.,
                 light: None,
             }),
             lab: Lab::new(&bank)?,
@@ -305,10 +329,23 @@ mod tests {
         preview.zoom(size, -1000.);
         assert_eq!(preview.distance, Some(20.));
         p.command(KeyCode::Home)?;
-        let preview = p.preview.unwrap();
+        let preview = p.preview.as_mut().unwrap();
         assert_eq!(preview.target(), Vec3::ZERO);
         assert_eq!(preview.distance([1440, 810]), 4.8);
         assert_eq!((p.yaw, p.pitch), (0., 0.12));
+        for fov in [1., 120.] {
+            let preview = p.preview.as_mut().unwrap();
+            preview.fov = fov;
+            let full = preview.distance([1440, 810]);
+            preview.zoom([1440, 810], -1.);
+            assert!(preview.distance.unwrap() > full);
+            preview.distance = None;
+            let camera = stage::view(&p, [1440, 810])?.camera;
+            let d = Vec3::from_array(camera.eye()).length();
+            assert!(d * (fov * 0.5).to_radians().sin() > 1.);
+            let [near, far] = camera.near_far();
+            assert!(near < d - 1. && far > d + 1.);
+        }
         Ok(())
     }
 }

@@ -64,7 +64,11 @@ pub(super) fn view(player: &Player<'_>, extent: [u32; 2]) -> Result<CameraView> 
         eye: target - forward * d,
         forward,
     };
-    orbit.view(ViewId(0), extent, 28., range)
+    let fov = player
+        .preview
+        .as_ref()
+        .map_or(super::DEFAULT_FOV, |p| p.fov);
+    orbit.view(ViewId(0), extent, fov, range)
 }
 
 fn basis(p: Vec3, x: Vec3, y: Vec3, z: Vec3) -> Transform {

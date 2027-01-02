@@ -119,7 +119,7 @@ fn configuration(
         distance: 14.,
         ..Default::default()
     };
-    if preview.is_some_and(|p| p.distance.is_some()) {
+    if preview.is_some_and(|p| p.distance.is_some() || p.fov != super::DEFAULT_FOV) {
         // Keep the receiver clear of the neighbouring PCF taps on grazing faces.
         shadows.normal_offset_texels = 2.5;
         shadows.depth_bias_texels = 1.25;

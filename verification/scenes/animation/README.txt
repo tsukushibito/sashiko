@@ -32,6 +32,9 @@ PowerShell で展開先から次のコマンドも利用できます。
 
 画像と連番の保存先には、まだ存在しない名前を指定します。
 
+--model では --fov で縦の画角を 1〜120 度に設定できます（既定は 28 度）。
+--distance を省くと、画角に合わせて全身が入る距離を選びます。
+
 モデルと動作の作者、出典、変更点は motion-lab\characters\CREDITS.txt、
 書体の利用条件は motion-lab\LICENSE_OFL.txt、ライブラリの情報は
 notices フォルダーにあります。
