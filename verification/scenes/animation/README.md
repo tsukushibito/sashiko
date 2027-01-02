@@ -50,11 +50,21 @@ cargo run --locked --release -p animation-lab --features capture -- --cooked "$t
 
 ### Blender から書き出したモデルを開く
 
-`--model` にクック済みフォルダーと `.meta.json` の `asset_id` を渡します。境界に合わせて視点を置き、モデルに収録したクリップを名前順の 1 番から選びます。`--clip 2` なら 2 番目です。指定を省くと最初の動作を再生し、動作がなければ基準姿勢で表示します。ドラッグ、Space、左右キー、R が使えます。
+`--model` にクック済みフォルダーと `.meta.json` の `asset_id` を渡します。境界に合わせて視点を置き、モデルに収録したクリップを名前順の 1 番から選びます。`--clip 2` なら 2 番目です。指定を省くと最初の動作を再生し、動作がなければ基準姿勢で表示します。Space、左右キー、R で再生を操作できます。
+
+顔や手を近くで見るときは、次の引数を組み合わせます。ドラッグで視点を回し、ホイールで近づいたり離れたりできます。Home で関節の追跡を解除し、角度と距離を全身が見える初期値に戻します。
+
+| 引数 | 見え方 |
+|---|---|
+| `--view 0,0` | 横と縦の角度を度で指定します。横は 0 で正面、90 で本人の左、−90 で右、180 で背面です。縦は −89〜89 で、0 なら水平、正なら見下ろします。 |
+| `--focus head` | 現在の姿勢で指定した関節を追います。名前が見つからないときは関節名の一覧を表示します。省略するとモデルの境界の中心を見ます。 |
+| `--distance 0.7` | 注目点からの距離を m で指定します。 |
+| `--light overcast` | `sun` は左斜め上からの日差しと弱い空の光、`overcast` は柔らかな空の光のみ、`evening` は低い夕日と青い空の光です。省略すると従来の照明を使います。 |
 
 ```powershell
 $id = (Get-Content source/actor.glb.meta.json -Raw | ConvertFrom-Json).asset_id
 cargo run --locked --release -p animation-lab --features desktop -- --model "$taskRun/actor" $id
+cargo run --locked --release -p animation-lab --features capture -- --model "$taskRun/actor" $id --view "90,0" --focus head --distance 0.7 --light overcast --frame 0 --shot "$taskRun/profile.png"
 ```
 
 最初に[モデルを取り込み](../../../docs/development/asset-tools.md#equipment-cook)、次の手順で表示用の材質を用意します。モデルの単位や繰り返すクリップ名は `.meta.json` の `scale` と `loops` で指定できます。

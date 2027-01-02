@@ -35,30 +35,34 @@ struct Joint {
 type Draws = Vec<RenderObject>;
 
 pub(super) fn view(player: &Player<'_>, extent: [u32; 2]) -> Result<CameraView> {
-    let (target, distance, yaw, pitch) = if let Some(p) = &player.preview {
-        (p.center, p.radius * 4.8, player.yaw, 0.12)
+    let (target, d, yaw, pitch, range) = if let Some(p) = &player.preview {
+        let d = p.distance(extent);
+        // The renderer caps cascades at the far plane. Refit on every wheel
+        // step, allowing for a target joint on the front of the model.
+        let range = if p.distance.is_some() {
+            [(d * 0.01).min(0.02), d + 2. * p.radius]
+        } else {
+            [d * 0.01, d * 4.]
+        };
+        (p.target(), d, player.yaw, player.pitch, range)
     } else {
-        match player.lab.mode {
+        let (target, distance, yaw, pitch) = match player.lab.mode {
             Mode::Human => (Vec3::Y * 0.87, 6.43, 0., 0.12),
             Mode::Quadruped => (Vec3::Y * 0.48, 5.94, 0., 0.16),
             Mode::Target => {
                 let z = if player.lab.index == 2 { 0. } else { 1.04 };
                 (Vec3::new(0., 0.77, z), 6.66, 2.08 + player.yaw, 0.26)
             }
-        }
+        };
+        let d = distance * (16. / 9. * extent[1] as f32 / extent[0] as f32).max(1.);
+        (target, d, yaw, pitch + player.pitch, [0.06, 50.])
     };
     let (sy, cy) = yaw.sin_cos();
-    let (sp, cp) = (pitch + player.pitch).sin_cos();
+    let (sp, cp) = pitch.sin_cos();
     let forward = Vec3::new(-sy * cp, -sp, -cy * cp);
-    let d = distance * (16. / 9. * extent[1] as f32 / extent[0] as f32).max(1.);
     let orbit = OrbitView {
         eye: target - forward * d,
         forward,
-    };
-    let range = if player.preview.is_some() {
-        [d * 0.01, d * 4.]
-    } else {
-        [0.06, 50.]
     };
     orbit.view(ViewId(0), extent, 28., range)
 }

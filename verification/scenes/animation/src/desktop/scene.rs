@@ -1,12 +1,9 @@
-use super::{Player, Result, hud::Hud, models::Preview, stage};
+use super::{Light, Player, Result, hud::Hud, models::Preview, stage};
 use crate::{
     Resources,
     lab::{Bank, Mode},
 };
-use sashiko::{
-    animation::{ModelPose, PoseWorkspace},
-    window::NativeWindow,
-};
+use sashiko::{animation::ModelPose, window::NativeWindow};
 use sashiko_asset_renderer::model::ModelAssets;
 use sashiko_renderer_pbr::pipeline::AssetPreparation;
 use sashiko_renderer_pbr::{
@@ -21,7 +18,7 @@ use sashiko_renderer_pbr::{
         ToneCurve,
     },
     pbr::{Bounds, LocalLight, PointLight, ShadowSettings, Sun},
-    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    pipeline::{EnvironmentMaps, SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
     view::CameraView,
 };
@@ -35,7 +32,7 @@ pub struct Scene {
     assets: ModelAssets,
     glyphs: ManagedImage,
     models: Vec<ModelPose>,
-    workspace: Option<PoseWorkspace>,
+    sky: Option<(EnvironmentMaps, [ManagedImage; 3])>,
     lights: [LocalLight; 2],
     sun: Sun,
     bounds: Bounds,
@@ -45,21 +42,51 @@ pub struct Scene {
     hud: Hud,
 }
 
-fn upload_glyphs(
-    renderer: &mut WindowRenderer,
-    (desc, bytes): (ImageDesc, Vec<u8>),
-) -> Result<ManagedImage> {
+fn upload(renderer: &mut WindowRenderer, desc: ImageDesc, bytes: &[u8]) -> Result<ManagedImage> {
     renderer.prepare_texture("motion lab", desc, 1)?;
     renderer.check_texture_support(desc, true)?;
-    let (ticket, image) = renderer.upload_texture_mips("motion lab", desc, 0..1, &bytes)?;
+    let (ticket, image) = renderer.upload_texture_mips("motion lab", desc, 0..1, bytes)?;
     let start = Instant::now();
     while !renderer.poll_texture_upload(ticket)? {
         if start.elapsed() > Duration::from_secs(30) {
-            return Err("glyph upload timed out".into());
+            return Err("texture upload timed out".into());
         }
         std::thread::yield_now();
     }
     Ok(image)
+}
+
+// A broad sky gradient, with a darker lower hemisphere for ground bounce.
+// The diffuse convolution of a linear gradient scales its slope by 2/3.
+fn sky(
+    renderer: &mut WindowRenderer,
+    tint: [f32; 3],
+    lux: f32,
+) -> Result<(EnvironmentMaps, [ManagedImage; 3])> {
+    let map = |scale: f32, slope: f32| {
+        let mut bytes = [255u8; 16 * 4];
+        for (i, pixel) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let up = ((i as f32 + 0.5) * std::f32::consts::PI / 16.).cos();
+            pixel[..3].copy_from_slice(
+                &tint.map(|c| (255. * scale * c * (1. + slope * up)).round() as u8),
+            );
+        }
+        bytes
+    };
+    let desc = ImageDesc::rgba8(1, 16);
+    let diffuse = upload(renderer, desc, &map(0.625, 0.6))?;
+    let reflection = upload(renderer, desc, &map(0.625 / std::f32::consts::PI, 0.9))?;
+    // Neutral specular response, as in the character rendering lab.
+    let brdf = upload(renderer, ImageDesc::rgba8(1, 1), &[255, 0, 0, 255])?;
+    let maps = EnvironmentMaps {
+        irradiance: diffuse.snapshot().clone(),
+        reflection: reflection.snapshot().clone(),
+        brdf_lut: brdf.snapshot().clone(),
+        nits_per_unit: lux / 0.625,
+        yaw_radians: 0.,
+        max_prefilter_lod: 0,
+    };
+    Ok((maps, [diffuse, reflection, brdf]))
 }
 
 fn configuration(
@@ -87,11 +114,18 @@ fn configuration(
         mode: ExposureMode::Fixed(0.),
         ..Default::default()
     });
-    config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(ShadowSettings {
+    let mut shadows = ShadowSettings {
         resolution: 1536,
         distance: 14.,
         ..Default::default()
-    });
+    };
+    if preview.is_some_and(|p| p.distance.is_some()) {
+        // Keep the receiver clear of the neighbouring PCF taps on grazing faces.
+        shadows.normal_offset_texels = 2.5;
+        shadows.depth_bias_texels = 1.25;
+        shadows.distance = camera.camera.near_far()[1].max(14.);
+    }
+    config.shadows = sashiko_renderer_pbr::pbr::DirectionalShadows::Cascades(shadows);
     config
         .shader_assets
         .register_templates(&batch.material_templates().cloned().collect::<Vec<_>>())?;
@@ -112,12 +146,8 @@ pub(super) fn check(
     };
     let dir = models.shaders;
     let batch = &mut models.batch;
-    if let Some(p) = preview {
-        p.update(
-            &mut models.poses[0],
-            &mut batch.meshes,
-            models.workspace.as_mut(),
-        )?;
+    if let Some(pose) = preview.and_then(|p| p.workspace.as_ref()) {
+        models.poses[0].update(&mut batch.meshes, pose)?;
     }
     let mut objects = Vec::new();
     let _stage = stage::Stage::new(bank, &mut batch.meshes, &mut batch.materials, &mut objects)?;
@@ -151,10 +181,7 @@ impl Scene {
         preview: Option<&Preview>,
     ) -> Result<(Self, WindowRenderer)> {
         let super::models::Models {
-            mut batch,
-            poses,
-            workspace,
-            ..
+            mut batch, poses, ..
         } = models;
         let dir = models.shaders;
         let format = backend.shader_format();
@@ -175,6 +202,7 @@ impl Scene {
             .iter()
             .map(|p| p.instance.draws(&camera).len())
             .sum::<usize>();
+        let light = preview.and_then(|p| p.light);
         let lights = [
             LocalLight::Point(PointLight::from_candela(
                 [2.4, 2.8, -1.8],
@@ -227,19 +255,34 @@ impl Scene {
             "crates/sashiko-ui/fonts/NotoSansJP-Regular.otf",
         );
         let (hud, atlas) = Hud::load(&font)?;
-        let glyphs = upload_glyphs(&mut renderer, atlas)?;
+        let glyphs = upload(&mut renderer, atlas.0, &atlas.1)?;
+        let (sun, sky) = match light {
+            None => (
+                Sun::from_lux([-0.48, 0.78, 0.52], [1., 0.94, 0.87], 4.)?,
+                None,
+            ),
+            Some(Light::Sun) => (
+                Sun::from_lux([-0.52, 0.72, 0.65], [1., 0.94, 0.86], 5.)?,
+                Some(sky(&mut renderer, [0.68, 0.83, 1.], 0.95)?),
+            ),
+            Some(Light::Overcast) => (Sun::OFF, Some(sky(&mut renderer, [0.91, 0.96, 1.], 3.6)?)),
+            Some(Light::Evening) => (
+                Sun::from_lux([-0.85, 0.21, 0.53], [1., 0.47, 0.20], 3.4)?,
+                Some(sky(&mut renderer, [0.46, 0.63, 1.], 1.25)?),
+            ),
+        };
         let assets = batch.upload(&mut renderer)?;
         let mut scene = Self {
             assets,
             glyphs,
             models: poses,
-            workspace,
+            sky,
             prepared,
             hud,
             stage,
             visible: Vec::with_capacity(stage::capacity(bank) + count),
             lights,
-            sun: Sun::from_lux([-0.48, 0.78, 0.52], [1., 0.94, 0.87], 4.)?,
+            sun,
             bounds: if let Some(p) = preview {
                 let extent = sashiko::math::Vec3::new(1., 1., 1.) * (2. * p.radius);
                 Bounds::new(
@@ -273,7 +316,9 @@ impl Scene {
         objects.clear();
         if let Some(p) = &player.preview {
             let model = &mut self.models[0];
-            p.update(model, &mut self.assets.meshes, self.workspace.as_mut())?;
+            if let Some(pose) = &p.workspace {
+                model.update(&mut self.assets.meshes, pose)?;
+            }
             objects.extend(model.instance.draws(&view));
             return Ok(());
         }
@@ -294,10 +339,14 @@ impl Scene {
     }
 
     pub fn draw(&mut self, frame: &mut Frame<'_>, player: &Player<'_>) -> Result<()> {
-        let input = SceneInput::new(&self.assets.meshes, &self.assets.materials, &self.visible)
+        let mut input = SceneInput::new(&self.assets.meshes, &self.assets.materials, &self.visible)
             .with_sun(self.sun)
-            .with_bounds(self.bounds)
-            .with_lights(&self.lights);
+            .with_bounds(self.bounds);
+        if let Some((maps, _)) = &self.sky {
+            input.environment = Some(maps);
+        } else {
+            input = input.with_lights(&self.lights);
+        }
         frame.draw_scene(input, 1.)?;
         if player.preview.is_some() {
             return Ok(());

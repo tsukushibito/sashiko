@@ -27,6 +27,7 @@ struct Input {
     commands: [Option<KeyCode>; 16],
     drag: bool,
     delta: [f32; 2],
+    wheel: f32,
     quit: bool,
 }
 
@@ -52,6 +53,9 @@ impl WindowControls for Input {
             self.delta[1] += y as f32 * 0.004;
         }
     }
+    fn mouse_wheel(&mut self, wheel: sashiko::input::Wheel) {
+        self.wheel += wheel.lines.y() + wheel.pixels.y() / 100.;
+    }
     fn focus_lost(&mut self) {
         self.drag = false;
     }
@@ -61,6 +65,71 @@ impl WindowControls for Input {
 }
 
 const SPEED: [f64; 4] = [0.25, 0.5, 1., 2.];
+const PREVIEW_PITCH: f32 = 0.12;
+
+#[derive(Clone, Copy)]
+enum Light {
+    Sun,
+    Overcast,
+    Evening,
+}
+
+struct PreviewOptions<'a> {
+    view: Option<[f32; 2]>,
+    focus: Option<&'a str>,
+    distance: Option<f32>,
+    light: Option<Light>,
+}
+
+impl<'a> PreviewOptions<'a> {
+    fn parse(args: &'a [std::ffi::OsString]) -> Result<Self> {
+        let model = args.iter().any(|a| a == "--model");
+        let value = |key: &str| -> Result<Option<&'a str>> {
+            let Some(i) = args.iter().position(|a| a == key) else {
+                return Ok(None);
+            };
+            if !model {
+                return Err(format!("{key} requires --model").into());
+            }
+            let v = args
+                .get(i + 1)
+                .and_then(|a| a.to_str())
+                .filter(|v| !v.is_empty() && !v.starts_with("--"))
+                .ok_or_else(|| format!("expected a value for {key}"))?;
+            Ok(Some(v))
+        };
+        let view = if let Some(s) = value("--view")? {
+            let (yaw, pitch) = s
+                .split_once(',')
+                .ok_or("expected --view YAW,PITCH in degrees")?;
+            let yaw: f32 = yaw.parse()?;
+            let pitch: f32 = pitch.parse()?;
+            if !yaw.is_finite() || !(-89.0..=89.).contains(&pitch) {
+                return Err("expected finite yaw and pitch between -89 and 89 degrees".into());
+            }
+            Some([yaw.to_radians(), pitch.to_radians()])
+        } else {
+            None
+        };
+        let distance = value("--distance")?.map(str::parse::<f32>).transpose()?;
+        if distance.is_some_and(|d| !d.is_finite() || d <= 0.) {
+            return Err("expected a positive distance in metres".into());
+        }
+        let light = match value("--light")? {
+            None => None,
+            Some("sun") => Some(Light::Sun),
+            Some("overcast") => Some(Light::Overcast),
+            Some("evening") => Some(Light::Evening),
+            _ => return Err("expected --light sun, overcast or evening".into()),
+        };
+        Ok(Self {
+            view,
+            focus: value("--focus")?,
+            distance,
+            light,
+        })
+    }
+}
 
 struct Player<'a> {
     preview: Option<models::Preview>,
@@ -153,7 +222,13 @@ impl Player<'_> {
             KeyD => self.yaw += 0.25,
             Home => {
                 self.yaw = 0.;
-                self.pitch = 0.;
+                self.pitch = if let Some(p) = &mut self.preview {
+                    p.focus = None;
+                    p.distance = None;
+                    PREVIEW_PITCH
+                } else {
+                    0.
+                };
             }
             _ => {}
         }
@@ -228,7 +303,16 @@ impl WindowGame<Input> for Session<'_> {
             }
             let [x, y] = std::mem::take(&mut input.delta);
             p.yaw += x;
-            p.pitch = (p.pitch + y).clamp(-0.11, 0.74);
+            let wheel = std::mem::take(&mut input.wheel);
+            if let Some(preview) = &mut p.preview {
+                let limit = 89_f32.to_radians();
+                p.pitch = (p.pitch + y).clamp(-limit, limit);
+                if wheel != 0. {
+                    preview.zoom(self.size, wheel);
+                }
+            } else {
+                p.pitch = (p.pitch + y).clamp(-0.11, 0.74);
+            }
             if !p.paused {
                 p.pending += elapsed.as_secs_f64().min(0.2) * SPEED[p.speed] * 60.;
                 while p.pending >= 1. {
@@ -236,6 +320,9 @@ impl WindowGame<Input> for Session<'_> {
                     p.pending -= 1.;
                 }
             }
+        }
+        if let Some(preview) = &mut p.preview {
+            preview.sample()?;
         }
         let view = stage::view(p, self.size)?;
         self.renderer.set_camera(view.camera);
@@ -326,14 +413,17 @@ pub fn run(bank: &Bank, assets: &crate::Resources) -> Result<()> {
     let folder = folder
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| assets.path("models", "target/animation-lab"));
-    let mut models = models::Models::load(bank, assets, &folder, id, number("--clip")?)
+    let options = PreviewOptions::parse(&args)?;
+    let mut models = models::Models::load(bank, assets, &folder, id, number("--clip")?, &options)
         .map_err(|e| format!("{}: {e}. {}", folder.display(), models::COOK))?;
     if model.is_some() {
         if has("--exercise") {
             return Err("exercise requires the Lab characters".into());
         }
         let mut preview = models.preview.take().unwrap();
+        [player.yaw, player.pitch] = options.view.unwrap_or([0., PREVIEW_PITCH]);
         preview.tick = number("--frame")?.unwrap_or(0) as u64;
+        preview.sample()?;
         player.preview = Some(preview);
     } else {
         let index = number("--clip")?.unwrap_or(if mode == Mode::Target { 1 } else { 2 });
