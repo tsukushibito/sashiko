@@ -1145,7 +1145,7 @@ Windows の `GUID_SESSION_DISPLAY_STATUS` と前面プロセスを記録し、
 | [樹木・草花・森林](vegetation.md) | [草の風・接触・雨](vegetation.md#grass-interaction)、[ノシバとチガヤの接写・GPU 再構築・草原 LOD](vegetation.md#grass-gpu)、[立体草の配置・配布と GPU 負荷](world.md#terrain-meadow)、葉群カード、深度プリパス、VSM、体積霧、林床 |
 | [シーンの表示](scenes.md) | Bistro と Sponza の昼景、Namaqualand の歩行 |
 | [ゲームの統合・操作・音声](gameplay.md) | 制作 API、HUD、ライブインスペクタ、音声の合成 |
-| [アニメーション](animation.md) | 接地、動作検索、ポーズ評価、スキニング |
+| [アニメーション](animation.md) | [骨と動作を含む GLB の表示](animation.md#character-glb)、接地、動作検索、ポーズ評価、スキニング |
 | [物理](physics.md) | 剛体、[布の垂れ方とめり込み](physics.md#cloth)、並列処理、再生の一致、CPU と GPU の切り替え |
 | [アセット](assets.md) | [広域の仮想テクスチャと配信方式の比較](assets.md#vt-evaluation)、worktree 間の共有、変換・公開・配信 |
 | [加速構造と静的ライトマップ](lightmaps.md) | BLAS と TLAS、容量指定、UV とミップ、Cycles との比較 |

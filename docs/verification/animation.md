@@ -2,6 +2,17 @@
 
 「残響の谷」の [素材からの再生成](#valley-ual2)、[動作検索](#valley-matching)、[CPU の計測範囲](#valley-cost)を分けて確認した。
 
+<a id="character-glb"></a>
+
+## 骨と動作を含む GLB の表示
+
+2027-01-02、`67cb0961b`。日和の [GLB を取り込み](../guides/meshy-blender.md#sashiko-へ渡す)、クックした（三角形 165,541 面、128 関節、10 動作、9 材質、16 プリミティブ）。
+Animation Lab で待機の先頭を曇天、1,440 × 810 で撮った。正面と左右の横顔を D3D12 で確認し、正面と左は Vulkan と同じ視点で比較した。全 2,332,800 画素中 295 画素に差があり、RGB（0〜255）のいずれかで差が 8 を超えたのは 9 画素だった。
+
+別に[布の計算と骨への反映](../design/animation.md#garment)を CPU 1 スレッドで計測した。113 点、骨 69 本、60 Hz、1 回 3 分割。10 動作の再生中 1,358 回で中央値 36.0 µs、95 パーセンタイル 38.1 µs。初期化と描画は含まない。
+
+表示を再確認するには任意の GLB を[取り込み、材質を準備](../../verification/scenes/animation/README.md#preview)する。`--model` にクック先と素材 ID を渡し、`--light overcast --frame 0 --shot front.png` で撮る。`--vulkan` を加え、別名で撮って同じ座標の画素を比べる。
+
 <a id="character-motion"></a>
 
 ## 人型・四足型の変換、接地と固定目標への補正
