@@ -79,6 +79,7 @@
 //! ```
 
 mod batch;
+pub mod cloth;
 mod collision;
 mod config;
 mod world;

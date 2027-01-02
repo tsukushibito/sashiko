@@ -23,7 +23,7 @@ const BLUE: [f32; 4] = [0.025, 0.18, 0.22, 1.];
 const DIM: [f32; 4] = [0.048, 0.078, 0.115, 1.];
 
 fn tab_start(width: f32, index: usize) -> f32 {
-    width * 0.5 - 210. + index as f32 * 140.
+    width * 0.5 - 280. + index as f32 * 140.
 }
 
 fn scale([w, h]: [u32; 2]) -> Option<f32> {
@@ -208,6 +208,7 @@ impl Hud {
             (Scene::Stack, "1    積み箱"),
             (Scene::Domino, "2    ドミノ"),
             (Scene::Rain, "3    一斉落下"),
+            (Scene::Cloth, "4    布"),
         ]
         .into_iter()
         .enumerate()
@@ -236,6 +237,38 @@ impl Hud {
         self.text(v, self.width - 155., 23., 16., state);
         let y = self.height - 100.;
         self.rect(0., y, self.width, 100., INK);
+        if lab.scene == Scene::Cloth {
+            let action = lab.cloth.action;
+            self.text(
+                v,
+                28.,
+                y + 14.,
+                18.,
+                "袖   12 骨                袖   182 点                裾   160 点",
+            );
+            self.value(
+                v,
+                560.,
+                y + 14.,
+                18.,
+                format_args!("{:?}     {}  tick    /    60 Hz", action.motion, lab.tick()),
+            );
+            self.value(
+                v,
+                self.width - 342.,
+                y + 14.,
+                17.,
+                format_args!(
+                    "W   風   {} m/s      G   突風   {}",
+                    action.wind,
+                    if action.gusts { "ON" } else { "OFF" }
+                ),
+            );
+            self.rect(28., y + 52., self.width - 56., 1., DIM);
+            self.text(v,28.,y+66.,15.,"L   上げ下げ       F   振る       B   肘を曲げる       D   急停止       T   反転       P   転送           SPACE   再生・停止       →   コマ送り       R   リセット");
+            frame.draw_overlay(&self.layers)?;
+            return Ok(());
+        }
         self.value(
             v,
             28.,

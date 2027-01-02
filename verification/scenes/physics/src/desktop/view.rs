@@ -1,3 +1,4 @@
+mod garments;
 #[path = "../../../../../crates/sashiko-renderer-pbr/examples/support/procedural.rs"]
 mod procedural;
 use super::{FOV, Lab, Player, Result, hud::Hud};
@@ -104,6 +105,7 @@ fn cube(inset: f32) -> Result<MeshData> {
 }
 
 pub(super) struct Stage {
+    garments: garments::Garments,
     meshes: Meshes,
     materials: Materials,
     atlas: ManagedImage,
@@ -119,6 +121,7 @@ impl Stage {
         window: Arc<NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
+        lab: &Lab,
     ) -> Result<(Self, WindowRenderer)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let dir = root.join("crates/sashiko-renderer-pbr/standard-shaders");
@@ -150,7 +153,7 @@ impl Stage {
             ..Default::default()
         });
         let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 2,
+            meshes: 7,
             retired_mesh_versions: 0,
         })?;
         let mut materials = Materials::default();
@@ -182,6 +185,8 @@ impl Stage {
             object.casts_shadow = i < 4;
             prepared.push(object);
         }
+        let garments =
+            garments::Garments::new(&lab.cloth, &mut meshes, &mut materials, &mut prepared)?;
         let visible = Vec::with_capacity(MAX_BOXES + 59);
         let output = SdrOutput::display(true);
         let mut setup = SceneAssets::new(&mut meshes, &mut materials, &prepared)
@@ -233,6 +238,7 @@ impl Stage {
         }
 
         let stage = Self {
+            garments,
             meshes,
             materials,
             atlas,
@@ -253,6 +259,11 @@ impl Stage {
 
     pub fn update(&mut self, lab: &Lab) -> Result<()> {
         self.visible.clear();
+        if lab.scene == crate::Scene::Cloth {
+            return self
+                .garments
+                .update(&lab.cloth, &mut self.meshes, &mut self.visible);
+        }
         let mut place = |index: usize, pose, half| {
             self.visible
                 .push(self.prepared[index].with_transform(model(pose, half)));

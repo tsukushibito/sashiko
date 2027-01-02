@@ -15,7 +15,7 @@ memory-profiling = ["dep:sashiko-heap", "sashiko/memory-profiling"]
 
 [dependencies]
 sashiko-heap = { workspace = true, optional = true }
-sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false, features = ["physics"] }
+sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false, features = ["physics", "animation"] }
 
 [target.'cfg(windows)'.dependencies]
 sashiko-renderer-pbr = { version = "0.1.0", path = "../../../crates/sashiko-renderer-pbr", optional = true, default-features = false }

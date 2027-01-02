@@ -17,6 +17,68 @@ fn report(label: &str, times: &mut [std::time::Duration]) {
     );
 }
 
+fn cloth() {
+    use sashiko_physics::cloth::{Capsule, Cloth, ClothAsset, Fabric, Particle, Settings, Step};
+    let points = std::array::from_fn::<_, 130, _>(|i| {
+        let (s, c) = (std::f32::consts::TAU * (i % 13) as f32 / 13.).sin_cos();
+        Particle {
+            rest: Vec3::new(0.18 * c, -0.055 * (i / 13) as f32, 0.18 * s),
+            max_distance: if i < 13 { 0. } else { 0.3 },
+        }
+    });
+    let asset = ClothAsset::tube(&points, 13, Fabric::default()).unwrap();
+    let mut cloth = Cloth::new(asset, Settings::default()).unwrap();
+    let targets = points.map(|p| p.rest);
+    let body = std::array::from_fn::<_, 12, _>(|i| {
+        let a = Vec3::new(
+            if i % 2 == 0 { -0.09 } else { 0.09 },
+            0.25 * (i / 2) as f32,
+            0.,
+        );
+        Capsule {
+            a,
+            b: a - Vec3::Y * 0.4,
+            radii: [0.095, 0.07],
+        }
+    });
+    let step = Step {
+        targets: &targets,
+        root: Pose3::IDENTITY,
+        previous: &body,
+        current: &body,
+        ground: Some(-0.7),
+        gravity: -Vec3::Y * 9.81,
+        wind: Vec3::Z * 5.,
+        seconds: 1. / 60.,
+    };
+    let mut display = targets;
+    cloth.settle(step, 30).unwrap();
+    let mut times = [std::time::Duration::ZERO; 1200];
+    let before = HeapSnapshot::now();
+    let mut previous = body;
+    for (frame, t) in times.iter_mut().enumerate() {
+        let mut current = body;
+        let stride = (frame as f32 * std::f32::consts::TAU / 60.).sin() * 0.075;
+        current[0].b += Vec3::Z * stride;
+        current[1].b += Vec3::Z * (-stride);
+        let start = std::time::Instant::now();
+        cloth
+            .step(Step {
+                previous: &previous,
+                current: &current,
+                ..step
+            })
+            .unwrap();
+        *t = start.elapsed();
+        previous = current;
+        cloth.interpolate(0.5, &mut display).unwrap();
+        std::hint::black_box(&display);
+    }
+    let cost = HeapSnapshot::now().since(before);
+    assert!(cost.is_allocation_free(), "{cost:?}");
+    report("cloth 130 particles, 12 capsules, 4 substeps", &mut times);
+}
+
 fn main() {
     if std::env::args_os().any(|arg| arg == "--list") {
         println!("steady_state: test");
@@ -25,6 +87,7 @@ fn main() {
     if std::env::args_os().any(|arg| arg == "--ignored" || arg == "--bench") {
         return;
     }
+    cloth();
     fixed_walk();
     prepared_tiles_and_slot_reuse();
     #[cfg(not(target_arch = "wasm32"))]

@@ -104,6 +104,7 @@ impl Player {
             Scene::Stack => (2.5, 17.3, 0.45, 0.33),
             Scene::Domino => (0.43, 17.6, 0.44, 0.58),
             Scene::Rain => (2.65, 21.5, 0.65, 0.58),
+            Scene::Cloth => (1.06, 3.32, 0.19, 0.16),
         };
         let (sy, cy) = (angle + self.yaw).sin_cos();
         let (sp, cp) = (elevation + self.pitch).clamp(0.1, 1.5).sin_cos();
@@ -118,11 +119,40 @@ impl Player {
     fn command(&mut self, key: KeyCode) -> Result<()> {
         use KeyCode::*;
         match key {
-            Digit1 | Digit2 | Digit3 | KeyR => {
+            KeyL | KeyF | KeyB | KeyD | KeyT | KeyP | KeyW | KeyG
+                if self.lab.scene == Scene::Cloth =>
+            {
+                use crate::cloth::Motion;
+                let action = &mut self.lab.cloth.action;
+                match key {
+                    KeyL => action.motion = Motion::Lift,
+                    KeyF => action.motion = Motion::Swing,
+                    KeyB => action.motion = Motion::Bend,
+                    KeyD => action.motion = Motion::Stop,
+                    KeyT => action.motion = Motion::Turn,
+                    KeyP => action.motion = Motion::Teleport,
+                    KeyW => {
+                        action.wind = match action.wind {
+                            0 => 5,
+                            5 => 15,
+                            _ => 0,
+                        };
+                        return Ok(());
+                    }
+                    KeyG => {
+                        action.gusts = !action.gusts;
+                        return Ok(());
+                    }
+                    _ => unreachable!(),
+                }
+                self.select(Scene::Cloth)?;
+            }
+            Digit1 | Digit2 | Digit3 | Digit4 | KeyR => {
                 let scene = match key {
                     Digit1 => Scene::Stack,
                     Digit2 => Scene::Domino,
                     Digit3 => Scene::Rain,
+                    Digit4 => Scene::Cloth,
                     _ => self.lab.scene,
                 };
                 self.select(scene)?;
@@ -165,10 +195,28 @@ struct Session {
     size: [u32; 2],
     frames: usize,
     fixed: bool,
+    stride: usize,
+    #[cfg(feature = "capture")]
+    sequence: bool,
     #[cfg(feature = "memory-profiling")]
     memory: (Option<Snapshot>, Snapshot),
     #[cfg(feature = "capture")]
     shot: Option<std::path::PathBuf>,
+}
+
+#[cfg(feature = "capture")]
+impl Session {
+    fn save_frame(&mut self) -> Result<()> {
+        if let Some(path) = &self.shot {
+            let file = if self.sequence {
+                path.join(format!("{:05}.png", self.player.lab.tick()))
+            } else {
+                path.clone()
+            };
+            save(&mut self.renderer, file)?;
+        }
+        Ok(())
+    }
 }
 
 impl WindowGame<Input> for Session {
@@ -179,10 +227,16 @@ impl WindowGame<Input> for Session {
         Ok(())
     }
     fn update(&mut self, input: &mut Input, elapsed: Duration) -> Result<()> {
+        #[cfg(feature = "capture")]
+        if self.sequence && self.frames > 0 {
+            self.save_frame()?;
+        }
         let p = &mut self.player;
         if self.fixed {
             if self.frames > 0 {
-                p.lab.step()?;
+                for _ in 0..self.stride {
+                    p.lab.step()?;
+                }
             }
         } else {
             for key in std::mem::take(&mut input.keys).into_iter().flatten() {
@@ -248,6 +302,11 @@ pub fn run(mut lab: Lab, options: Options) -> Result<()> {
         lab.step()?;
     }
     let limit = options.frames.or(options.shot.as_ref().map(|_| 1));
+    if let Some(dir) = &options.shot
+        && options.frames.is_some()
+    {
+        std::fs::create_dir(dir)?;
+    }
     let player = Player::new(lab);
     let host = WindowHost::open(
         "Sashiko   /   Physics Lab",
@@ -262,7 +321,8 @@ pub fn run(mut lab: Lab, options: Options) -> Result<()> {
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
-    let (stage, renderer) = view::Stage::new(window, backend, view::camera(&player, size)?)?;
+    let (stage, renderer) =
+        view::Stage::new(window, backend, view::camera(&player, size)?, &player.lab)?;
     let mut session = Session {
         stage,
         renderer,
@@ -270,6 +330,9 @@ pub fn run(mut lab: Lab, options: Options) -> Result<()> {
         size,
         frames: 0,
         fixed: limit.is_some(),
+        stride: options.stride.map_or(1, |n| n.get()),
+        #[cfg(feature = "capture")]
+        sequence: options.frames.is_some() && options.shot.is_some(),
         #[cfg(feature = "memory-profiling")]
         memory: (None, Snapshot::default()),
         #[cfg(feature = "capture")]
@@ -283,9 +346,7 @@ pub fn run(mut lab: Lab, options: Options) -> Result<()> {
     }
     host.run(&mut session, limit, Duration::from_secs(30))?;
     #[cfg(feature = "capture")]
-    if let Some(path) = session.shot {
-        save(&mut session.renderer, path)?;
-    }
+    session.save_frame()?;
     #[cfg(feature = "memory-profiling")]
     if let (Some(start), end) = session.memory
         && session.frames > 20
@@ -302,12 +363,22 @@ pub fn run(mut lab: Lab, options: Options) -> Result<()> {
     if limit.is_some_and(|n| n != session.frames) {
         return Err("window closed early".into());
     }
-    println!(
-        "presented={} tick={} hash={:016x}",
-        session.frames,
-        session.player.lab.world.tick(),
-        session.player.lab.world.state_hash()
-    );
+    let lab = &session.player.lab;
+    if lab.scene == Scene::Cloth {
+        println!(
+            "presented={} tick={} cloth={:?}",
+            session.frames,
+            lab.tick(),
+            lab.cloth.action.motion
+        );
+    } else {
+        println!(
+            "presented={} tick={} hash={:016x}",
+            session.frames,
+            lab.tick(),
+            lab.world.state_hash()
+        );
+    }
     Ok(())
 }
 
@@ -382,8 +453,17 @@ mod tests {
         player.command(KeyCode::ArrowRight)?;
         assert!(player.paused);
         assert_eq!(player.lab.world.tick(), 1);
-        player.click(size, [720., 39.])?;
+        player.click(size, [640., 39.])?;
         assert_eq!(player.lab.scene, Scene::Domino);
+        assert_eq!(player.lab.world.tick(), 0);
+        player.click(size, [950., 39.])?;
+        assert_eq!(player.lab.scene, Scene::Cloth);
+        player.command(KeyCode::KeyB)?;
+        player.command(KeyCode::KeyW)?;
+        player.command(KeyCode::ArrowRight)?;
+        assert_eq!(player.lab.cloth.action.motion, crate::cloth::Motion::Bend);
+        assert_eq!(player.lab.cloth.action.wind, 5);
+        assert_eq!(player.lab.tick(), 1);
         assert_eq!(player.lab.world.tick(), 0);
         player.command(KeyCode::Digit1)?;
         assert_eq!(player.lab.world.state_hash(), initial);

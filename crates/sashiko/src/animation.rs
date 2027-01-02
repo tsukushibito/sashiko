@@ -1,6 +1,8 @@
 //! Load-time skin preparation and deterministic playback of sampled model-space poses.
 #[cfg(feature = "physics")]
 pub mod footing;
+#[cfg(feature = "physics")]
+pub mod garment;
 mod library;
 #[cfg(feature = "rendering")]
 mod model;

@@ -13,8 +13,9 @@ pub enum Scene {
     Stack,
     Domino,
     Rain,
+    Cloth,
 }
-pub const SCENES: [Scene; 3] = [Scene::Stack, Scene::Domino, Scene::Rain];
+pub const SCENES: [Scene; 4] = [Scene::Stack, Scene::Domino, Scene::Rain, Scene::Cloth];
 pub const MAX_BOXES: usize = 8 * 8 * 4;
 pub const FLOOR: f32 = 30.;
 const START: u64 = 90;
@@ -69,6 +70,7 @@ impl Layout {
             Ok(())
         };
         match scene {
+            Scene::Cloth => {}
             Scene::Stack => {
                 // A stepped pyramid, alternating warm and cool courses.
                 for row in 0..7 {
@@ -136,17 +138,19 @@ impl Layout {
 pub struct Lab {
     pub world: PhysicsWorld,
     pub scene: Scene,
-    layouts: [Layout; 3],
+    layouts: [Layout; 4],
+    pub cloth: crate::cloth::Display,
     pub impacts: u64,
 }
 
 impl Lab {
     pub fn new(scene: Scene) -> Result<Self> {
-        let [a, b, c] = SCENES.map(Layout::build);
+        let [a, b, c, d] = SCENES.map(Layout::build);
         let mut lab = Self {
             world: empty()?,
             scene,
-            layouts: [a?, b?, c?],
+            layouts: [a?, b?, c?, d?],
+            cloth: crate::cloth::Display::new()?,
             impacts: 0,
         };
         lab.select(scene)?;
@@ -155,6 +159,9 @@ impl Lab {
 
     pub fn select(&mut self, scene: Scene) -> Result<()> {
         self.world.restore(&self.layouts[scene as usize].initial)?;
+        if scene == Scene::Cloth {
+            self.cloth.advance(0)?;
+        }
         self.scene = scene;
         self.impacts = 0;
         Ok(())
@@ -176,7 +183,17 @@ impl Lab {
         Ok(count)
     }
 
+    pub fn tick(&self) -> u64 {
+        if self.scene == Scene::Cloth {
+            self.cloth.tick
+        } else {
+            self.world.tick()
+        }
+    }
     pub fn step(&mut self) -> Result<()> {
+        if self.scene == Scene::Cloth {
+            return self.cloth.advance(self.cloth.tick + 1);
+        }
         let tick = self.world.tick();
         match self.scene {
             Scene::Stack if tick == START => {
@@ -230,13 +247,14 @@ mod tests {
     #[test]
     fn replay_after_scene_changes() -> Result<()> {
         let mut lab = Lab::new(Scene::Stack)?;
-        for scene in SCENES {
+        for scene in [Scene::Stack, Scene::Domino, Scene::Rain] {
             let mut run = || -> Result<u64> {
                 lab.select(scene)?;
                 let end = match scene {
                     Scene::Stack => 205,
                     Scene::Domino => 480,
                     Scene::Rain => 72,
+                    Scene::Cloth => unreachable!(),
                 };
                 for _ in 0..end {
                     lab.step()?;
@@ -257,6 +275,7 @@ mod tests {
                         [15, 31, 47].map(|i| positions[i])
                     ),
                     Scene::Rain => assert!(positions.iter().any(|p| p.y() < 1.)),
+                    Scene::Cloth => unreachable!(),
                 }
                 Ok(lab.world.state_hash())
             };
